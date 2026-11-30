@@ -142,6 +142,9 @@ it("keeps the dragged workspace width at different window sizes and restores it 
   await render();
 
   const workspace = () => container.querySelector<HTMLElement>(`[data-pg-tab-group-id="${id}"]`);
+  expect(workspace()!.querySelector("[data-pg-tab-bar]")).toBeNull();
+  expect(workspace()!.className).not.toContain("outline-primary");
+  expect(workspace()!.className).not.toContain("outline-border");
   const pane = workspace()!.parentElement!;
   const handle = container.querySelector<HTMLElement>('[role="separator"]')!;
   handle.setPointerCapture = vi.fn();

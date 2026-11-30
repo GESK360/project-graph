@@ -5,7 +5,6 @@ import { FIXED_SIDE_GROUP_IDS, TabGroupNode } from "@/core/TabGroup";
 import { TabWorkspace } from "@/core/TabWorkspace";
 import {
   activeDockedTabAtom,
-  activeGroupIdAtom,
   activeResourceTabAtom,
   activeTabAtom,
   stageTableOpenAtom,
@@ -226,7 +225,6 @@ export default function DockedArea({
   const { t: tTable } = useTranslation("stageTable");
   const root = useAtomValue(tabGroupRootAtom);
   const tabs = useAtomValue(tabsAtom);
-  const activeGroupId = useAtomValue(activeGroupIdAtom);
   const activeResourceTab = useAtomValue(activeResourceTabAtom);
   const activeDockedTab = useAtomValue(activeDockedTabAtom);
   const [stageTableOpen, setStageTableOpen] = useAtom(stageTableOpenAtom);
@@ -306,52 +304,62 @@ export default function DockedArea({
           activeTab &&
             !(activeTab instanceof Project) &&
             "bg-background has-[[data-pg-settings-view]]:bg-transparent has-[[data-pg-workspace-view]]:bg-transparent",
-          root?.type === "split" && "border-background outline-border border outline-1 -outline-offset-1",
-          root?.type === "split" && activeGroupId === node.id && "outline-primary/60",
         )}
         onPointerDownCapture={(event) => {
           if (!event.currentTarget.contains(event.target as Node)) return;
           if (activeTab && store.get(activeTabAtom) !== activeTab) TabWorkspace.focus(activeTab.id);
         }}
       >
-        <div
-          data-pg-window-top-tabs={atWindowTop ? "" : undefined}
-          className={cn(
-            "group-has-[[data-pg-workspace-view]]/docked-panel:bg-background pointer-events-none relative z-10 flex shrink-0 flex-col",
-            atWindowTop &&
-              "group [&_[data-pg-tab-bar]]:cursor-inherit pointer-events-auto h-[var(--pg-titlebar-band-h)] cursor-grab active:cursor-grabbing data-[pg-tabs-separate-row]:h-auto",
-          )}
-          onMouseDown={(event) => {
-            // React portals bubble here even when the menu is outside the title bar in the DOM.
-            if (!event.currentTarget.contains(event.target as Node)) return;
-            if (atWindowTop && !(event.target as Element).closest("[data-pg-docked-tab-id]")) {
-              onTitleBarMouseDown(event);
-            }
-          }}
-        >
-          {atWindowTop && (
+        {node.id === FIXED_SIDE_GROUP_IDS.workspace && groupTabs.length <= 1 ? (
+          atWindowTop && (
             <div
               aria-hidden="true"
-              className="h-[var(--pg-titlebar-offset-h)] shrink-0 group-data-[pg-tabs-separate-row]:h-[var(--pg-titlebar-band-h)]"
+              className="border-border/60 bg-background h-[var(--pg-titlebar-band-h)] shrink-0 cursor-grab border-b active:cursor-grabbing"
+              onMouseDown={onTitleBarMouseDown}
             />
-          )}
-          <div className={cn("flex min-w-0 items-center", atWindowTop && "h-[var(--pg-titlebar-tab-row-h)] shrink-0")}>
-            <div
-              data-pg-tab-bar-drop-zone
-              className="cursor-inherit min-w-0 flex-1"
-              style={{ zoom: "var(--pg-ui-scale, 1)" }}
-            >
-              <ProjectTabs
-                groupId={node.id}
-                tabs={groupTabs}
-                activeTab={activeTab}
-                onTabClick={onTabClick}
-                onTabClose={onTabClose}
-                isClassroomMode={isClassroomMode}
+          )
+        ) : (
+          <div
+            data-pg-window-top-tabs={atWindowTop ? "" : undefined}
+            className={cn(
+              "group-has-[[data-pg-workspace-view]]/docked-panel:bg-background pointer-events-none relative z-10 flex shrink-0 flex-col",
+              atWindowTop &&
+                "group [&_[data-pg-tab-bar]]:cursor-inherit pointer-events-auto h-[var(--pg-titlebar-band-h)] cursor-grab active:cursor-grabbing data-[pg-tabs-separate-row]:h-auto",
+            )}
+            onMouseDown={(event) => {
+              // React portals bubble here even when the menu is outside the title bar in the DOM.
+              if (!event.currentTarget.contains(event.target as Node)) return;
+              if (atWindowTop && !(event.target as Element).closest("[data-pg-docked-tab-id]")) {
+                onTitleBarMouseDown(event);
+              }
+            }}
+          >
+            {atWindowTop && (
+              <div
+                aria-hidden="true"
+                className="h-[var(--pg-titlebar-offset-h)] shrink-0 group-data-[pg-tabs-separate-row]:h-[var(--pg-titlebar-band-h)]"
               />
+            )}
+            <div
+              className={cn("flex min-w-0 items-center", atWindowTop && "h-[var(--pg-titlebar-tab-row-h)] shrink-0")}
+            >
+              <div
+                data-pg-tab-bar-drop-zone
+                className="cursor-inherit min-w-0 flex-1"
+                style={{ zoom: "var(--pg-ui-scale, 1)" }}
+              >
+                <ProjectTabs
+                  groupId={node.id}
+                  tabs={groupTabs}
+                  activeTab={activeTab}
+                  onTabClick={onTabClick}
+                  onTabClose={onTabClose}
+                  isClassroomMode={isClassroomMode}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
         <div
           className={cn(
             "min-h-0 min-w-0 overflow-hidden",

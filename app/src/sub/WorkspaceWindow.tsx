@@ -42,10 +42,11 @@ import {
   openWorkspacePage,
   renameWorkspaceNode,
 } from "@/core/service/workspace/WorkspacePageOps";
-import { ComponentTab, type ResourceTab, Tab } from "@/core/Tab";
+import { ComponentTab, isResourceTab, Tab } from "@/core/Tab";
+import { getTabGroups } from "@/core/TabGroup";
 import { dockWorkspacePanel, TabWorkspace } from "@/core/TabWorkspace";
 import { createSubWindow } from "@/core/subWindowOpen";
-import { activeResourceTabAtom, store, tabsAtom } from "@/state";
+import { activeResourceTabAtom, store, tabGroupRootAtom, tabsAtom } from "@/state";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -87,8 +88,8 @@ function isPagePath(path: string) {
   return WorkspacePaths.normalize(path).toLowerCase().endsWith(".prg");
 }
 
-function filePathOfTab(tab: ResourceTab | undefined): string | undefined {
-  return tab && "uri" in tab && tab.uri.scheme === "file" ? WorkspacePaths.normalize(tab.uri.fsPath) : undefined;
+function filePathOfTab(tab: Tab | undefined): string | undefined {
+  return tab && isResourceTab(tab) && tab.uri.scheme === "file" ? WorkspacePaths.normalize(tab.uri.fsPath) : undefined;
 }
 
 function isSameOptionalPath(a: string | undefined, b: string | undefined) {
@@ -113,6 +114,8 @@ export default function WorkspaceWindow() {
   const { t } = useTranslation("workspace");
   const jotaiStore = useStore();
   const [activeTab] = useAtom(activeResourceTabAtom);
+  const [tabs] = useAtom(tabsAtom);
+  const [tabGroupRoot] = useAtom(tabGroupRootAtom);
   const [root] = Settings.use("activeWorkspaceRoot");
   const [sortMode, setSortMode] = Settings.use("workspaceSortMode");
   const [treeOpacity] = Settings.use("workspaceTreeOpacity");
@@ -149,6 +152,33 @@ export default function WorkspaceWindow() {
   const refreshIdRef = useRef(0);
 
   const activeFsPath = filePathOfTab(activeTab);
+  const displayedFsPaths = useMemo(() => {
+    const paths = new Set<string>();
+    const addTabPath = (tab: Tab | undefined) => {
+      const fsPath = filePathOfTab(tab);
+      if (fsPath) paths.add(fsPath.toLowerCase());
+    };
+    const groups = getTabGroups(tabGroupRoot);
+    if (groups.length > 0) {
+      const tabById = new Map<string, Tab>(tabs.map((tab) => [tab.id, tab]));
+      for (const group of groups) {
+        const groupTabs = group.tabIds.flatMap((id) => {
+          const tab = tabById.get(id);
+          return tab && tab.layout === "docked" && !tab.closing ? [tab] : [];
+        });
+        const displayed = groupTabs.find((tab) => tab.id === group.activeTabId) ?? groupTabs.at(-1);
+        addTabPath(displayed);
+      }
+      for (const tab of tabs) {
+        if (tab.layout === "floating" && !tab.closing) {
+          addTabPath(tab);
+        }
+      }
+    } else {
+      addTabPath(activeTab);
+    }
+    return paths;
+  }, [activeTab, tabGroupRoot, tabs]);
   const prevActiveFsPathRef = useRef<string | undefined>(activeFsPath);
   const initialSyncedRootRef = useRef("");
   const internalOpCountRef = useRef(0);
@@ -920,51 +950,66 @@ export default function WorkspaceWindow() {
           <span className="text-muted-foreground min-w-0 flex-1 truncate">
             {t("selectedCount", { count: selectedPaths.size })}
           </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 px-1.5 text-xs"
-            onClick={() =>
-              setMoveCopyTarget({
-                paths: selectedList,
-                label: t("selectedCount", { count: selectedPaths.size }),
-                mode: "move",
-              })
-            }
-          >
-            <FolderInput className="size-3.5" />
-            {t("moveMany")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 px-1.5 text-xs"
-            onClick={() =>
-              setMoveCopyTarget({
-                paths: selectedList,
-                label: t("selectedCount", { count: selectedPaths.size }),
-                mode: "copy",
-              })
-            }
-          >
-            <Copy className="size-3.5" />
-            {t("copyMany")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-destructive h-6 px-1.5 text-xs"
-            onClick={() => {
-              Dialog.confirm(t("deleteManyTitle"), t("deleteManyBody", { count: selectedPaths.size }), {
-                destructive: true,
-              })
-                .then((confirmed) => (confirmed ? deleteEntries(selectedList) : undefined))
-                .catch(reportWorkspaceError);
-            }}
-          >
-            <Trash2 className="size-3.5" />
-            {t("delete")}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6"
+                aria-label={t("moveMany")}
+                onClick={() =>
+                  setMoveCopyTarget({
+                    paths: selectedList,
+                    label: t("selectedCount", { count: selectedPaths.size }),
+                    mode: "move",
+                  })
+                }
+              >
+                <FolderInput className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("moveMany")}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6"
+                aria-label={t("copyMany")}
+                onClick={() =>
+                  setMoveCopyTarget({
+                    paths: selectedList,
+                    label: t("selectedCount", { count: selectedPaths.size }),
+                    mode: "copy",
+                  })
+                }
+              >
+                <Copy className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("copyMany")}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="text-destructive hover:text-destructive size-6"
+                aria-label={t("delete")}
+                onClick={() => {
+                  Dialog.confirm(t("deleteManyTitle"), t("deleteManyBody", { count: selectedPaths.size }), {
+                    destructive: true,
+                  })
+                    .then((confirmed) => (confirmed ? deleteEntries(selectedList) : undefined))
+                    .catch(reportWorkspaceError);
+                }}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("delete")}</TooltipContent>
+          </Tooltip>
         </div>
       )}
 
@@ -975,6 +1020,7 @@ export default function WorkspaceWindow() {
           root={root}
           collapsedDirs={collapsedDirs}
           activeFsPath={activeFsPath}
+          displayedFsPaths={displayedFsPaths}
           clipboard={clipboard}
           versionCounts={versionCounts}
           selectedPaths={selectedPaths}

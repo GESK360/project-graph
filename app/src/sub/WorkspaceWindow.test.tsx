@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Provider } from "jotai";
 import { URI } from "vscode-uri";
@@ -37,7 +37,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/ui/dialog", () => ({ Dialog: { confirm: vi.fn(async () => true) } }));
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: unknown }) => children,
-  TooltipContent: () => null,
+  TooltipContent: ({ children }: { children: ReactNode }) => <span data-mock-tooltip="">{children}</span>,
   TooltipTrigger: ({ children }: { children: unknown }) => children,
 }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
@@ -64,7 +64,11 @@ vi.mock("@/core/sqlite/WorkspaceClient", () => ({
   },
 }));
 vi.mock("@/core/service/dataFileService/DeepLinkHandler", () => ({ createPageDeepLink: vi.fn(() => "") }));
-vi.mock("@/core/Tab", () => ({ ComponentTab: class {}, Tab: class {} }));
+vi.mock("@/core/Tab", () => ({
+  ComponentTab: class {},
+  Tab: class {},
+  isResourceTab: (tab: unknown) => Boolean(tab && typeof tab === "object" && "uri" in tab),
+}));
 vi.mock("@/core/TabWorkspace", () => ({
   dockWorkspacePanel: vi.fn(),
   TabWorkspace: { focus: vi.fn(), close: vi.fn() },
@@ -93,7 +97,8 @@ vi.mock("@/core/service/Settings", () => ({
 vi.mock("@/state", async () => {
   const { atom, createStore } = await import("jotai");
   return {
-    tabsAtom: atom([]),
+    tabsAtom: atom<any[]>([]),
+    tabGroupRootAtom: atom<any>(null),
     activeResourceTabAtom: atom<any>(undefined),
     store: createStore(),
   };
@@ -147,15 +152,18 @@ function rowButton(path: string) {
 }
 
 function isSelectedRow(path: string) {
-  return rowButton(path).className.includes("bg-accent/60");
+  return rowButton(path).dataset.pgWorkspaceSelected === "true";
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
   listeners.clear();
   stateRef.treeNodes = [pageA, pageB, dirNode];
   stateRef.showCreatePageToast = true;
+  const { tabGroupRootAtom, tabsAtom } = await import("@/state");
+  store.set(tabsAtom, []);
+  store.set(tabGroupRootAtom, null);
   store.set(activeResourceTabAtom, undefined);
   container = document.createElement("div");
   document.body.append(container);
@@ -379,4 +387,57 @@ it("commits the newly created page atomically with the refreshed tree and respec
   });
   await vi.waitFor(() => expect(isSelectedRow(secondPage.path)).toBe(true));
   expect(toast.success).toHaveBeenCalledExactlyOnceWith("pageCreated");
+});
+
+it("renders icon-only batch action buttons with tooltips and lights up only displayed window tabs", async () => {
+  const { tabGroupRootAtom, tabsAtom } = await import("@/state");
+  const tabA = { id: "tab-a", layout: "docked", closing: false, uri: URI.file(pageA.path) };
+  const tabB = { id: "tab-b", layout: "docked", closing: false, uri: URI.file(pageB.path) };
+  const tabOther = { id: "tab-settings", layout: "docked", closing: false };
+  store.set(tabsAtom, [tabA, tabB, tabOther] as any);
+  store.set(tabGroupRootAtom, {
+    id: "main",
+    type: "group",
+    tabIds: ["tab-a", "tab-b", "tab-settings"],
+    activeTabId: "tab-a",
+  } as any);
+  store.set(activeResourceTabAtom, tabA as any);
+
+  await act(async () =>
+    root.render(
+      <Provider store={store}>
+        <WorkspaceWindow />
+      </Provider>,
+    ),
+  );
+  await vi.waitFor(() => expect(rowButton(pageA.path)).toBeTruthy());
+
+  // 仅当前展示的 tab-a 亮起，后台标签页 tab-b 不亮
+  expect(rowButton(pageA.path).getAttribute("aria-current")).toBe("page");
+  expect(rowButton(pageB.path).getAttribute("aria-current")).toBeNull();
+
+  // 切换到非文件标签页后，所有页面均不再处于当前窗口展示态
+  await act(async () => {
+    store.set(tabGroupRootAtom, {
+      id: "main",
+      type: "group",
+      tabIds: ["tab-a", "tab-b", "tab-settings"],
+      activeTabId: "tab-settings",
+    } as any);
+  });
+  expect(rowButton(pageA.path).getAttribute("aria-current")).toBeNull();
+
+  // 多选时出现仅图标的移动/复制/删除按钮，并挂载对应 Tooltip 文案
+  await act(async () => {
+    rowButton(pageA.path).dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    rowButton(pageB.path).dispatchEvent(new MouseEvent("click", { detail: 1, ctrlKey: true, bubbles: true }));
+  });
+  const moveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="moveMany"]')!;
+  const copyBtn = container.querySelector<HTMLButtonElement>('button[aria-label="copyMany"]')!;
+  const deleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label="delete"]')!;
+  expect(moveBtn.textContent).toBe("");
+  expect(copyBtn.textContent).toBe("");
+  expect(deleteBtn.textContent).toBe("");
+  const tooltips = Array.from(container.querySelectorAll("[data-mock-tooltip]")).map((el) => el.textContent);
+  expect(tooltips).toEqual(expect.arrayContaining(["moveMany", "copyMany", "delete"]));
 });

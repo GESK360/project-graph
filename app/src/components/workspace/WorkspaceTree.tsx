@@ -16,7 +16,6 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
-  ChevronRight,
   ChevronsDownUp,
   ClipboardPaste,
   Copy,
@@ -33,13 +32,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, Ref } from "react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { WorkspaceFlatRow } from "./workspaceFlat";
 import { fileNameOf } from "./workspaceFlat";
-import { isSameWorkspacePath, reportWorkspaceError } from "./workspacePath";
+import { isSameWorkspacePath, normalizeWorkspacePath, reportWorkspaceError } from "./workspacePath";
 
 export type WorkspacePageNode = Extract<WorkspaceNode, { kind: "page" }>;
 export type WorkspaceDirNode = Extract<WorkspaceNode, { kind: "dir" }>;
@@ -94,6 +93,7 @@ interface TreeState {
   root: string;
   collapsedDirs: ReadonlySet<string>;
   activeFsPath: string | undefined;
+  displayedFsPaths?: ReadonlySet<string>;
   clipboard: WorkspaceClipboard | null;
   versionCounts: ReadonlyMap<string, number>;
   selectedPaths: ReadonlySet<string>;
@@ -112,7 +112,8 @@ export interface WorkspaceTreeProps extends TreeState {
   finishEdit: (value: string | undefined, restoreFocus: boolean) => Promise<void>;
 }
 
-const INDENT = 12;
+const INDENT = 14;
+const DIR_DOUBLE_CLICK_MS = 500;
 const RENAME_EVENT = "pg-workspace-rename";
 
 export function focusedWorkspaceRenameRow() {
@@ -307,6 +308,20 @@ function toRowClick(path: string, event: ReactMouseEvent): WorkspaceRowClick {
   return { path, ctrlKey: event.ctrlKey || event.metaKey, shiftKey: event.shiftKey };
 }
 
+function isOnOrLeftOfFolderIcon(event: ReactMouseEvent<HTMLButtonElement>, folderIconEl: SVGSVGElement | null) {
+  const target = event.target;
+  if (folderIconEl && target instanceof Node && folderIconEl.contains(target)) {
+    return true;
+  }
+  if (folderIconEl) {
+    const rect = folderIconEl.getBoundingClientRect();
+    if (rect.width > 0 && event.clientX <= rect.right) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isRenameClick(
   event: ReactMouseEvent,
   path: string,
@@ -418,6 +433,52 @@ export default function WorkspaceTree({
   );
 }
 
+/** 将文件夹与展开/折叠箭头合并为单个图标，保证同层级文件夹与页面图标对齐 */
+function FolderToggleIcon({
+  collapsed,
+  iconRef,
+  className,
+}: {
+  collapsed: boolean;
+  iconRef?: Ref<SVGSVGElement>;
+  className?: string;
+}) {
+  return (
+    <svg
+      ref={iconRef}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+      {collapsed ? <path d="m10.5 10 3.5 3.5-3.5 3.5" /> : <path d="m8.5 12 3.5 3.5 3.5-3.5" />}
+    </svg>
+  );
+}
+
+/** 展开文件夹时的层级引导竖线：对齐各祖先目录图标中心 */
+function IndentGuides({ depth }: { depth: number }) {
+  if (depth <= 0) return null;
+  return (
+    <>
+      {Array.from({ length: depth }, (_, level) => (
+        <span
+          key={level}
+          aria-hidden="true"
+          data-pg-workspace-indent-guide={level}
+          className="bg-muted-foreground/30 pointer-events-none absolute inset-y-0 w-px"
+          style={{ left: 4 + level * INDENT + 7 }}
+        />
+      ))}
+    </>
+  );
+}
+
 function EditingRow({ row, finishEdit }: Pick<WorkspaceTreeProps, "finishEdit"> & { row: WorkspaceFlatRow }) {
   const { t } = useTranslation("workspace");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -448,18 +509,13 @@ function EditingRow({ row, finishEdit }: Pick<WorkspaceTreeProps, "finishEdit"> 
 
   return (
     <div
-      className={cn(
-        "bg-accent/60 text-accent-foreground flex h-6 w-full items-center rounded-sm pr-2 text-xs",
-        isDir ? "gap-1" : "gap-1.5",
-      )}
-      style={{ paddingLeft: 4 + row.depth * INDENT + (isDir ? 0 : 18) }}
+      className="bg-accent/60 text-accent-foreground relative flex h-6 w-full items-center gap-1.5 rounded-sm pr-2 text-xs"
+      style={{ paddingLeft: 4 + row.depth * INDENT }}
       onContextMenu={(event) => event.stopPropagation()}
     >
+      <IndentGuides depth={row.depth} />
       {isDir ? (
-        <>
-          <span className="size-3.5 shrink-0" />
-          <Folder className="text-muted-foreground size-3.5 shrink-0" />
-        </>
+        <Folder className="text-muted-foreground size-3.5 shrink-0" />
       ) : (
         <FileText className="text-muted-foreground size-3.5 shrink-0" />
       )}
@@ -515,6 +571,8 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
   const collapsed = state.collapsedDirs.has(node.path);
   const isSelected = state.selectedPaths.has(node.path);
   const batch = isBatchSelection(state.selectedPaths, node.path);
+  const folderIconRef = useRef<SVGSVGElement>(null);
+  const lastNameClickAtRef = useRef<number | null>(null);
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -522,20 +580,38 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
           type="button"
           data-pg-workspace-row=""
           data-pg-workspace-path={node.path}
+          data-pg-workspace-selected={isSelected ? "true" : undefined}
           data-pg-workspace-renameable={isSelected && !batch ? "" : undefined}
           style={{ paddingLeft: 4 + row.depth * INDENT }}
           className={cn(
-            "hover:bg-accent/50 flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-xs",
+            "hover:bg-accent/50 relative flex h-6 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-xs transition-colors outline-none",
             isSelected && "bg-accent/60 text-accent-foreground",
+            batch && "ring-1 ring-emerald-500 ring-inset",
             isCutPath(state.clipboard, node.path) && "opacity-50",
             rowDropClass(state.dropTarget, node.path),
           )}
           onPointerDown={(event) => drag.start(event, row)}
           onClick={(event) => {
             if (actions.shouldIgnoreClick()) return;
-            if (isRenameClick(event, node.path, state)) {
-              actions.renameNode(node);
-              return;
+            const isPlainClick = !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+            const onOrLeftOfIcon = isOnOrLeftOfFolderIcon(event, folderIconRef.current);
+            if (isPlainClick && !onOrLeftOfIcon) {
+              const now = Date.now();
+              const lastClickAt = lastNameClickAtRef.current;
+              if (
+                state.renameOnDoubleClick &&
+                state.selectedPaths.size === 1 &&
+                state.selectedPaths.has(node.path) &&
+                lastClickAt !== null &&
+                now - lastClickAt <= DIR_DOUBLE_CLICK_MS
+              ) {
+                lastNameClickAtRef.current = null;
+                actions.renameNode(node);
+                return;
+              }
+              lastNameClickAtRef.current = now;
+            } else {
+              lastNameClickAtRef.current = null;
             }
             const click = toRowClick(node.path, event);
             actions.clickRow(click);
@@ -548,13 +624,15 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
             actions.contextRow(node.path);
           }}
         >
-          {collapsed ? (
-            <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />
-          ) : (
-            <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
-          )}
-          <Folder className="text-muted-foreground size-3.5 shrink-0" />
-          <span className="truncate">{node.name}</span>
+          <IndentGuides depth={row.depth} />
+          <FolderToggleIcon
+            collapsed={collapsed}
+            iconRef={folderIconRef}
+            className="text-muted-foreground size-3.5 shrink-0"
+          />
+          <span data-pg-workspace-dir-name="" className="min-w-0 flex-1 truncate">
+            {node.name}
+          </span>
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent>
@@ -601,7 +679,10 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
 function PageRow({ row, actions, drag, ...state }: TreeState & RowProps) {
   const { t } = useTranslation("workspace");
   const node = row.node as WorkspacePageNode;
-  const isActive = state.activeFsPath !== undefined && isSameWorkspacePath(node.path, state.activeFsPath);
+  const isActive =
+    state.displayedFsPaths !== undefined
+      ? state.displayedFsPaths.has(normalizeWorkspacePath(node.path).toLowerCase())
+      : state.activeFsPath !== undefined && isSameWorkspacePath(node.path, state.activeFsPath);
   const isSelected = state.selectedPaths.has(node.path);
   const childrenDir = findChildrenDir(row.siblings, node.name);
   const batch = isBatchSelection(state.selectedPaths, node.path);
@@ -613,11 +694,17 @@ function PageRow({ row, actions, drag, ...state }: TreeState & RowProps) {
           aria-current={isActive ? "page" : undefined}
           data-pg-workspace-row=""
           data-pg-workspace-path={node.path}
+          data-pg-workspace-selected={isSelected ? "true" : undefined}
           data-pg-workspace-renameable={isSelected && !batch ? "" : undefined}
-          style={{ paddingLeft: 4 + row.depth * INDENT + 18 }}
+          style={{ paddingLeft: 4 + row.depth * INDENT }}
           className={cn(
-            "hover:bg-accent/50 flex h-6 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-xs",
-            isSelected && "bg-accent/60 text-accent-foreground",
+            "hover:bg-accent/50 relative flex h-6 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-xs transition-colors outline-none",
+            !isActive && !isSelected && "text-muted-foreground hover:text-foreground",
+            isActive &&
+              "bg-primary/20 text-foreground hover:bg-primary/25 ring-primary/40 font-medium ring-1 ring-inset",
+            !isActive && isSelected && "bg-accent/60 text-accent-foreground",
+            batch && !isActive && "bg-accent/60 text-accent-foreground",
+            batch && "ring-1 ring-emerald-500 ring-inset",
             isCutPath(state.clipboard, node.path) && "opacity-50",
             rowDropClass(state.dropTarget, node.path),
           )}
@@ -638,7 +725,8 @@ function PageRow({ row, actions, drag, ...state }: TreeState & RowProps) {
             actions.contextRow(node.path);
           }}
         >
-          <FileText className="text-muted-foreground size-3.5 shrink-0" />
+          <IndentGuides depth={row.depth} />
+          <FileText className={cn("size-3.5 shrink-0", isActive ? "text-foreground" : "text-muted-foreground")} />
           <span className="truncate">{node.name}</span>
           {childrenDir && (
             <ChevronDown
