@@ -12,9 +12,42 @@ const SYSTEM_COLUMNS: &[&str] = &[
     "updatedAt",
     "parents",
     "children",
+    "roots",
+    "isRoot",
     "outer",
     "inner",
 ];
+
+const IS_ROOT_SQL_EXPR: &str = "(EXISTS (SELECT 1 FROM edges ed JOIN entities ce ON ce.uuid = ed.target_uuid AND ce.is_row = 1 WHERE ed.source_uuid = e.uuid AND ed.target_uuid != e.uuid AND COALESCE(json_extract(ed.props_json, '$.lineType'), 'solid') != 'dashed') AND NOT EXISTS (SELECT 1 FROM edges ed JOIN entities pe ON pe.uuid = ed.source_uuid AND pe.is_row = 1 WHERE ed.target_uuid = e.uuid AND ed.source_uuid != e.uuid AND COALESCE(json_extract(ed.props_json, '$.lineType'), 'solid') != 'dashed'))";
+
+const ROOTS_CTE_SQL: &str = "WITH RECURSIVE _solid_edges(src, dst) AS (
+  SELECT ed.source_uuid, ed.target_uuid
+  FROM edges ed
+  JOIN entities se ON se.uuid = ed.source_uuid AND se.is_row = 1
+  JOIN entities te ON te.uuid = ed.target_uuid AND te.is_row = 1
+  WHERE ed.source_uuid != ed.target_uuid
+    AND COALESCE(json_extract(ed.props_json, '$.lineType'), 'solid') != 'dashed'
+),
+_tree_roots(uuid) AS (
+  SELECT DISTINCT src FROM _solid_edges
+  EXCEPT
+  SELECT DISTINCT dst FROM _solid_edges
+),
+_node_roots(node_uuid, root_uuid) AS (
+  SELECT uuid, uuid FROM _tree_roots
+  UNION
+  SELECT se.dst, nr.root_uuid
+  FROM _node_roots nr
+  JOIN _solid_edges se ON se.src = nr.node_uuid
+) ";
+
+fn roots_cte_prefix(parts: &[&str]) -> &'static str {
+    if parts.iter().any(|p| p.contains("_node_roots")) {
+        ROOTS_CTE_SQL
+    } else {
+        ""
+    }
+}
 
 /// 自然排序比较器，与前端 `Intl.Collator(undefined, { numeric: true, sensitivity: "base" })` 保持一致。
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -335,6 +368,10 @@ pub struct V3TableRowRecord {
     pub updated_at: i64,
     pub parents: Vec<V3RelationItemRecord>,
     pub children: Vec<V3RelationItemRecord>,
+    #[serde(default)]
+    pub roots: Vec<V3RelationItemRecord>,
+    #[serde(default)]
+    pub is_root: bool,
     pub outer: Option<V3RelationItemRecord>,
     pub inner: Vec<V3RelationItemRecord>,
     pub can_edit_inner: bool,
@@ -608,7 +645,8 @@ fn get_filter_kind(col_id: &str, col_meta: Option<&ColumnMeta>) -> FilterKind {
     match col_id {
         "images" => FilterKind::Images,
         "createdAt" | "updatedAt" => FilterKind::Date,
-        "parents" | "children" | "outer" | "inner" => FilterKind::Relation,
+        "parents" | "children" | "roots" | "outer" | "inner" => FilterKind::Relation,
+        "isRoot" => FilterKind::Select,
         "name" => FilterKind::Text,
         _ => match col_meta.map(|c| c.col_type.as_str()) {
             Some("number") => FilterKind::Number,
@@ -779,6 +817,27 @@ fn build_column_filter_sql(
                 format!("EXISTS (SELECT 1 FROM edges ed JOIN entities ce ON ce.uuid = ed.target_uuid AND ce.is_row = 1 WHERE ed.source_uuid = e.uuid AND ed.target_uuid != e.uuid AND ed.target_uuid IN ({list}))")
             };
             Some(combine_empty_and_match(is_empty, &has_match, include_empty))
+        }
+        "roots" => {
+            let is_empty = "NOT EXISTS (SELECT 1 FROM _node_roots nr WHERE nr.node_uuid = e.uuid)";
+            let has_match = if values.is_empty() {
+                "0".to_string()
+            } else {
+                let list = params.bind_list_str(values);
+                format!("EXISTS (SELECT 1 FROM _node_roots nr WHERE nr.node_uuid = e.uuid AND nr.root_uuid IN ({list}))")
+            };
+            Some(combine_empty_and_match(is_empty, &has_match, include_empty))
+        }
+        "isRoot" => {
+            let want_true = values.iter().any(|v| v == "true");
+            let want_false = values.iter().any(|v| v == "false");
+            let has_match = match (want_true, want_false) {
+                (true, true) => "1".to_string(),
+                (true, false) => IS_ROOT_SQL_EXPR.to_string(),
+                (false, true) => format!("NOT {IS_ROOT_SQL_EXPR}"),
+                (false, false) => "0".to_string(),
+            };
+            Some(combine_empty_and_match("0", &has_match, include_empty))
         }
         "outer" => {
             let is_empty = "(e.parent_section_uuid IS NULL OR NOT EXISTS (SELECT 1 FROM entities oe WHERE oe.uuid = e.parent_section_uuid AND oe.is_row = 1))";
@@ -1132,6 +1191,12 @@ fn build_set_condition_sql(
             "children" => Some(
                 "SELECT DISTINCT ed.target_uuid AS tok FROM edges ed JOIN entities ce ON ce.uuid = ed.target_uuid AND ce.is_row = 1 WHERE ed.source_uuid = e.uuid AND ed.target_uuid != e.uuid".to_string(),
             ),
+            "roots" => Some(
+                "SELECT nr.root_uuid AS tok FROM _node_roots nr WHERE nr.node_uuid = e.uuid".to_string(),
+            ),
+            "isRoot" => Some(format!(
+                "SELECT CASE WHEN {IS_ROOT_SQL_EXPR} THEN 'true' ELSE 'false' END AS tok"
+            )),
             "outer" => Some(
                 "SELECT e.parent_section_uuid AS tok FROM entities oe WHERE oe.uuid = e.parent_section_uuid AND oe.is_row = 1".to_string(),
             ),
@@ -1217,6 +1282,11 @@ fn build_extra_group_filter_sql(
                 let p = params.bind_str(k.clone());
                 format!("e.parent_section_uuid = {p}")
             }
+        },
+        "isRoot" => match extra.group_key.as_deref() {
+            Some("true") => IS_ROOT_SQL_EXPR.to_string(),
+            Some("false") => format!("NOT {IS_ROOT_SQL_EXPR}"),
+            _ => "0".to_string(),
         },
         _ => {
             let meta = col_meta?;
@@ -1350,6 +1420,14 @@ fn build_order_by_clause(
             "(CASE WHEN COALESCE((SELECT group_concat(lbl, ', ') FROM (SELECT TRIM(ce.text) AS lbl FROM edges ed JOIN entities ce ON ce.uuid = ed.target_uuid AND ce.is_row = 1 WHERE ed.source_uuid = e.uuid AND ed.target_uuid != e.uuid AND TRIM(ce.text) != '' GROUP BY ce.uuid ORDER BY TRIM(ce.text) COLLATE \"NATURAL\" ASC)), '') = '' THEN 1 ELSE 0 END) ASC,
              COALESCE((SELECT group_concat(lbl, ', ') FROM (SELECT TRIM(ce.text) AS lbl FROM edges ed JOIN entities ce ON ce.uuid = ed.target_uuid AND ce.is_row = 1 WHERE ed.source_uuid = e.uuid AND ed.target_uuid != e.uuid AND TRIM(ce.text) != '' GROUP BY ce.uuid ORDER BY TRIM(ce.text) COLLATE \"NATURAL\" ASC)), '') COLLATE \"NATURAL\" {dir},
              e.sort_order ASC, e.rowid ASC"
+        ),
+        "roots" => format!(
+            "(CASE WHEN COALESCE((SELECT group_concat(lbl, ', ') FROM (SELECT TRIM(re.text) AS lbl FROM _node_roots nr JOIN entities re ON re.uuid = nr.root_uuid WHERE nr.node_uuid = e.uuid AND TRIM(re.text) != '' GROUP BY re.uuid ORDER BY TRIM(re.text) COLLATE \"NATURAL\" ASC)), '') = '' THEN 1 ELSE 0 END) ASC,
+             COALESCE((SELECT group_concat(lbl, ', ') FROM (SELECT TRIM(re.text) AS lbl FROM _node_roots nr JOIN entities re ON re.uuid = nr.root_uuid WHERE nr.node_uuid = e.uuid AND TRIM(re.text) != '' GROUP BY re.uuid ORDER BY TRIM(re.text) COLLATE \"NATURAL\" ASC)), '') COLLATE \"NATURAL\" {dir},
+             e.sort_order ASC, e.rowid ASC"
+        ),
+        "isRoot" => format!(
+            "CASE WHEN {IS_ROOT_SQL_EXPR} THEN 1 ELSE 0 END {dir}, e.sort_order ASC, e.rowid ASC"
         ),
         "outer" => format!(
             "CASE WHEN COALESCE((SELECT TRIM(oe.text) FROM entities oe WHERE oe.uuid = e.parent_section_uuid AND oe.is_row = 1), '') = '' THEN 1 ELSE 0 END ASC,
@@ -1803,6 +1881,120 @@ fn hydrate_page_rows(
         }
     }
 
+    // 4b. 计算当前页实体的根节点（roots）与是否根节点（is_root）
+    let mut roots_by_uuid: HashMap<String, Vec<V3RelationItemRecord>> = HashMap::new();
+    let mut is_root_by_uuid: HashMap<String, bool> = HashMap::new();
+    {
+        let mut solid_parents: HashMap<String, Vec<String>> = HashMap::new();
+        let mut solid_parent_seen: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut solid_has_outgoing: HashSet<String> = HashSet::new();
+        let mut stmt = conn
+            .prepare(
+                "SELECT ed.source_uuid, ed.target_uuid
+                 FROM edges ed
+                 JOIN entities se ON se.uuid = ed.source_uuid AND se.is_row = 1
+                 JOIN entities te ON te.uuid = ed.target_uuid AND te.is_row = 1
+                 WHERE ed.source_uuid != ed.target_uuid
+                   AND COALESCE(json_extract(ed.props_json, '$.lineType'), 'solid') != 'dashed'
+                 ORDER BY ed.sort_order ASC, ed.rowid ASC",
+            )
+            .map_err(|e| format!("查询实线边构建根节点索引失败: {e}"))?;
+        let edge_rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| format!("读取实线边构建根节点索引失败: {e}"))?;
+        for r in edge_rows {
+            let (src, dst) = r.map_err(|e| format!("解析实线边失败: {e}"))?;
+            solid_has_outgoing.insert(src.clone());
+            if solid_parent_seen
+                .entry(dst.clone())
+                .or_default()
+                .insert(src.clone())
+            {
+                solid_parents.entry(dst).or_default().push(src);
+            }
+        }
+
+        let tree_root_ids: HashSet<String> = solid_has_outgoing
+            .iter()
+            .filter(|uid| solid_parents.get(*uid).map_or(true, |p| p.is_empty()))
+            .cloned()
+            .collect();
+
+        let mut root_uuids_by_page_row: HashMap<String, Vec<String>> = HashMap::new();
+        let mut needed_root_ids: HashSet<String> = HashSet::new();
+        for uid in &page_uuids {
+            let is_root = tree_root_ids.contains(uid);
+            is_root_by_uuid.insert(uid.clone(), is_root);
+            if is_root {
+                needed_root_ids.insert(uid.clone());
+                root_uuids_by_page_row.insert(uid.clone(), vec![uid.clone()]);
+            } else if solid_parents.get(uid).map_or(false, |p| !p.is_empty()) {
+                let mut found: Vec<String> = Vec::new();
+                let mut found_seen: HashSet<String> = HashSet::new();
+                let mut visited: HashSet<String> = HashSet::new();
+                visited.insert(uid.clone());
+                let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+                queue.push_back(uid.clone());
+                while let Some(curr) = queue.pop_front() {
+                    if let Some(parents) = solid_parents.get(&curr) {
+                        for pid in parents {
+                            if tree_root_ids.contains(pid) {
+                                if found_seen.insert(pid.clone()) {
+                                    needed_root_ids.insert(pid.clone());
+                                    found.push(pid.clone());
+                                }
+                            } else if visited.insert(pid.clone()) {
+                                queue.push_back(pid.clone());
+                            }
+                        }
+                    }
+                }
+                if !found.is_empty() {
+                    root_uuids_by_page_row.insert(uid.clone(), found);
+                }
+            }
+        }
+
+        if !needed_root_ids.is_empty() {
+            let root_id_list: Vec<String> = needed_root_ids.into_iter().collect();
+            let r_phs: String = (1..=root_id_list.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let r_vals: Vec<SqlValue> = root_id_list.into_iter().map(SqlValue::Text).collect();
+            let mut root_meta: HashMap<String, V3RelationItemRecord> = HashMap::new();
+            let sql = format!(
+                "SELECT uuid, kind, text, props_json FROM entities WHERE uuid IN ({r_phs}) AND is_row = 1"
+            );
+            let mut stmt = conn
+                .prepare(&sql)
+                .map_err(|e| format!("批量查询根节点元信息失败: {e}"))?;
+            let rows = stmt
+                .query_map(params_from_iter(r_vals.iter()), |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| format!("读取根节点元信息失败: {e}"))?;
+            for r in rows {
+                let (uuid, kind, text, props_json) =
+                    r.map_err(|e| format!("解析根节点元信息失败: {e}"))?;
+                let label = resolve_primary_text_from_row(&kind, &text, &props_json);
+                root_meta.insert(uuid.clone(), V3RelationItemRecord { uuid, label, kind });
+            }
+            for (row_uid, r_ids) in root_uuids_by_page_row {
+                let items: Vec<V3RelationItemRecord> = r_ids
+                    .into_iter()
+                    .filter_map(|rid| root_meta.get(&rid).cloned())
+                    .collect();
+                roots_by_uuid.insert(row_uid, items);
+            }
+        }
+    }
+
     // 5. 按原始分页顺序组装
     let mut out = Vec::with_capacity(raw_rows.len());
     for raw in raw_rows {
@@ -1834,6 +2026,8 @@ fn hydrate_page_rows(
             updated_at: raw.updated_at,
             parents: parents_by_uuid.remove(&raw.uuid).unwrap_or_default(),
             children: children_by_uuid.remove(&raw.uuid).unwrap_or_default(),
+            roots: roots_by_uuid.remove(&raw.uuid).unwrap_or_default(),
+            is_root: is_root_by_uuid.remove(&raw.uuid).unwrap_or(false),
             outer,
             inner,
             cell_values: cells_by_uuid.remove(&raw.uuid).unwrap_or_default(),
@@ -1873,7 +2067,8 @@ pub fn query_table_page(conn: &Connection, query: &TablePageQuery) -> Result<Tab
         &today_key,
         &mut count_params,
     );
-    let count_sql = format!("SELECT COUNT(*) FROM entities e WHERE {count_where}");
+    let count_cte = roots_cte_prefix(&[&count_where]);
+    let count_sql = format!("{count_cte}SELECT COUNT(*) FROM entities e WHERE {count_where}");
     let total_count: usize = conn
         .query_row(&count_sql, params_from_iter(count_params.values.iter()), |r| {
             r.get::<_, i64>(0)
@@ -1896,8 +2091,9 @@ pub fn query_table_page(conn: &Connection, query: &TablePageQuery) -> Result<Tab
     page_params.values.push(SqlValue::Integer(query.offset as i64));
     let p_offset = format!("?{}", page_params.values.len());
 
+    let page_cte = roots_cte_prefix(&[&page_where, &order_by]);
     let page_sql = format!(
-        "SELECT e.uuid, e.kind, e.parent_section_uuid, e.text, e.props_json, e.created_at, e.updated_at, e.sort_order
+        "{page_cte}SELECT e.uuid, e.kind, e.parent_section_uuid, e.text, e.props_json, e.created_at, e.updated_at, e.sort_order
          FROM entities e
          WHERE {page_where}
          ORDER BY {order_by}
@@ -2143,6 +2339,79 @@ pub fn query_filter_buckets(
                 .map_err(|e| format!("统计 children 非空行失败: {e}"))? as usize;
             empty_count = total_rows.saturating_sub(non_empty_rows);
             buckets.sort_by(|a, b| natural_cmp(&a.label, &b.label));
+        }
+        "roots" => {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "{ROOTS_CTE_SQL}SELECT re.uuid, re.kind, re.text, re.props_json, COUNT(DISTINCT nr.node_uuid)
+                     FROM _node_roots nr
+                     JOIN entities re ON re.uuid = nr.root_uuid AND re.is_row = 1
+                     GROUP BY re.uuid"
+                ))
+                .map_err(|e| format!("查询 roots 分桶失败: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)? as usize,
+                    ))
+                })
+                .map_err(|e| format!("读取 roots 分桶失败: {e}"))?;
+            for r in rows {
+                let (uuid, kind, text, props, cnt) =
+                    r.map_err(|e| format!("解析 roots 分桶失败: {e}"))?;
+                let label = resolve_primary_text_from_row(&kind, &text, &props);
+                let trimmed = label.trim().to_string();
+                buckets.push(ColumnFilterBucketRecord {
+                    label: if trimmed.is_empty() { uuid.clone() } else { trimmed },
+                    key: uuid,
+                    count: cnt,
+                    color: None,
+                });
+            }
+            let non_empty_rows: usize = conn
+                .query_row(
+                    &format!("{ROOTS_CTE_SQL}SELECT COUNT(DISTINCT node_uuid) FROM _node_roots"),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| format!("统计 roots 非空行失败: {e}"))? as usize;
+            empty_count = total_rows.saturating_sub(non_empty_rows);
+            buckets.sort_by(|a, b| natural_cmp(&a.label, &b.label));
+        }
+        "isRoot" => {
+            let true_count: usize = conn
+                .query_row(
+                    &format!(
+                        "SELECT COALESCE(SUM(CASE WHEN {IS_ROOT_SQL_EXPR} THEN 1 ELSE 0 END), 0)
+                         FROM entities e
+                         WHERE e.is_row = 1"
+                    ),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| format!("查询 isRoot 分桶失败: {e}"))? as usize;
+            let false_count = total_rows.saturating_sub(true_count);
+            if true_count > 0 {
+                buckets.push(ColumnFilterBucketRecord {
+                    key: "true".to_string(),
+                    label: "是".to_string(),
+                    count: true_count,
+                    color: Some("amber".to_string()),
+                });
+            }
+            if false_count > 0 {
+                buckets.push(ColumnFilterBucketRecord {
+                    key: "false".to_string(),
+                    label: "否".to_string(),
+                    count: false_count,
+                    color: Some("gray".to_string()),
+                });
+            }
+            empty_count = 0;
         }
         "outer" => {
             let mut stmt = conn
@@ -2696,9 +2965,10 @@ pub fn query_group_counts(
         &mut base_params,
     );
 
+    let base_cte = roots_cte_prefix(&[&where_sql]);
     let total_count: usize = conn
         .query_row(
-            &format!("SELECT COUNT(*) FROM entities e WHERE {where_sql}"),
+            &format!("{base_cte}SELECT COUNT(*) FROM entities e WHERE {where_sql}"),
             params_from_iter(base_params.values.iter()),
             |r| r.get::<_, i64>(0),
         )
@@ -2731,8 +3001,9 @@ pub fn query_group_counts(
 
         let mut counts_by_outer: HashMap<String, usize> = HashMap::new();
         {
+            let outer_cte = roots_cte_prefix(&[&where_sql]);
             let sql = format!(
-                "SELECT oe.uuid, COUNT(*)
+                "{outer_cte}SELECT oe.uuid, COUNT(*)
                  FROM entities e
                  JOIN entities oe ON oe.uuid = e.parent_section_uuid AND oe.is_row = 1
                  WHERE {where_sql}
@@ -2801,8 +3072,9 @@ pub fn query_group_counts(
                 &mut q_params,
             );
             let p_col = q_params.bind_str(meta.id.clone());
+            let sel_cte = roots_cte_prefix(&[&q_where]);
             let sql = format!(
-                "SELECT cv.val_text, COUNT(*)
+                "{sel_cte}SELECT cv.val_text, COUNT(*)
                  FROM entities e
                  JOIN cell_values cv ON cv.entity_uuid = e.uuid AND cv.col_id = {p_col}
                  WHERE {q_where} AND cv.val_text IS NOT NULL
@@ -2851,8 +3123,9 @@ pub fn query_group_counts(
                 &mut q_params,
             );
             let p_col = q_params.bind_str(meta.id.clone());
+            let formula_cte = roots_cte_prefix(&[&q_where]);
             let sql = format!(
-                "SELECT TRIM(fc.display_text) AS k, COUNT(*)
+                "{formula_cte}SELECT TRIM(fc.display_text) AS k, COUNT(*)
                  FROM entities e
                  JOIN formula_cache fc ON fc.entity_uuid = e.uuid AND fc.col_id = {p_col}
                  WHERE {q_where} AND fc.kind != 'empty' AND TRIM(fc.display_text) != ''
@@ -2896,8 +3169,9 @@ pub fn query_group_counts(
                 &mut q_params,
             );
             let p_col = q_params.bind_str(meta.id.clone());
+            let txt_cte = roots_cte_prefix(&[&q_where]);
             let sql = format!(
-                "SELECT TRIM(COALESCE(cv.val_text, '')) AS k, COUNT(*)
+                "{txt_cte}SELECT TRIM(COALESCE(cv.val_text, '')) AS k, COUNT(*)
                  FROM entities e
                  JOIN cell_values cv ON cv.entity_uuid = e.uuid AND cv.col_id = {p_col}
                  WHERE {q_where} AND TRIM(COALESCE(cv.val_text, '')) != ''
@@ -2964,8 +3238,9 @@ pub fn query_date_range(
     let order_by = build_order_by_clause(query.sort.as_ref(), &col_map, &mut params);
 
     // 扫描筛选后的行日期键与排序位置（纯标量读取，不拉取大字段/关系，5000 行 < 2ms）
+    let scan_cte = roots_cte_prefix(&[&base_where, &order_by]);
     let scan_sql = format!(
-        "SELECT e.uuid, e.kind, e.parent_section_uuid, e.text, e.props_json, e.created_at, e.updated_at, e.sort_order,
+        "{scan_cte}SELECT e.uuid, e.kind, e.parent_section_uuid, e.text, e.props_json, e.created_at, e.updated_at, e.sort_order,
                 {start_expr} AS s_key,
                 {end_expr} AS e_key
          FROM entities e

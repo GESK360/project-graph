@@ -84,8 +84,13 @@ stageTable:
     updatedAt: Last edited time
     parents: Parent nodes
     children: Child nodes
+    roots: Root nodes
+    isRoot: Is root
     outer: Outer node
     inner: Inner nodes
+  boolean:
+    yes: Yes
+    no: No
   columnTypes:
     text: Text
     number: Number

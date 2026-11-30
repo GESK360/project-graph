@@ -248,6 +248,8 @@ function KanbanColumnCardList({
               if (cid === "updatedAt") return row.updatedAt > 0;
               if (cid === "parents") return row.parents.length > 0;
               if (cid === "children") return row.children.length > 0;
+              if (cid === "roots") return (row.roots?.length ?? 0) > 0;
+              if (cid === "isRoot") return true;
               if (cid === "outer") return row.outer !== null;
               if (cid === "inner") return row.inner.length > 0;
               if (!customCol) return false;

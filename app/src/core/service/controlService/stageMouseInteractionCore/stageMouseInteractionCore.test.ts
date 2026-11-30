@@ -31,4 +31,29 @@ describe("hover coalescing", () => {
     expect(interaction.firstHoverEdge).toBeUndefined();
     expect(contains).toHaveBeenCalledTimes(2);
   });
+
+  it("suppresses edge hover while mind-map dragging", () => {
+    const edge = { collisionBox: { isContainsPoint: () => true } };
+    const entityClickSelectAndMove = { isMindMapDragging: true };
+    const project = {
+      controller: { entityClickSelectAndMove },
+      stageManager: {
+        isHiddenByBranchCollapse: () => false,
+        getEdges: () => [edge],
+        getAssociations: () => [],
+        getSections: () => [],
+        getConnectPoints: () => [],
+      },
+      sectionMethods: { isAssociationCoveredByBigTitleSection: () => false },
+    };
+    const interaction = new MouseInteraction(project as never);
+    interaction.updateByMouseMove(new Vector(10, 10));
+    expect(interaction.hoverEdges).toEqual([]);
+    expect(interaction.firstHoverEdge).toBeUndefined();
+
+    entityClickSelectAndMove.isMindMapDragging = false;
+    interaction.updateByMouseMove(new Vector(10, 10));
+    expect(interaction.hoverEdges).toEqual([edge]);
+    expect(interaction.firstHoverEdge).toBe(edge);
+  });
 });

@@ -335,7 +335,9 @@ function FilterConditionCard({
           ? row.outer
             ? [row.outer]
             : []
-          : row[condition.columnId as "parents" | "children" | "inner"];
+          : condition.columnId === "roots"
+            ? (row.roots ?? [])
+            : row[condition.columnId as "parents" | "children" | "inner"];
       for (const item of list) {
         if (!byId.has(item.uuid)) {
           byId.set(item.uuid, item.label.trim() || item.uuid);
@@ -413,7 +415,14 @@ function FilterConditionCard({
     if (kind === "select") {
       const vals = condition.values ?? [];
       if (vals.length === 0) return opText;
-      const optMap = new Map((customCol?.options ?? []).map((o) => [o.id, o.name]));
+      const selectOpts =
+        condition.columnId === "isRoot"
+          ? [
+              { id: "true", name: t("boolean.yes"), color: "amber" },
+              { id: "false", name: t("boolean.no"), color: "gray" },
+            ]
+          : (customCol?.options ?? []);
+      const optMap = new Map(selectOpts.map((o) => [o.id, o.name]));
       const names = vals.map((id) => optMap.get(id)).filter((n): n is string => Boolean(n));
       return names.length > 0 ? `${opText} ${names.join(", ")}` : opText;
     }
@@ -430,7 +439,7 @@ function FilterConditionCard({
 
   const selectedValuesSet = useMemo(() => new Set(condition.values ?? []), [condition.values]);
   const singleChoiceMode =
-    (customCol?.type === "select" || condition.columnId === "outer") &&
+    (customCol?.type === "select" || condition.columnId === "outer" || condition.columnId === "isRoot") &&
     (condition.operator === "eq" || condition.operator === "neq");
 
   const toggleSelectableId = (targetId: string) => {
@@ -448,10 +457,16 @@ function FilterConditionCard({
   const trimmedOptSearch = optionSearch.trim().toLowerCase();
   const filteredSelectOptions = useMemo(() => {
     if (kind !== "select") return [];
-    const opts = customCol?.options ?? [];
+    const opts =
+      condition.columnId === "isRoot"
+        ? [
+            { id: "true", name: t("boolean.yes"), color: "amber" },
+            { id: "false", name: t("boolean.no"), color: "gray" },
+          ]
+        : (customCol?.options ?? []);
     if (!trimmedOptSearch) return opts;
     return opts.filter((opt) => opt.name.toLowerCase().includes(trimmedOptSearch));
-  }, [customCol?.options, kind, trimmedOptSearch]);
+  }, [condition.columnId, customCol?.options, kind, t, trimmedOptSearch]);
 
   const filteredRelationCandidates = useMemo(() => {
     if (kind !== "relation") return [];

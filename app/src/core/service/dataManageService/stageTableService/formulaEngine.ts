@@ -148,6 +148,8 @@ const DEFAULT_SYSTEM_LABELS: Record<SystemColumnId, string[]> = {
   updatedAt: ["最后编辑时间", "最後編輯時間", "Last edited time", "Terakhir diedit", "updatedAt"],
   parents: ["父节点", "父節點", "Parent nodes", "Simpul induk", "parents"],
   children: ["子节点", "子節點", "Child nodes", "Simpul anak", "children"],
+  roots: ["根节点", "根節點", "Root nodes", "Simpul akar", "roots"],
+  isRoot: ["是否根节点", "是否根節點", "Is root", "Apakah akar", "isRoot"],
   outer: ["外节点", "外節點", "Outer node", "Simpul luar", "outer"],
   inner: ["内节点", "內節點", "Inner nodes", "Simpul dalam", "inner"],
 };
@@ -1327,7 +1329,7 @@ export function normalizeFormulaColumnRefs(source: string, lookup: FormulaColumn
   return out;
 }
 
-const RELATION_SYSTEM_COLUMNS = new Set<string>(["parents", "children", "outer", "inner"]);
+const RELATION_SYSTEM_COLUMNS = new Set<string>(["parents", "children", "roots", "outer", "inner"]);
 
 export function analyzeFormulaAst(
   ast: FormulaAstNode | null,
@@ -2818,6 +2820,10 @@ function readRawColumnValue(
         return row.parents.map((item) => ({ kind: "row", uuid: item.uuid, label: item.label }));
       case "children":
         return row.children.map((item) => ({ kind: "row", uuid: item.uuid, label: item.label }));
+      case "roots":
+        return (row.roots ?? []).map((item) => ({ kind: "row", uuid: item.uuid, label: item.label }));
+      case "isRoot":
+        return Boolean(row.isRoot);
       case "outer":
         return row.outer ? { kind: "row", uuid: row.outer.uuid, label: row.outer.label } : null;
       case "inner":

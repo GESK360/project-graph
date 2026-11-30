@@ -2540,12 +2540,21 @@ export function StageTableSpacedRepetitionView({
                             )}
 
                             {/* 拓扑关系只读摘要（若节点存在关联） */}
-                            {(["parents", "children", "outer", "inner"] as const).some((relCol) =>
-                              relCol === "outer" ? Boolean(row.outer) : row[relCol].length > 0,
+                            {(["parents", "children", "roots", "outer", "inner"] as const).some((relCol) =>
+                              relCol === "outer"
+                                ? Boolean(row.outer)
+                                : relCol === "roots"
+                                  ? (row.roots?.length ?? 0) > 0
+                                  : row[relCol].length > 0,
                             ) && (
                               <div className="border-border/50 space-y-1.5 border-t pt-2">
-                                {(["parents", "children", "outer", "inner"] as const).map((relCol) => {
-                                  const hasVal = relCol === "outer" ? Boolean(row.outer) : row[relCol].length > 0;
+                                {(["parents", "children", "roots", "outer", "inner"] as const).map((relCol) => {
+                                  const hasVal =
+                                    relCol === "outer"
+                                      ? Boolean(row.outer)
+                                      : relCol === "roots"
+                                        ? (row.roots?.length ?? 0) > 0
+                                        : row[relCol].length > 0;
                                   if (!hasVal) return null;
                                   return (
                                     <div key={relCol} className="space-y-0.5">

@@ -117,6 +117,8 @@ export interface StageTableRow {
   updatedAt: number;
   parents: StageTableRelationItem[];
   children: StageTableRelationItem[];
+  roots?: StageTableRelationItem[];
+  isRoot?: boolean;
   outer: StageTableRelationItem | null;
   inner: StageTableRelationItem[];
   canEditInner: boolean;
@@ -127,6 +129,8 @@ export interface StageTableRow {
 interface RowRelationSets {
   parents: ConnectableEntity[];
   children: ConnectableEntity[];
+  roots: ConnectableEntity[];
+  isRoot: boolean;
   outer: Section | null;
   inner: ConnectableEntity[];
 }
@@ -357,6 +361,8 @@ export class StageTableService implements Service {
         updatedAt: entity.updatedAt,
         parents: rel.parents.map((item) => this.toRelationItem(item)),
         children: rel.children.map((item) => this.toRelationItem(item)),
+        roots: rel.roots.map((item) => this.toRelationItem(item)),
+        isRoot: rel.isRoot,
         outer: rel.outer ? this.toRelationItem(rel.outer) : null,
         inner: rel.inner.map((item) => this.toRelationItem(item)),
         canEditInner: isEditableContainer,
@@ -2419,16 +2425,23 @@ export class StageTableService implements Service {
     const relations = new Map<string, RowRelationSets>();
     const parentSeen = new Map<string, Set<string>>();
     const childSeen = new Map<string, Set<string>>();
+    const solidParents = new Map<string, string[]>();
+    const solidParentSeen = new Map<string, Set<string>>();
+    const solidHasOutgoing = new Set<string>();
 
     for (const entity of rowEntities) {
       rowMap.set(entity.uuid, entity);
       parentSeen.set(entity.uuid, new Set());
       childSeen.set(entity.uuid, new Set());
+      solidParents.set(entity.uuid, []);
+      solidParentSeen.set(entity.uuid, new Set());
       const outer = entity.parentSection && isTableRowEntity(entity.parentSection) ? entity.parentSection : null;
       const inner = entity instanceof Section ? entity.children.filter(isTableRowEntity) : [];
       relations.set(entity.uuid, {
         parents: [],
         children: [],
+        roots: [],
+        isRoot: false,
         outer,
         inner,
       });
@@ -2453,10 +2466,55 @@ export class StageTableService implements Service {
         parentsSet.add(sourceId);
         relations.get(targetId)!.parents.push(sourceEntity);
       }
+
+      const isDashed = "lineType" in edge && (edge as { lineType?: string }).lineType === "dashed";
+      if (!isDashed) {
+        solidHasOutgoing.add(sourceId);
+        const sParents = solidParentSeen.get(targetId)!;
+        if (!sParents.has(sourceId)) {
+          sParents.add(sourceId);
+          solidParents.get(targetId)!.push(sourceId);
+        }
+      }
+    }
+
+    // Tree root = no solid incoming edge AND at least one solid outgoing edge (isolated nodes are not roots).
+    const treeRootIds = new Set<string>();
+    for (const entity of rowEntities) {
+      if (solidHasOutgoing.has(entity.uuid) && solidParents.get(entity.uuid)!.length === 0) {
+        treeRootIds.add(entity.uuid);
+      }
     }
 
     for (const entity of rowEntities) {
       const rel = relations.get(entity.uuid)!;
+      const isRoot = treeRootIds.has(entity.uuid);
+      rel.isRoot = isRoot;
+      if (isRoot) {
+        rel.roots = [entity];
+      } else if (solidParents.get(entity.uuid)!.length > 0) {
+        const foundRoots: ConnectableEntity[] = [];
+        const foundRootIds = new Set<string>();
+        const visited = new Set<string>([entity.uuid]);
+        const queue: string[] = [entity.uuid];
+        while (queue.length > 0) {
+          const curr = queue.shift()!;
+          for (const parentId of solidParents.get(curr) ?? []) {
+            if (treeRootIds.has(parentId)) {
+              if (!foundRootIds.has(parentId)) {
+                foundRootIds.add(parentId);
+                const rootEntity = rowMap.get(parentId);
+                if (rootEntity) foundRoots.push(rootEntity);
+              }
+            } else if (!visited.has(parentId)) {
+              visited.add(parentId);
+              queue.push(parentId);
+            }
+          }
+        }
+        rel.roots = foundRoots;
+      }
+
       if (entity.parentSection && rowMap.has(entity.parentSection.uuid)) {
         rel.outer = entity.parentSection;
       } else {

@@ -36,6 +36,10 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
   private currentViewLocation = Vector.getZero();
   private hasMovedEntity = false;
 
+  public get isMindMapDragging(): boolean {
+    return this.mindMapDrag !== null;
+  }
+
   public get mindMapDragPreview() {
     const drag = this.mindMapDrag;
     if (!drag?.preview || Settings.viewerMode || Settings.mouseLeftMode !== "selectAndMove") return null;

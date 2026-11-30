@@ -947,6 +947,36 @@ const StageTableVirtualCell = React.memo(function StageTableVirtualCell({
         />
       )}
 
+      {colId === "roots" && (
+        <div className="flex min-h-8 flex-wrap items-center gap-1 px-2.5 py-1 select-none">
+          {(row.roots ?? []).length > 0 ? (
+            (row.roots ?? []).map((item) => (
+              <span
+                key={item.uuid}
+                className="bg-muted text-foreground/90 inline-flex max-w-36 truncate rounded px-1.5 py-0.5 text-[11px]"
+                title={getDisplayLabel(item, t)}
+              >
+                {getDisplayLabel(item, t)}
+              </span>
+            ))
+          ) : (
+            <span className="text-muted-foreground/50 text-[11px]">-</span>
+          )}
+        </div>
+      )}
+
+      {colId === "isRoot" && (
+        <div className="flex min-h-8 items-center px-2.5 py-1 select-none">
+          {row.isRoot ? (
+            <span className="inline-flex items-center rounded bg-[#804A26]/20 px-1.5 py-0.5 text-[11px] font-medium text-[#9A5B32] dark:bg-[#804A26]/35 dark:text-[#D89B6C]">
+              {t("boolean.yes")}
+            </span>
+          ) : (
+            <span className="text-muted-foreground text-[11px]">{t("boolean.no")}</span>
+          )}
+        </div>
+      )}
+
       {colId === "outer" && (
         <SingleRelationCellView
           item={row.outer}

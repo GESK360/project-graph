@@ -22,6 +22,8 @@ const WORKSPACE_SYSTEM_COLUMNS: &[&str] = &[
     "updatedAt",
     "parents",
     "children",
+    "roots",
+    "isRoot",
     "outer",
     "inner",
 ];
@@ -250,7 +252,8 @@ fn get_ws_filter_kind(col_id: &str, col_meta: Option<&WsColumnMeta>) -> WsFilter
     match col_id {
         "images" => WsFilterKind::Images,
         "createdAt" | "updatedAt" => WsFilterKind::Date,
-        "parents" | "children" | "outer" | "inner" => WsFilterKind::Relation,
+        "parents" | "children" | "roots" | "outer" | "inner" => WsFilterKind::Relation,
+        "isRoot" => WsFilterKind::Select,
         "name" | "sourceFile" | "sourceFolder" => WsFilterKind::Text,
         _ => match col_meta.map(|c| c.col_type.as_str()) {
             Some("number") => WsFilterKind::Number,
@@ -455,10 +458,11 @@ fn build_ws_column_filter_sql(
             };
             Some(combine_empty_and_match(is_empty, &has_match, include_empty))
         }
-        "parents" | "children" | "inner" => {
+        "parents" | "children" | "roots" | "inner" => {
             let json_col = match flt.column_id.as_str() {
                 "parents" => "e.parents_json",
                 "children" => "e.children_json",
+                "roots" => "e.roots_json",
                 _ => "e.inner_json",
             };
             let is_empty = format!("json_array_length({json_col}) = 0");
@@ -471,6 +475,17 @@ fn build_ws_column_filter_sql(
                 )
             };
             Some(combine_empty_and_match(&is_empty, &has_match, include_empty))
+        }
+        "isRoot" => {
+            let want_true = values.iter().any(|v| v == "true");
+            let want_false = values.iter().any(|v| v == "false");
+            let has_match = match (want_true, want_false) {
+                (true, true) => "1",
+                (true, false) => "e.is_root = 1",
+                (false, true) => "e.is_root = 0",
+                (false, false) => "0",
+            };
+            Some(combine_empty_and_match("0", has_match, include_empty))
         }
         _ => {
             let meta = col_meta?;
@@ -760,16 +775,20 @@ fn build_ws_filter_condition_sql(
                     "outer" => Some(
                         "SELECT e.parent_section_uuid AS tok WHERE e.parent_section_uuid IS NOT NULL".to_string(),
                     ),
-                    "parents" | "children" | "inner" => {
+                    "parents" | "children" | "roots" | "inner" => {
                         let col = match cond.column_id.as_str() {
                             "parents" => "e.parents_json",
                             "children" => "e.children_json",
+                            "roots" => "e.roots_json",
                             _ => "e.inner_json",
                         };
                         Some(format!(
                             "SELECT json_extract(je.value, '$.uuid') AS tok FROM json_each({col}) je"
                         ))
                     }
+                    "isRoot" => Some(
+                        "SELECT CASE WHEN e.is_root = 1 THEN 'true' ELSE 'false' END AS tok".to_string(),
+                    ),
                     _ => {
                         let meta = col_meta?;
                         let p_ck = params.bind_str(meta.canonical_key.clone());
@@ -927,6 +946,11 @@ fn build_ws_extra_group_filter_sql(
                 let pk = params.bind_str(k.clone());
                 format!("e.parent_section_uuid = {pk}")
             }
+        },
+        "isRoot" => match extra.group_key.as_deref() {
+            Some("true") => "e.is_root = 1".to_string(),
+            Some("false") => "e.is_root = 0".to_string(),
+            _ => "0".to_string(),
         },
         _ => {
             let meta = col_meta?;
@@ -1092,6 +1116,10 @@ fn build_ws_order_by_clause(
         "outer" => format!(
             "CASE WHEN COALESCE(TRIM(e.outer_label), '') = '' THEN 1 ELSE 0 END ASC, COALESCE(TRIM(e.outer_label), '') COLLATE \"NATURAL\" {dir}, {tie}"
         ),
+        "isRoot" => format!("e.is_root {dir}, {tie}"),
+        "roots" => format!(
+            "CASE WHEN json_array_length(e.roots_json) = 0 THEN 1 ELSE 0 END ASC, COALESCE(json_extract(e.roots_json, '$[0].label'), '') COLLATE \"NATURAL\" {dir}, {tie}"
+        ),
         _ => {
             let Some(meta) = col_map.get(&sort.column_id) else {
                 return tie.to_string();
@@ -1155,6 +1183,8 @@ struct RawWsEntityRow {
     images_json: String,
     parents_json: String,
     children_json: String,
+    roots_json: String,
+    is_root: bool,
     inner_json: String,
     created_at: i64,
     updated_at: i64,
@@ -1360,6 +1390,8 @@ fn hydrate_ws_page_rows(
             serde_json::from_str(&raw.parents_json).unwrap_or_default();
         let children: Vec<V3RelationItemRecord> =
             serde_json::from_str(&raw.children_json).unwrap_or_default();
+        let roots: Vec<V3RelationItemRecord> =
+            serde_json::from_str(&raw.roots_json).unwrap_or_default();
         let inner: Vec<V3RelationItemRecord> =
             serde_json::from_str(&raw.inner_json).unwrap_or_default();
         let outer = raw.parent_section_uuid.map(|pid| V3RelationItemRecord {
@@ -1380,6 +1412,8 @@ fn hydrate_ws_page_rows(
             updated_at: raw.updated_at,
             parents,
             children,
+            roots,
+            is_root: raw.is_root,
             outer,
             inner,
             cell_values: cells_by_row.remove(&key).unwrap_or_default(),
@@ -1484,7 +1518,7 @@ pub fn query_workspace_table_page(
 
     let page_sql = format!(
         "SELECT e.doc_id, e.uuid, e.kind, e.parent_section_uuid, e.outer_label, e.text,
-                e.images_json, e.parents_json, e.children_json, e.inner_json,
+                e.images_json, e.parents_json, e.children_json, e.roots_json, e.is_root, e.inner_json,
                 e.created_at, e.updated_at, e.sort_order,
                 d.title, d.folder_path, d.rel_path
          {page_from}
@@ -1509,13 +1543,15 @@ pub fn query_workspace_table_page(
                     images_json: row.get(6)?,
                     parents_json: row.get(7)?,
                     children_json: row.get(8)?,
-                    inner_json: row.get(9)?,
-                    created_at: row.get(10)?,
-                    updated_at: row.get(11)?,
-                    sort_order: row.get(12)?,
-                    source_file: row.get(13)?,
-                    source_folder: row.get(14)?,
-                    source_rel_path: row.get(15)?,
+                    roots_json: row.get(9)?,
+                    is_root: row.get::<_, i64>(10)? != 0,
+                    inner_json: row.get(11)?,
+                    created_at: row.get(12)?,
+                    updated_at: row.get(13)?,
+                    sort_order: row.get(14)?,
+                    source_file: row.get(15)?,
+                    source_folder: row.get(16)?,
+                    source_rel_path: row.get(17)?,
                 })
             })
             .map_err(|e| format!("执行跨文件分页查询失败: {e}"))?;
@@ -1724,6 +1760,39 @@ pub fn query_workspace_filter_buckets(
             empty_count = ec;
             buckets.sort_by(|a, b| b.key.cmp(&a.key));
         }
+        "isRoot" => {
+            let mut p = SqlParams::new();
+            let s = build_scope_sql(&query.scope, &mut p);
+            let true_count: usize = conn
+                .query_row(
+                    &format!(
+                        "SELECT COALESCE(SUM(CASE WHEN e.is_root = 1 THEN 1 ELSE 0 END), 0)
+                         FROM entities e JOIN docs d ON d.doc_id = e.doc_id
+                         WHERE e.is_row = 1 AND {s}"
+                    ),
+                    params_from_iter(p.values.iter()),
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| format!("查询 isRoot 分桶失败: {e}"))? as usize;
+            let false_count = total_rows.saturating_sub(true_count);
+            if true_count > 0 {
+                buckets.push(ColumnFilterBucketRecord {
+                    key: "true".to_string(),
+                    label: "是".to_string(),
+                    count: true_count,
+                    color: Some("amber".to_string()),
+                });
+            }
+            if false_count > 0 {
+                buckets.push(ColumnFilterBucketRecord {
+                    key: "false".to_string(),
+                    label: "否".to_string(),
+                    count: false_count,
+                    color: Some("gray".to_string()),
+                });
+            }
+            empty_count = 0;
+        }
         "outer" => {
             let mut p = SqlParams::new();
             let s = build_scope_sql(&query.scope, &mut p);
@@ -1757,10 +1826,11 @@ pub fn query_workspace_filter_buckets(
             empty_count = total_rows.saturating_sub(non_empty);
             buckets.sort_by(|a, b| natural_cmp(&a.label, &b.label));
         }
-        "parents" | "children" | "inner" => {
+        "parents" | "children" | "roots" | "inner" => {
             let json_col = match query.column_id.as_str() {
                 "parents" => "e.parents_json",
                 "children" => "e.children_json",
+                "roots" => "e.roots_json",
                 _ => "e.inner_json",
             };
             let mut p = SqlParams::new();
@@ -2474,7 +2544,7 @@ pub fn query_workspace_date_range(
 
         let range_sql = format!(
             "SELECT e.doc_id, e.uuid, e.kind, e.parent_section_uuid, e.outer_label, e.text,
-                    e.images_json, e.parents_json, e.children_json, e.inner_json,
+                    e.images_json, e.parents_json, e.children_json, e.roots_json, e.is_root, e.inner_json,
                     e.created_at, e.updated_at, e.sort_order,
                     d.title, d.folder_path, d.rel_path
              FROM cell_values cv_d
@@ -2502,13 +2572,15 @@ pub fn query_workspace_date_range(
                         images_json: row.get(6)?,
                         parents_json: row.get(7)?,
                         children_json: row.get(8)?,
-                        inner_json: row.get(9)?,
-                        created_at: row.get(10)?,
-                        updated_at: row.get(11)?,
-                        sort_order: row.get(12)?,
-                        source_file: row.get(13)?,
-                        source_folder: row.get(14)?,
-                        source_rel_path: row.get(15)?,
+                        roots_json: row.get(9)?,
+                        is_root: row.get::<_, i64>(10)? != 0,
+                        inner_json: row.get(11)?,
+                        created_at: row.get(12)?,
+                        updated_at: row.get(13)?,
+                        sort_order: row.get(14)?,
+                        source_file: row.get(15)?,
+                        source_folder: row.get(16)?,
+                        source_rel_path: row.get(17)?,
                     })
                 })
                 .map_err(|e| format!("执行跨文件日期快路径查询失败: {e}"))?;
@@ -2544,7 +2616,7 @@ pub fn query_workspace_date_range(
 
     let scan_sql = format!(
         "SELECT e.doc_id, e.uuid, e.kind, e.parent_section_uuid, e.outer_label, e.text,
-                e.images_json, e.parents_json, e.children_json, e.inner_json,
+                e.images_json, e.parents_json, e.children_json, e.roots_json, e.is_root, e.inner_json,
                 e.created_at, e.updated_at, e.sort_order,
                 d.title, d.folder_path, d.rel_path,
                 {start_expr} AS s_key,
@@ -2578,16 +2650,18 @@ pub fn query_workspace_date_range(
                         images_json: row.get(6)?,
                         parents_json: row.get(7)?,
                         children_json: row.get(8)?,
-                        inner_json: row.get(9)?,
-                        created_at: row.get(10)?,
-                        updated_at: row.get(11)?,
-                        sort_order: row.get(12)?,
-                        source_file: row.get(13)?,
-                        source_folder: row.get(14)?,
-                        source_rel_path: row.get(15)?,
+                        roots_json: row.get(9)?,
+                        is_root: row.get::<_, i64>(10)? != 0,
+                        inner_json: row.get(11)?,
+                        created_at: row.get(12)?,
+                        updated_at: row.get(13)?,
+                        sort_order: row.get(14)?,
+                        source_file: row.get(15)?,
+                        source_folder: row.get(16)?,
+                        source_rel_path: row.get(17)?,
                     },
-                    row.get::<_, Option<String>>(16)?,
-                    row.get::<_, Option<String>>(17)?,
+                    row.get::<_, Option<String>>(18)?,
+                    row.get::<_, Option<String>>(19)?,
                 ))
             })
             .map_err(|e| format!("执行跨文件日期区间查询失败: {e}"))?;

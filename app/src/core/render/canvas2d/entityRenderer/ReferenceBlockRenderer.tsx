@@ -1,4 +1,5 @@
 import { Project, service } from "@/core/Project";
+import { ROOT_NODE_BORDER_COLOR } from "@/core/service/feedbackService/stageStyle/stageStyle";
 import { Renderer } from "@/core/render/canvas2d/renderer";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
@@ -19,10 +20,13 @@ export class ReferenceBlockRenderer {
       this.project.renderer.transformWorld2View(referenceBlockNode.rectangle.location),
       referenceBlockNode.rectangle.size.multiply(this.project.camera.currentScale),
     );
+    const borderColor = this.project.stageManager?.isTreeRoot?.(referenceBlockNode)
+      ? ROOT_NODE_BORDER_COLOR
+      : this.project.stageStyleManager.currentStyle.StageObjectBorder;
     this.project.shapeRenderer.renderRect(
       renderViewRectangle,
       Color.Transparent,
-      this.project.stageStyleManager.currentStyle.StageObjectBorder,
+      borderColor,
       1 * this.project.camera.currentScale,
       Renderer.NODE_ROUNDED_RADIUS,
     );

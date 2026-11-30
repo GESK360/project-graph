@@ -541,8 +541,13 @@ describe("mind-map drag", () => {
       const child = original.target;
       const drag = new MindMapDrag(project, root, root.collisionBox.getRectangle().location, mode);
       const childRect = child.collisionBox.getRectangle();
-      const release = new Vector(childRect.left - 40, childRect.top);
-      expect(drag.update(release).contact).toEqual({ node: child, side: "left" });
+      // Child inherits parent's rightward root edge, so left-side space inserts into parent's right corridor instead of attaching to child's left.
+      expect(drag.update(new Vector(childRect.left - 40, childRect.top)).contact).toEqual({
+        node: parent,
+        side: "right",
+      });
+      const release = new Vector(childRect.right, childRect.top);
+      expect(drag.update(release).contact).toEqual({ node: child, side: "right" });
       drag.drop(release);
       expect(edges).toHaveLength(2);
       expect(edges[0]).toBe(original);
@@ -711,7 +716,7 @@ describe("mind-map drag", () => {
     expect(incoming.text).toBe("first label\nsecond label");
   });
 
-  it("leaves ordinary gaps free even when a parent has many children on its side", () => {
+  it("triggers across the parent-to-children corridor and adjacent child width while leaving far space free", () => {
     const { project, parent, root, node, edges } = setup();
     const port = mindMapPorts.right;
     for (const y of [-80, -15, 50, 125, 200]) {
@@ -724,9 +729,14 @@ describe("mind-map drag", () => {
       );
     }
     const drag = new MindMapDrag(project, root, root.collisionBox.getRectangle().location);
-    expect(drag.update(new Vector(175, 25)).contact).toBeUndefined();
-    expect(drag.update(new Vector(400, 25)).contact).toBeUndefined();
+    // Anywhere inside the corridor between parent.right (100) and children.left (250) triggers insertion.
+    expect(drag.update(new Vector(120, 25)).contact).toEqual({ node: parent, side: "right" });
+    expect(drag.update(new Vector(175, 25)).contact).toEqual({ node: parent, side: "right" });
     expect(drag.update(new Vector(250, 25)).contact).toEqual({ node: parent, side: "right" });
+    // Reaching across adjacent children (x: 250..290) into the gap between them also triggers insertion.
+    expect(drag.update(new Vector(295, 25)).contact).toEqual({ node: parent, side: "right" });
+    // Far beyond adjacent children remains free canvas space.
+    expect(drag.update(new Vector(400, 25)).contact).toBeUndefined();
   });
 
   it("does not use the far end of a tall ghost to snap to an adjacent row", () => {
@@ -952,6 +962,174 @@ describe("mind-map drag", () => {
       expect(recordStep).toHaveBeenCalledTimes(1);
     },
   );
+
+  it.each(["left", "right", "top", "bottom"] as const)(
+    "restricts all descendants to the root's %s launch side while keeping the root unrestricted",
+    (rootSide) => {
+      const { project, parent: treeRoot, root: dragged, node, edges } = setup();
+      const port = mindMapPorts[rootSide];
+      const child = node(400, 300, new Vector(160, 120));
+      const grandchild = node(800, 300, new Vector(160, 120));
+      edges.push(
+        new LineEdge(project, {
+          associationList: [treeRoot, child],
+          sourceRectangleRate: port.source.clone(),
+          targetRectangleRate: port.target.clone(),
+        }),
+        new LineEdge(project, {
+          associationList: [child, grandchild],
+          sourceRectangleRate: mindMapPorts.right.source.clone(),
+          targetRectangleRate: mindMapPorts.right.target.clone(),
+        }),
+      );
+
+      const sideTargets = (target: ConnectableEntity) => {
+        const rect = target.collisionBox.getRectangle();
+        const draggedSize = dragged.collisionBox.getRectangle().size;
+        return {
+          left: new Vector(rect.left - draggedSize.x, rect.center.y - draggedSize.y / 2),
+          right: new Vector(rect.right, rect.center.y - draggedSize.y / 2),
+          top: new Vector(rect.center.x - draggedSize.x / 2, rect.top - draggedSize.y),
+          bottom: new Vector(rect.center.x - draggedSize.x / 2, rect.bottom),
+        };
+      };
+
+      const start = dragged.collisionBox.getRectangle().location;
+      for (const mode of ["preserve", "align"] as const) {
+        const drag = new MindMapDrag(project, dragged, start, mode);
+
+        // Root itself accepts drag contact on all four sides.
+        for (const [side, position] of Object.entries(sideTargets(treeRoot)) as [
+          "left" | "right" | "top" | "bottom",
+          Vector,
+        ][]) {
+          expect(drag.update(position).contact).toEqual({ node: treeRoot, side });
+        }
+
+        // Child and grandchild only trigger on the root's launch side (never on the other 3 sides).
+        for (const descendant of [child, grandchild]) {
+          for (const [side, position] of Object.entries(sideTargets(descendant)) as [
+            "left" | "right" | "top" | "bottom",
+            Vector,
+          ][]) {
+            const contact = drag.update(position).contact;
+            if (side === rootSide) {
+              expect(contact).toEqual({ node: descendant, side: rootSide });
+            } else {
+              expect(contact?.node).not.toBe(descendant);
+            }
+          }
+
+          // Body contact inside the descendant also honors the root's launch side.
+          const rect = descendant.collisionBox.getRectangle();
+          const bodyDrag = new MindMapDrag(project, dragged, dragged.collisionBox.getRectangle().center, mode);
+          const bodyOffsets = {
+            left: new Vector(-rect.width * 0.2, 0),
+            right: new Vector(rect.width * 0.2, 0),
+            top: new Vector(0, -rect.height * 0.2),
+            bottom: new Vector(0, rect.height * 0.2),
+          };
+          for (const [side, delta] of Object.entries(bodyOffsets) as ["left" | "right" | "top" | "bottom", Vector][]) {
+            const contact = bodyDrag.update(rect.center.add(delta)).contact;
+            if (side === rootSide) {
+              expect(contact).toEqual({ node: descendant, side: rootSide });
+            } else {
+              expect(contact?.node).not.toBe(descendant);
+            }
+          }
+        }
+      }
+    },
+  );
+
+  it("inherits each root branch's own direction independently on multi-sided roots", () => {
+    const { project, parent: treeRoot, root: dragged, node, edges } = setup();
+    const rightChild = node(400, 0, new Vector(100, 80));
+    const leftChild = node(-400, 0, new Vector(100, 80));
+    edges.push(
+      new LineEdge(project, {
+        associationList: [treeRoot, rightChild],
+        sourceRectangleRate: mindMapPorts.right.source.clone(),
+        targetRectangleRate: mindMapPorts.right.target.clone(),
+      }),
+      new LineEdge(project, {
+        associationList: [treeRoot, leftChild],
+        sourceRectangleRate: mindMapPorts.left.source.clone(),
+        targetRectangleRate: mindMapPorts.left.target.clone(),
+      }),
+    );
+
+    const drag = new MindMapDrag(project, dragged, dragged.collisionBox.getRectangle().location, "align");
+    expect(drag.update(new Vector(500, 25)).contact).toEqual({ node: rightChild, side: "right" });
+    expect(drag.update(new Vector(360, 25)).contact?.node).not.toBe(rightChild);
+    expect(drag.update(new Vector(-440, 25)).contact).toEqual({ node: leftChild, side: "left" });
+    expect(drag.update(new Vector(-300, 25)).contact?.node).not.toBe(leftChild);
+  });
+
+  it("updates a former root and all its descendants when a new parent connects to it", () => {
+    const { project, parent: oldRoot, root: dragged, node, edges } = setup();
+    const newRoot = node(0, -350, new Vector(100, 80));
+    const child = node(400, 0, new Vector(100, 80));
+    const grandchild = node(750, 0, new Vector(100, 80));
+    const referenceSource = node(-350, 0, new Vector(100, 80));
+
+    edges.push(
+      new LineEdge(project, {
+        associationList: [oldRoot, child],
+        sourceRectangleRate: mindMapPorts.right.source.clone(),
+        targetRectangleRate: mindMapPorts.right.target.clone(),
+      }),
+      new LineEdge(project, {
+        associationList: [child, grandchild],
+        sourceRectangleRate: mindMapPorts.right.source.clone(),
+        targetRectangleRate: mindMapPorts.right.target.clone(),
+      }),
+      // Dashed reference edge should not make oldRoot lose its root status.
+      new LineEdge(project, {
+        associationList: [referenceSource, oldRoot],
+        lineType: "dashed",
+      }),
+    );
+
+    const start = dragged.collisionBox.getRectangle().location;
+    const beforeDrag = new MindMapDrag(project, dragged, start, "align");
+    // oldRoot is still a root (all 4 sides allowed), while child/grandchild are restricted to right.
+    expect(beforeDrag.update(new Vector(100, 25)).contact).toEqual({ node: oldRoot, side: "right" });
+    expect(beforeDrag.update(new Vector(30, 80)).contact).toEqual({ node: oldRoot, side: "bottom" });
+    expect(beforeDrag.update(new Vector(500, 25)).contact).toEqual({ node: child, side: "right" });
+    expect(beforeDrag.update(new Vector(430, 80)).contact?.node).not.toBe(child);
+    expect(beforeDrag.update(new Vector(850, 25)).contact).toEqual({ node: grandchild, side: "right" });
+    expect(beforeDrag.update(new Vector(780, 80)).contact?.node).not.toBe(grandchild);
+
+    // Connect newRoot -> oldRoot from newRoot's bottom side.
+    const incomingEdge = new LineEdge(project, {
+      associationList: [newRoot, oldRoot],
+      sourceRectangleRate: mindMapPorts.bottom.source.clone(),
+      targetRectangleRate: mindMapPorts.bottom.target.clone(),
+    });
+    edges.push(incomingEdge);
+
+    const afterDrag = new MindMapDrag(project, dragged, start, "align");
+    // newRoot is now the root (all 4 sides allowed).
+    expect(afterDrag.update(new Vector(100, -325)).contact).toEqual({ node: newRoot, side: "right" });
+    expect(afterDrag.update(new Vector(30, -270)).contact).toEqual({ node: newRoot, side: "bottom" });
+    // oldRoot, child, and grandchild all inherit newRoot's bottom rule (old right side no longer triggers).
+    expect(afterDrag.update(new Vector(100, 25)).contact?.node).not.toBe(oldRoot);
+    expect(afterDrag.update(new Vector(30, 80)).contact).toEqual({ node: oldRoot, side: "bottom" });
+    expect(afterDrag.update(new Vector(500, 25)).contact).toBeUndefined();
+    expect(afterDrag.update(new Vector(430, 80)).contact).toEqual({ node: child, side: "bottom" });
+    expect(afterDrag.update(new Vector(850, 25)).contact).toBeUndefined();
+    expect(afterDrag.update(new Vector(780, 80)).contact).toEqual({ node: grandchild, side: "bottom" });
+    // Nearby insertion on oldRoot's disallowed right children column is also ignored.
+    expect(afterDrag.update(new Vector(400, 40)).contact).toBeUndefined();
+
+    // Removing the incoming edge restores oldRoot as a root again.
+    edges.pop();
+    const restoredDrag = new MindMapDrag(project, dragged, start, "align");
+    expect(restoredDrag.update(new Vector(100, 25)).contact).toEqual({ node: oldRoot, side: "right" });
+    expect(restoredDrag.update(new Vector(500, 25)).contact).toEqual({ node: child, side: "right" });
+    expect(restoredDrag.update(new Vector(430, 80)).contact?.node).not.toBe(child);
+  });
 });
 
 describe("mind-map drag shortcut", () => {

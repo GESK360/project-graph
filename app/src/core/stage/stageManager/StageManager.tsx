@@ -245,6 +245,7 @@ export class StageManager {
     outgoing: Map<ConnectableEntity, LineEdge[]>;
     hidden: Set<ConnectableEntity>;
     counts: Map<string, number>;
+    roots: Set<ConnectableEntity>;
   };
 
   // ── 热索引缓存：O(1) UUID 查找 + 分类数组缓存 + 端点邻接 + RBush 2D R-Tree ──
@@ -598,12 +599,31 @@ export class StageManager {
       if (edge.isBranchCollapsed) folded.push(edge);
     }
 
+    const outgoingSources = new Set<ConnectableEntity>();
+    const incomingTargets = new Set<ConnectableEntity>();
+    for (const edge of this.getEdges()) {
+      const { source, target } = edge;
+      if (source === target || !nodes.has(source) || !nodes.has(target)) continue;
+      if ("lineType" in edge && (edge as { lineType?: string }).lineType === "dashed") continue;
+      outgoingSources.add(source);
+      incomingTargets.add(target);
+    }
+    const roots = new Set<ConnectableEntity>();
+    for (const source of outgoingSources) {
+      if (!incomingTargets.has(source)) roots.add(source);
+    }
+
     return (this.branchCollapseState = {
       branches,
       outgoing,
       hidden: findHiddenBranchNodes(outgoing, folded),
       counts: new Map(),
+      roots,
     });
+  }
+
+  public isTreeRoot(entity: ConnectableEntity): boolean {
+    return this.getBranchCollapseState().roots.has(entity);
   }
 
   isHiddenByBranchCollapse(object: StageObject): boolean {

@@ -598,6 +598,8 @@ export interface V3TableRowRecord {
   updatedAt: number;
   parents: V3RelationItemRecord[];
   children: V3RelationItemRecord[];
+  roots?: V3RelationItemRecord[];
+  isRoot?: boolean;
   outer: V3RelationItemRecord | null;
   inner: V3RelationItemRecord[];
   canEditInner: boolean;

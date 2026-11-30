@@ -14,6 +14,8 @@ export interface EffectColors {
   successShadow: Color;
 }
 
+export const ROOT_NODE_BORDER_COLOR = new Color(128, 74, 38, 1);
+
 export class StageStyle {
   /** 背景颜色 */
   Background: Color = Color.Black;

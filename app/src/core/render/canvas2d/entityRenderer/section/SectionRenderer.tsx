@@ -1,5 +1,6 @@
 import { Project, service } from "@/core/Project";
 import { Renderer } from "@/core/render/canvas2d/renderer";
+import { ROOT_NODE_BORDER_COLOR } from "@/core/service/feedbackService/stageStyle/stageStyle";
 import { Settings } from "@/core/service/Settings";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { getTextSize } from "@/utils/font";
@@ -17,10 +18,13 @@ export class SectionRenderer {
       this.project.renderer.transformWorld2View(section.rectangle.location),
       section.rectangle.size.multiply(this.project.camera.currentScale),
     );
+    const borderColor = this.project.stageManager?.isTreeRoot?.(section)
+      ? ROOT_NODE_BORDER_COLOR
+      : this.project.stageStyleManager.currentStyle.StageObjectBorder;
     this.project.shapeRenderer.renderRect(
       renderRectangle,
       section.color,
-      mixColors(this.project.stageStyleManager.currentStyle.StageObjectBorder, Color.Black, 0.5),
+      mixColors(borderColor, Color.Black, 0.5),
       Math.max(section.parentSection ? 0 : 1, 2 * this.project.camera.currentScale),
       Renderer.NODE_ROUNDED_RADIUS,
     );
@@ -31,7 +35,7 @@ export class SectionRenderer {
         section.rectangle.size.add(Vector.same(4 * 2)).multiply(this.project.camera.currentScale),
       ),
       section.color,
-      this.project.stageStyleManager.currentStyle.StageObjectBorder,
+      borderColor,
       Math.max(section.parentSection ? 0 : 1, 2 * this.project.camera.currentScale),
       Renderer.NODE_ROUNDED_RADIUS + 4 * this.project.camera.currentScale,
     );
@@ -68,6 +72,10 @@ export class SectionRenderer {
     const borderWidth = Math.max(section.parentSection ? 0 : 1, 2 * this.project.camera.currentScale);
     const borderStyle = section.borderStyle;
 
+    const borderColor = this.project.stageManager?.isTreeRoot?.(section)
+      ? ROOT_NODE_BORDER_COLOR
+      : this.project.stageStyleManager.currentStyle.StageObjectBorder;
+
     if (borderStyle === "none") {
       // 无边框：不绘制任何边框
     } else if (borderStyle === "dashed") {
@@ -79,7 +87,7 @@ export class SectionRenderer {
           section.rectangle.size.multiply(this.project.camera.currentScale),
         ),
         Color.Transparent,
-        this.project.stageStyleManager.currentStyle.StageObjectBorder,
+        borderColor,
         borderWidth,
         Renderer.NODE_ROUNDED_RADIUS,
         dashLength,
@@ -92,7 +100,7 @@ export class SectionRenderer {
           section.rectangle.size.multiply(this.project.camera.currentScale),
         ),
         Color.Transparent,
-        this.project.stageStyleManager.currentStyle.StageObjectBorder,
+        borderColor,
         borderWidth,
         Renderer.NODE_ROUNDED_RADIUS,
       );

@@ -152,6 +152,8 @@ const DEFAULT_SYSTEM_COLUMN_WIDTHS: Record<AnySystemColumnId, number> = {
   updatedAt: 164,
   parents: 190,
   children: 190,
+  roots: 190,
+  isRoot: 110,
   outer: 170,
   inner: 190,
 };
@@ -195,6 +197,10 @@ function SystemPropertyIcon({ columnId }: { columnId: AnySystemColumnId }) {
       return <ArrowUpLeft className={cls} />;
     case "children":
       return <ArrowDownRight className={cls} />;
+    case "roots":
+      return <ListTree className={cls} />;
+    case "isRoot":
+      return <Check className={cls} />;
     case "outer":
       return <SquareDashed className={cls} />;
     case "inner":
@@ -1978,6 +1984,10 @@ export default function StageTablePanel({
         return row.parents.map((i) => getDisplayLabel(i, t)).join(", ");
       case "children":
         return row.children.map((i) => getDisplayLabel(i, t)).join(", ");
+      case "roots":
+        return (row.roots ?? []).map((i) => getDisplayLabel(i, t)).join(", ");
+      case "isRoot":
+        return row.isRoot ? t("boolean.yes") : t("boolean.no");
       case "outer":
         return row.outer ? getDisplayLabel(row.outer, t) : "";
       case "inner":
@@ -2483,6 +2493,8 @@ export default function StageTablePanel({
     updatedAt: t("columns.updatedAt"),
     parents: t("columns.parents"),
     children: t("columns.children"),
+    roots: t("columns.roots"),
+    isRoot: t("columns.isRoot"),
     outer: t("columns.outer"),
     inner: t("columns.inner"),
   };

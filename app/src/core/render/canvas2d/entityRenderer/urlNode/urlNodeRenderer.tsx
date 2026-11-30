@@ -1,6 +1,7 @@
 import { Project, service } from "@/core/Project";
 import { Renderer } from "@/core/render/canvas2d/renderer";
 import { MouseLocation } from "@/core/service/controlService/MouseLocation";
+import { ROOT_NODE_BORDER_COLOR } from "@/core/service/feedbackService/stageStyle/stageStyle";
 import { Settings } from "@/core/service/Settings";
 import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { colorInvert, Vector } from "@graphif/data-structures";
@@ -19,13 +20,16 @@ export class UrlNodeRenderer {
       );
     }
     // 节点身体矩形
+    const borderColor = this.project.stageManager?.isTreeRoot?.(urlNode)
+      ? ROOT_NODE_BORDER_COLOR
+      : this.project.stageStyleManager.currentStyle.StageObjectBorder;
     this.project.shapeRenderer.renderRect(
       new Rectangle(
         this.project.renderer.transformWorld2View(urlNode.rectangle.location),
         urlNode.rectangle.size.multiply(this.project.camera.currentScale),
       ),
       urlNode.color,
-      this.project.stageStyleManager.currentStyle.StageObjectBorder,
+      borderColor,
       2 * this.project.camera.currentScale,
       Renderer.NODE_ROUNDED_RADIUS,
     );

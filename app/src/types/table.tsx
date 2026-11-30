@@ -1,4 +1,14 @@
-export type SystemColumnId = "name" | "images" | "createdAt" | "updatedAt" | "parents" | "children" | "outer" | "inner";
+export type SystemColumnId =
+  | "name"
+  | "images"
+  | "createdAt"
+  | "updatedAt"
+  | "parents"
+  | "children"
+  | "roots"
+  | "isRoot"
+  | "outer"
+  | "inner";
 
 export type WorkspaceOnlySystemColumnId = "sourceFile" | "sourceFolder";
 
@@ -10,6 +20,8 @@ export const OPTIONAL_SYSTEM_COLUMN_IDS: readonly Exclude<SystemColumnId, "name"
   "updatedAt",
   "parents",
   "children",
+  "roots",
+  "isRoot",
   "outer",
   "inner",
 ];
@@ -779,6 +791,8 @@ export interface TableFilterSortRow {
   updatedAt: number;
   parents: ReadonlyArray<{ uuid: string; label: string }>;
   children: ReadonlyArray<{ uuid: string; label: string }>;
+  roots?: ReadonlyArray<{ uuid: string; label: string }>;
+  isRoot?: boolean;
   outer: { uuid: string; label: string } | null;
   inner: ReadonlyArray<{ uuid: string; label: string }>;
   tableFields: Record<string, TableCellValue>;
@@ -830,6 +844,21 @@ export function getRowFilterTokens(
       if (list.length === 0) return { tokens: [], isEmpty: true };
       return {
         tokens: list.map((item) => ({ key: item.uuid, label: item.label.trim() || item.uuid })),
+        isEmpty: false,
+      };
+    }
+    case "roots": {
+      const list = row.roots ?? [];
+      if (list.length === 0) return { tokens: [], isEmpty: true };
+      return {
+        tokens: list.map((item) => ({ key: item.uuid, label: item.label.trim() || item.uuid })),
+        isEmpty: false,
+      };
+    }
+    case "isRoot": {
+      const flag = Boolean(row.isRoot);
+      return {
+        tokens: [{ key: flag ? "true" : "false", label: flag ? "是" : "否", color: flag ? "amber" : "gray" }],
         isEmpty: false,
       };
     }
@@ -937,6 +966,8 @@ export function collectColumnFilterBuckets<T extends TableFilterSortRow>(
     buckets.sort((a, b) => Number(a.key) - Number(b.key));
   } else if (columnId === "createdAt" || columnId === "updatedAt" || customCol?.type === "date") {
     buckets.sort((a, b) => b.key.localeCompare(a.key));
+  } else if (columnId === "isRoot") {
+    buckets.sort((a, b) => (a.key === b.key ? 0 : a.key === "true" ? -1 : 1));
   } else if (customCol?.type === "select" || customCol?.type === "multi_select") {
     const order = new Map((customCol.options ?? []).map((opt, idx) => [opt.id, idx]));
     buckets.sort((a, b) => (order.get(a.key) ?? 9999) - (order.get(b.key) ?? 9999));
@@ -984,6 +1015,15 @@ function getRowSortKey(
         .sort((a, b) => naturalCollator.compare(a, b));
       return labels.length > 0 ? { empty: false, text: labels.join(", ") } : { empty: true };
     }
+    case "roots": {
+      const labels = (row.roots ?? [])
+        .map((item) => item.label.trim())
+        .filter(Boolean)
+        .sort((a, b) => naturalCollator.compare(a, b));
+      return labels.length > 0 ? { empty: false, text: labels.join(", ") } : { empty: true };
+    }
+    case "isRoot":
+      return { empty: false, num: row.isRoot ? 1 : 0 };
     case "outer": {
       const label = row.outer?.label.trim() ?? "";
       return label.length > 0 ? { empty: false, text: label } : { empty: true };
@@ -1068,9 +1108,16 @@ const GENERAL_FILTER_OPERATORS: readonly TableFilterOperator[] = [
 export function getColumnFilterKind(columnId: string, customCol?: TableColumnSchema): TableColumnFilterKind {
   if (columnId === "images") return "images";
   if (columnId === "createdAt" || columnId === "updatedAt") return "date";
-  if (columnId === "parents" || columnId === "children" || columnId === "outer" || columnId === "inner") {
+  if (
+    columnId === "parents" ||
+    columnId === "children" ||
+    columnId === "roots" ||
+    columnId === "outer" ||
+    columnId === "inner"
+  ) {
     return "relation";
   }
+  if (columnId === "isRoot") return "select";
   if (columnId === "name" || !customCol) return "text";
   switch (customCol.type) {
     case "number":

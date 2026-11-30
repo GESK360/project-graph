@@ -80,8 +80,13 @@ stageTable:
     updatedAt: Terakhir diedit
     parents: Simpul induk
     children: Simpul anak
+    roots: Simpul akar
+    isRoot: Apakah akar
     outer: Simpul luar
     inner: Simpul dalam
+  boolean:
+    yes: Ya
+    no: Tidak
   columnTypes:
     text: Teks
     number: Angka

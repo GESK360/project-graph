@@ -27,12 +27,18 @@ export class MouseInteraction {
    */
   private _hoverMultiTargetEdges: MultiTargetUndirectedEdge[] = [];
 
+  private isEdgeHoverSuppressed(): boolean {
+    return Boolean(this.project.controller?.entityClickSelectAndMove?.isMindMapDragging);
+  }
+
   get hoverEdges(): Edge[] {
+    if (this.isEdgeHoverSuppressed()) return [];
     this.flushPendingMove();
     return this._hoverEdges;
   }
 
   get firstHoverEdge(): Edge | undefined {
+    if (this.isEdgeHoverSuppressed()) return undefined;
     this.flushPendingMove();
     return this._hoverEdges.length > 0 ? this._hoverEdges[0] : undefined;
   }
@@ -52,11 +58,13 @@ export class MouseInteraction {
     return this._hoverSections.length > 0 ? this._hoverSections[0] : undefined;
   }
   get hoverMultiTargetEdges(): MultiTargetUndirectedEdge[] {
+    if (this.isEdgeHoverSuppressed()) return [];
     this.flushPendingMove();
     return this._hoverMultiTargetEdges;
   }
 
   get firstHoverMultiTargetEdge(): MultiTargetUndirectedEdge | undefined {
+    if (this.isEdgeHoverSuppressed()) return undefined;
     this.flushPendingMove();
     return this._hoverMultiTargetEdges.length > 0 ? this._hoverMultiTargetEdges[0] : undefined;
   }
@@ -76,28 +84,32 @@ export class MouseInteraction {
     this.pendingLocation = null;
     // 更新 Edge状态
     this._hoverEdges = [];
-    for (const edge of this.project.stageManager.getEdges()) {
-      if (edge.isHiddenBySectionCollapse || this.project.stageManager.isHiddenByBranchCollapse(edge)) {
-        continue;
-      }
-      if (this.project.sectionMethods.isAssociationCoveredByBigTitleSection(edge)) {
-        continue;
-      }
-      if (edge.collisionBox.isContainsPoint(mouseWorldLocation)) {
-        this._hoverEdges.push(edge);
+    if (!this.isEdgeHoverSuppressed()) {
+      for (const edge of this.project.stageManager.getEdges()) {
+        if (edge.isHiddenBySectionCollapse || this.project.stageManager.isHiddenByBranchCollapse(edge)) {
+          continue;
+        }
+        if (this.project.sectionMethods.isAssociationCoveredByBigTitleSection(edge)) {
+          continue;
+        }
+        if (edge.collisionBox.isContainsPoint(mouseWorldLocation)) {
+          this._hoverEdges.push(edge);
+        }
       }
     }
     // 更新 MultiTargetUndirectedEdge状态
     this._hoverMultiTargetEdges = [];
-    for (const edge of this.project.stageManager
-      .getAssociations()
-      .filter((association) => association instanceof MultiTargetUndirectedEdge)) {
-      if (this.project.stageManager.isHiddenByBranchCollapse(edge)) continue;
-      if (this.project.sectionMethods.isAssociationCoveredByBigTitleSection(edge)) {
-        continue;
-      }
-      if (edge.collisionBox.isContainsPoint(mouseWorldLocation)) {
-        this._hoverMultiTargetEdges.push(edge);
+    if (!this.isEdgeHoverSuppressed()) {
+      for (const edge of this.project.stageManager
+        .getAssociations()
+        .filter((association) => association instanceof MultiTargetUndirectedEdge)) {
+        if (this.project.stageManager.isHiddenByBranchCollapse(edge)) continue;
+        if (this.project.sectionMethods.isAssociationCoveredByBigTitleSection(edge)) {
+          continue;
+        }
+        if (edge.collisionBox.isContainsPoint(mouseWorldLocation)) {
+          this._hoverMultiTargetEdges.push(edge);
+        }
       }
     }
 

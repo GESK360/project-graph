@@ -43,6 +43,7 @@ import {
   FolderKanban,
   FunctionSquare,
   Hash,
+  ListTree,
   History,
   Image as ImageIcon,
   LayoutGrid,
@@ -225,6 +226,10 @@ export function StageTableColumnIcon({
       return <ArrowUpLeft className={cls} />;
     case "children":
       return <ArrowDownRight className={cls} />;
+    case "roots":
+      return <ListTree className={cls} />;
+    case "isRoot":
+      return <Check className={cls} />;
     case "outer":
       return <Box className={cls} />;
     case "inner":
@@ -401,8 +406,8 @@ export function StageTableFieldValueDisplay({
       </span>
     );
   }
-  if (columnId === "parents" || columnId === "children" || columnId === "inner") {
-    const list = row[columnId];
+  if (columnId === "parents" || columnId === "children" || columnId === "roots" || columnId === "inner") {
+    const list = columnId === "roots" ? (row.roots ?? []) : row[columnId];
     if (list.length === 0) return null;
     return (
       <div className="flex flex-wrap items-center gap-1">
@@ -418,6 +423,15 @@ export function StageTableFieldValueDisplay({
           <span className="text-muted-foreground text-[10px]">+{list.length - (compact ? 2 : 4)}</span>
         )}
       </div>
+    );
+  }
+  if (columnId === "isRoot") {
+    return row.isRoot ? (
+      <span className="inline-flex items-center rounded bg-[#804A26]/20 px-1.5 py-0.5 text-[11px] font-medium text-[#9A5B32] dark:bg-[#804A26]/35 dark:text-[#D89B6C]">
+        {t("boolean.yes")}
+      </span>
+    ) : (
+      <span className="text-muted-foreground text-[11px]">{t("boolean.no")}</span>
     );
   }
   if (columnId === "outer") {
@@ -1160,7 +1174,7 @@ export function StageTableRecordDialog({
                       </div>
                     </div>
                   )}
-                  {(["parents", "children", "outer", "inner"] as const).map((relCol) => {
+                  {(["parents", "children", "roots", "isRoot", "outer", "inner"] as const).map((relCol) => {
                     const valueEl = (
                       <StageTableFieldValueDisplay
                         project={project}
@@ -1170,7 +1184,14 @@ export function StageTableRecordDialog({
                         t={t}
                       />
                     );
-                    const hasVal = relCol === "outer" ? Boolean(row.outer) : row[relCol].length > 0;
+                    const hasVal =
+                      relCol === "outer"
+                        ? Boolean(row.outer)
+                        : relCol === "isRoot"
+                          ? true
+                          : relCol === "roots"
+                            ? (row.roots?.length ?? 0) > 0
+                            : row[relCol].length > 0;
                     if (!hasVal) return null;
                     return (
                       <div key={relCol} className="grid grid-cols-[120px_1fr] items-start gap-2">

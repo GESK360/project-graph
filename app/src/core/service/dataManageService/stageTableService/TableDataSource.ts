@@ -376,6 +376,8 @@ export function hydrateV3TableRow(project: Project | null, rec: V3TableRowRecord
     updatedAt: rec.updatedAt,
     parents: rec.parents.map((p) => ({ uuid: p.uuid, label: p.label, kind: p.kind as StageTableRowKind })),
     children: rec.children.map((c) => ({ uuid: c.uuid, label: c.label, kind: c.kind as StageTableRowKind })),
+    roots: (rec.roots ?? []).map((r) => ({ uuid: r.uuid, label: r.label, kind: r.kind as StageTableRowKind })),
+    isRoot: Boolean(rec.isRoot),
     outer: rec.outer
       ? { uuid: rec.outer.uuid, label: rec.outer.label, kind: rec.outer.kind as StageTableRowKind }
       : null,
@@ -399,6 +401,9 @@ function applyExtraGroupFilterInMemory(
     if (pinned.has(row.uuid)) return true;
     if (extra.columnId === "outer") {
       return extra.groupKey === null ? row.outer === null : row.outer?.uuid === extra.groupKey;
+    }
+    if (extra.columnId === "isRoot") {
+      return (row.isRoot ? "true" : "false") === extra.groupKey;
     }
     if (!col) return extra.groupKey === null;
     if (col.type === "formula") {

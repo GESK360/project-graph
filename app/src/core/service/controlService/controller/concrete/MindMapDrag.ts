@@ -29,6 +29,7 @@ type Attachment = MindMapContact & { roots: ConnectableEntity[]; children: Conne
 
 const isHorizontal = (side: MindMapSide) => side === "left" || side === "right";
 const sides = ["left", "right", "top", "bottom"] as const;
+const allSides: ReadonlySet<MindMapSide> = new Set(sides);
 const edgeOnSide = {
   left: (edge: Edge) => edge.isRightToLeft(),
   right: (edge: Edge) => edge.isLeftToRight(),
@@ -91,14 +92,49 @@ function moveWithoutSectionReflow(project: Project, move: () => void) {
   }
 }
 
-function getBranchSide(edge: LineEdge): MindMapSide {
+function isDashedEdge(edge: Edge): boolean {
+  return "lineType" in edge && (edge as { lineType?: string }).lineType === "dashed";
+}
+
+function getBranchSide(edge: Edge): MindMapSide {
   const anchoredSide = sides.find((side) => edgeOnSide[side](edge));
-  return (
-    anchoredSide ??
-    getMindMapSide(
-      edge.target.collisionBox.getRectangle().center.subtract(edge.source.collisionBox.getRectangle().center),
-    )
+  if (anchoredSide) return anchoredSide;
+  const { x, y } = edge.sourceRectangleRate;
+  if (x !== 0.5 || y !== 0.5) {
+    return getMindMapSide(new Vector(x - 0.5, y - 0.5));
+  }
+  return getMindMapSide(
+    edge.target.collisionBox.getRectangle().center.subtract(edge.source.collisionBox.getRectangle().center),
   );
+}
+
+export function getMindMapAllowedSides(
+  node: ConnectableEntity,
+  incomingByTarget: Map<ConnectableEntity, Edge[]>,
+): ReadonlySet<MindMapSide> {
+  const directIncoming = incomingByTarget.get(node);
+  if (!directIncoming || directIncoming.length === 0) return allSides;
+
+  // Descendants inherit the launch side(s) of their root ancestor(s).
+  const allowed = new Set<MindMapSide>();
+  const visited = new Set<ConnectableEntity>([node]);
+  const queue: ConnectableEntity[] = [node];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const incoming = incomingByTarget.get(current);
+    if (!incoming || incoming.length === 0) continue;
+    for (const edge of incoming) {
+      const parent = edge.source;
+      const parentIncoming = incomingByTarget.get(parent);
+      if (!parentIncoming || parentIncoming.length === 0) {
+        allowed.add(getBranchSide(edge));
+      } else if (!visited.has(parent)) {
+        visited.add(parent);
+        queue.push(parent);
+      }
+    }
+  }
+  return allowed.size > 0 ? allowed : allSides;
 }
 
 export function moveMindMapSibling(project: Project, node: ConnectableEntity, direction: -1 | 1) {
@@ -270,11 +306,16 @@ function reflowBranch(
   return true;
 }
 
-function getMindMapContact(ghost: Rectangle, target: Rectangle, tolerance: number) {
+function getMindMapContact(
+  ghost: Rectangle,
+  target: Rectangle,
+  tolerance: number,
+  allowedSides: ReadonlySet<MindMapSide> = allSides,
+) {
   const center = ghost.center;
   const targetCenter = target.center;
   let closest: { side: MindMapSide; distance: number; crossDistance: number } | undefined;
-  for (const side of sides) {
+  for (const side of allowedSides) {
     const { source, target: facing, outward } = mindMapPorts[side];
     const normal = isHorizontal(side) ? "x" : "y";
     const cross = normal === "x" ? "y" : "x";
@@ -317,32 +358,68 @@ function getInsertionDistance(
   const { source, target, outward } = mindMapPorts[side];
   const normal = isHorizontal(side) ? "x" : "y";
   const cross = normal === "x" ? "y" : "x";
+  const sign = outward[normal];
   const front = getMindMapPort(ghost, target)[normal];
+  const ghostCenterNormal = ghost.center[normal];
   const start = getMindMapPort(parent, source)[normal];
   const center = ghost.center[cross];
   const padding = 2 * tolerance;
   let low = parent.center[cross];
   let high = low;
   let nearestChild = Infinity;
-  let childEntrance = Infinity;
+  let beforeChild: Rectangle | undefined;
+  let afterChild: Rectangle | undefined;
+  let beforeDist = Infinity;
+  let afterDist = Infinity;
+  const overlapping: Rectangle[] = [];
   for (const child of children) {
     const crossStart = child.location[cross];
     const crossEnd = crossStart + child.size[cross];
+    const entrance = getMindMapPort(child, target)[normal];
+    if ((entrance - start) * sign <= 0) continue;
     low = Math.min(low, crossStart);
     high = Math.max(high, crossEnd);
-    const entrance = getMindMapPort(child, target)[normal];
-    if ((entrance - start) * outward[normal] <= 0) continue;
     const crossDistance = Math.max(0, crossStart - center, center - crossEnd);
-    if (crossDistance <= nearestChild) {
-      const entranceDistance = Math.abs(entrance - front);
-      childEntrance = crossDistance === nearestChild ? Math.min(childEntrance, entranceDistance) : entranceDistance;
-      nearestChild = crossDistance;
+    if (crossDistance < nearestChild) nearestChild = crossDistance;
+    if (crossDistance === 0) {
+      overlapping.push(child);
+    } else if (crossEnd < center) {
+      const d = center - crossEnd;
+      if (d < beforeDist) {
+        beforeDist = d;
+        beforeChild = child;
+      }
+    } else {
+      const d = crossStart - center;
+      if (d < afterDist) {
+        afterDist = d;
+        afterChild = child;
+      }
     }
   }
   if (center < low - padding || center > high + padding || nearestChild === Infinity) return;
-  // Keep insertion near actual attachment points instead of claiming the space between them.
-  const distance = Math.min(Math.abs(front - start), childEntrance);
-  if (distance <= tolerance) return { distance, crossDistance: nearestChild };
+
+  const localChildren =
+    overlapping.length > 0 ? overlapping : ([beforeChild, afterChild].filter(Boolean) as Rectangle[]);
+  if (localChildren.length === 0) return;
+
+  let localEntrance = Infinity;
+  let localFar = 0;
+  for (const child of localChildren) {
+    const entranceOffset = (getMindMapPort(child, target)[normal] - start) * sign;
+    const farOffset = (getMindMapPort(child, source)[normal] - start) * sign;
+    localEntrance = Math.min(localEntrance, entranceOffset);
+    localFar = Math.max(localFar, farOffset);
+  }
+
+  const frontOffset = (front - start) * sign;
+  const centerOffset = (ghostCenterNormal - start) * sign;
+  // Cover the entire fan-out corridor between parent and children, and extend across adjacent children up to their far edge.
+  if (centerOffset < 0 && frontOffset < -tolerance) return;
+  if (frontOffset > localFar + tolerance) return;
+
+  const corridorDist = frontOffset < 0 ? -frontOffset : frontOffset > localEntrance ? frontOffset - localEntrance : 0;
+  return { distance: corridorDist, crossDistance: nearestChild };
 }
 
 export class MindMapDrag {
@@ -474,14 +551,30 @@ export class MindMapDrag {
 
     const { stageManager } = this.project;
     const edgesByParent = new Map<ConnectableEntity, LineEdge[]>();
+    const incomingByTarget = new Map<ConnectableEntity, Edge[]>();
     const draggedRoots = new Set(this.roots);
+    for (const edge of stageManager.getEdges()) {
+      if (edge.source === edge.target || isDashedEdge(edge)) continue;
+      const incoming = incomingByTarget.get(edge.target);
+      if (incoming) incoming.push(edge);
+      else incomingByTarget.set(edge.target, [edge]);
+    }
     for (const edge of stageManager.getLineEdges()) {
       if (edge.lineType === "dashed" || draggedRoots.has(edge.target)) continue;
       const siblings = edgesByParent.get(edge.source);
       if (siblings) siblings.push(edge);
       else edgesByParent.set(edge.source, [edge]);
     }
-    const tolerance = 12 / this.project.camera.currentScale;
+    const allowedSidesCache = new Map<ConnectableEntity, ReadonlySet<MindMapSide>>();
+    const getAllowedSides = (entity: ConnectableEntity) => {
+      let allowed = allowedSidesCache.get(entity);
+      if (!allowed) {
+        allowed = getMindMapAllowedSides(entity, incomingByTarget);
+        allowedSidesCache.set(entity, allowed);
+      }
+      return allowed;
+    };
+    const tolerance = 24 / this.project.camera.currentScale;
     let direct: (MindMapContact & { priority: number; distance: number; crossDistance: number }) | undefined;
     let nearby: { contact: MindMapContact; distance: number; crossDistance: number } | undefined;
     const visible = new Map<ConnectableEntity, Rectangle>();
@@ -502,9 +595,13 @@ export class MindMapDrag {
       }
       const isSection = node instanceof Section;
       if (isSection && targetRect.isPointIn(ghost.center)) continue;
-      const body = isSection ? undefined : getBodyContact(ghost, targetRect, world, offset);
-      const edge = getMindMapContact(ghost, targetRect, tolerance);
-      const contact = body ? { ...body, side: edge?.side ?? body.side } : edge;
+      const allowedSides = getAllowedSides(node);
+      const rawBody = isSection ? undefined : getBodyContact(ghost, targetRect, world, offset);
+      const edge = getMindMapContact(ghost, targetRect, tolerance, allowedSides);
+      const resolvedSide = edge?.side ?? rawBody?.side;
+      const body =
+        rawBody && resolvedSide && allowedSides.has(resolvedSide) ? { ...rawBody, side: resolvedSide } : undefined;
+      const contact = body ?? edge;
       if (contact) {
         const priority = isSection ? 2 : body ? 0 : 1;
         if (
@@ -518,7 +615,7 @@ export class MindMapDrag {
         }
       }
       if (!isSection) {
-        for (const side of sides) {
+        for (const side of allowedSides) {
           const children = this.getSideChildren(edgesByParent.get(node), side).flatMap((child) => {
             const rect = visible.get(child);
             return rect ? [rect] : [];

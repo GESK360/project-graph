@@ -52,6 +52,9 @@ export class ControllerAssociationReshapeClass extends ControllerClass {
     if (this.project.controller.camera.isPreGrabbingWhenSpace) {
       return;
     }
+    if (this.project.controller.entityClickSelectAndMove.isMindMapDragging) {
+      return;
+    }
     const pressWorldLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
     // 点击
     const clickedAssociation = this.project.stageManager.findAssociationByLocation(pressWorldLocation);
@@ -107,7 +110,11 @@ export class ControllerAssociationReshapeClass extends ControllerClass {
     if (Settings.mouseLeftMode !== "selectAndMove") {
       return;
     }
-    if (this.project.controller.rectangleSelect.isUsing || this.project.controller.cutting.isUsing) {
+    if (
+      this.project.controller.rectangleSelect.isUsing ||
+      this.project.controller.cutting.isUsing ||
+      this.project.controller.entityClickSelectAndMove.isMindMapDragging
+    ) {
       return;
     }
     const worldLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));

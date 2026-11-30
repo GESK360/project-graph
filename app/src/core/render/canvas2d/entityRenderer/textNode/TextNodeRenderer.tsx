@@ -7,6 +7,7 @@ import {
   LogicNodeNameEnum,
   LogicNodeNameToRenderNameMap,
 } from "@/core/service/dataGenerateService/autoComputeEngine/logicNodeNameEnum";
+import { ROOT_NODE_BORDER_COLOR } from "@/core/service/feedbackService/stageStyle/stageStyle";
 import { Settings } from "@/core/service/Settings";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { getTextSize } from "@/utils/font";
@@ -42,6 +43,10 @@ export class TextNodeRenderer {
       node.rectangle.size.multiply(this.project.camera.currentScale),
     );
 
+    const borderColor = this.project.stageManager?.isTreeRoot?.(node)
+      ? ROOT_NODE_BORDER_COLOR
+      : this.project.stageStyleManager.currentStyle.StageObjectBorder;
+
     if (effectiveBorderStyle === "none") {
       // 无边框：只渲染背景填充，不绘制边框
       this.project.shapeRenderer.renderRect(nodeViewRect, fillColor, Color.Transparent, 0, node.getBorderRadius());
@@ -51,7 +56,7 @@ export class TextNodeRenderer {
       this.project.shapeRenderer.renderDashedRect(
         nodeViewRect,
         Color.Transparent,
-        this.project.stageStyleManager.currentStyle.StageObjectBorder,
+        borderColor,
         viewBorderWidth,
         node.getBorderRadius(),
         12 * this.project.camera.currentScale,
@@ -61,7 +66,7 @@ export class TextNodeRenderer {
       this.project.shapeRenderer.renderRect(
         nodeViewRect,
         fillColor,
-        this.project.stageStyleManager.currentStyle.StageObjectBorder,
+        borderColor,
         viewBorderWidth,
         node.getBorderRadius(),
       );

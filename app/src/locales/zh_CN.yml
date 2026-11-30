@@ -84,8 +84,13 @@ stageTable:
     updatedAt: 最后编辑时间
     parents: 父节点
     children: 子节点
+    roots: 根节点
+    isRoot: 是否根节点
     outer: 外节点
     inner: 内节点
+  boolean:
+    yes: 是
+    no: 否
   columnTypes:
     text: 文本
     number: 数字

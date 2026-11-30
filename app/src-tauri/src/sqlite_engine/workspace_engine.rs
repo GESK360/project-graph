@@ -235,6 +235,8 @@ pub fn initialize_workspace_index_schema(conn: &Connection) -> Result<(), String
           image_count         INTEGER NOT NULL DEFAULT 0,
           parents_json        TEXT NOT NULL DEFAULT '[]',
           children_json       TEXT NOT NULL DEFAULT '[]',
+          roots_json          TEXT NOT NULL DEFAULT '[]',
+          is_root             INTEGER NOT NULL DEFAULT 0,
           inner_json          TEXT NOT NULL DEFAULT '[]',
           created_at          INTEGER NOT NULL,
           updated_at          INTEGER NOT NULL,
@@ -341,6 +343,36 @@ pub fn initialize_workspace_index_schema(conn: &Connection) -> Result<(), String
             "CREATE INDEX IF NOT EXISTS idx_ws_ent_sr_due ON entities(is_row, sr_due_status, updated_at DESC)",
             [],
         );
+    }
+
+    // 兼容既有 index.sqlite 平滑补齐 roots_json / is_root 列并触发增量回填
+    let has_roots_cols: bool = conn
+        .prepare("PRAGMA table_info(entities)")
+        .and_then(|mut stmt| {
+            let mut rows = stmt.query([])?;
+            let mut has_roots = false;
+            let mut has_is_root = false;
+            while let Some(r) = rows.next()? {
+                let name: String = r.get(1)?;
+                if name == "roots_json" {
+                    has_roots = true;
+                } else if name == "is_root" {
+                    has_is_root = true;
+                }
+            }
+            Ok(has_roots && has_is_root)
+        })
+        .unwrap_or(true);
+    if !has_roots_cols {
+        let _ = conn.execute(
+            "ALTER TABLE entities ADD COLUMN roots_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE entities ADD COLUMN is_root INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("UPDATE docs SET mtime_ms = 0, file_size = 0", []);
     }
 
     // 确保至少存在一个默认跨文件视图
@@ -1012,20 +1044,29 @@ fn project_doc_conn_into_index_tx(
         }
     }
 
-    // 4. 读取 edges 并构建 1-hop parents / children 摘要
+    // 4. 读取 edges 并构建 1-hop parents / children 摘要与实线树根索引
     let mut parents_by_uuid: HashMap<String, Vec<V3RelationItemRecord>> = HashMap::new();
     let mut children_by_uuid: HashMap<String, Vec<V3RelationItemRecord>> = HashMap::new();
     let mut parents_seen: HashMap<String, HashSet<String>> = HashMap::new();
     let mut children_seen: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut solid_parents: HashMap<String, Vec<String>> = HashMap::new();
+    let mut solid_parent_seen: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut solid_has_outgoing: HashSet<String> = HashSet::new();
     {
         let mut stmt = doc_conn
-            .prepare("SELECT source_uuid, target_uuid FROM edges ORDER BY sort_order ASC, rowid ASC")
+            .prepare("SELECT source_uuid, target_uuid, props_json FROM edges ORDER BY sort_order ASC, rowid ASC")
             .map_err(|e| format!("读取源文档 edges 失败: {e}"))?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
             .map_err(|e| format!("遍历源文档 edges 失败: {e}"))?;
         for r in rows.flatten() {
-            let (src, dst) = r;
+            let (src, dst, props_json) = r;
             if src == dst {
                 continue;
             }
@@ -1055,16 +1096,37 @@ fn project_doc_conn_into_index_tx(
                 .insert(dst.clone())
             {
                 children_by_uuid
-                    .entry(src)
+                    .entry(src.clone())
                     .or_default()
                     .push(V3RelationItemRecord {
-                        uuid: dst,
+                        uuid: dst.clone(),
                         label: dst_lbl.clone(),
                         kind: dst_kind.clone(),
                     });
             }
+            let is_dashed = props_json.contains("\"dashed\"")
+                && serde_json::from_str::<serde_json::Value>(&props_json)
+                    .ok()
+                    .and_then(|v| v.get("lineType").and_then(|lt| lt.as_str()).map(|s| s == "dashed"))
+                    .unwrap_or(false);
+            if !is_dashed {
+                solid_has_outgoing.insert(src.clone());
+                if solid_parent_seen
+                    .entry(dst.clone())
+                    .or_default()
+                    .insert(src.clone())
+                {
+                    solid_parents.entry(dst).or_default().push(src);
+                }
+            }
         }
     }
+
+    let tree_root_ids: HashSet<String> = solid_has_outgoing
+        .iter()
+        .filter(|uid| solid_parents.get(*uid).map_or(true, |p| p.is_empty()))
+        .cloned()
+        .collect();
 
     // 5. 写入 index.sqlite 的 entities 与 entities_fts
     let mut row_uuids: HashSet<String> = HashSet::new();
@@ -1073,9 +1135,9 @@ fn project_doc_conn_into_index_tx(
             .prepare(
                 "INSERT INTO entities (
                     doc_id, uuid, kind, parent_section_uuid, outer_label, text, details_plain,
-                    images_json, image_count, parents_json, children_json, inner_json,
+                    images_json, image_count, parents_json, children_json, roots_json, is_root, inner_json,
                     created_at, updated_at, is_row, sort_order
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             )
             .map_err(|e| format!("准备写入 index.entities 失败: {e}"))?;
         let mut fts_stmt = idx_tx
@@ -1105,6 +1167,44 @@ fn project_doc_conn_into_index_tx(
             let children = children_by_uuid.remove(&ent.uuid).unwrap_or_default();
             let children_json =
                 serde_json::to_string(&children).unwrap_or_else(|_| "[]".to_string());
+            let is_root = tree_root_ids.contains(&ent.uuid);
+            let mut roots: Vec<V3RelationItemRecord> = Vec::new();
+            if is_root {
+                if let Some((lbl, knd)) = row_entity_map.get(&ent.uuid) {
+                    roots.push(V3RelationItemRecord {
+                        uuid: ent.uuid.clone(),
+                        label: lbl.clone(),
+                        kind: knd.clone(),
+                    });
+                }
+            } else if solid_parents.get(&ent.uuid).map_or(false, |p| !p.is_empty()) {
+                let mut found_seen: HashSet<String> = HashSet::new();
+                let mut visited: HashSet<String> = HashSet::new();
+                visited.insert(ent.uuid.clone());
+                let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+                queue.push_back(ent.uuid.clone());
+                while let Some(curr) = queue.pop_front() {
+                    if let Some(p_list) = solid_parents.get(&curr) {
+                        for pid in p_list {
+                            if tree_root_ids.contains(pid) {
+                                if found_seen.insert(pid.clone()) {
+                                    if let Some((lbl, knd)) = row_entity_map.get(pid) {
+                                        roots.push(V3RelationItemRecord {
+                                            uuid: pid.clone(),
+                                            label: lbl.clone(),
+                                            kind: knd.clone(),
+                                        });
+                                    }
+                                }
+                            } else if visited.insert(pid.clone()) {
+                                queue.push_back(pid.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            let roots_json = serde_json::to_string(&roots).unwrap_or_else(|_| "[]".to_string());
+            let is_root_int: i64 = if is_root { 1 } else { 0 };
             let inner = if ent.kind == "section" {
                 inner_by_parent.remove(&ent.uuid).unwrap_or_default()
             } else {
@@ -1125,6 +1225,8 @@ fn project_doc_conn_into_index_tx(
                     image_count,
                     &parents_json,
                     &children_json,
+                    &roots_json,
+                    is_root_int,
                     &inner_json,
                     ent.created_at,
                     ent.updated_at,

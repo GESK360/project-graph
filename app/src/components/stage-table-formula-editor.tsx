@@ -93,6 +93,10 @@ function getColumnGlyphText(type: SystemColumnId | CustomColumnType): string {
       return "↗";
     case "children":
       return "↙";
+    case "roots":
+      return "⊤";
+    case "isRoot":
+      return "✓";
     case "outer":
       return "▢";
     case "inner":
@@ -117,6 +121,10 @@ function EditorColumnIcon({ type, className }: { type: SystemColumnId | CustomCo
       return <ArrowUpRight className={cls} />;
     case "children":
       return <ArrowDownLeft className={cls} />;
+    case "roots":
+      return <ArrowUpRight className={cls} />;
+    case "isRoot":
+      return <CheckCircle2 className={cls} />;
     case "outer":
       return <SquareDashed className={cls} />;
     case "inner":
@@ -315,6 +323,10 @@ function getPreviewColumnRawDisplay(row: StageTableRow | undefined, col: Formula
         return row.parents.map((p) => p.label).join(", ") || "-";
       case "children":
         return row.children.map((c) => c.label).join(", ") || "-";
+      case "roots":
+        return (row.roots ?? []).map((r) => r.label).join(", ") || "-";
+      case "isRoot":
+        return row.isRoot ? "true" : "false";
       case "outer":
         return row.outer?.label || "-";
       case "inner":
@@ -1006,6 +1018,7 @@ export function StageTableFormulaEditorDialog({
 
                   {(activeEntry.item.col.id === "parents" ||
                     activeEntry.item.col.id === "children" ||
+                    activeEntry.item.col.id === "roots" ||
                     activeEntry.item.col.id === "inner" ||
                     activeEntry.item.col.id === "outer") && (
                     <div className="border-border/70 bg-muted/30 space-y-2 rounded-lg border p-3">
