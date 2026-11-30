@@ -229,6 +229,22 @@ const openProjectToolMatrix: ReadonlyArray<{
   { category: "selection", name: "sort_selected_nodes_by_x", input: { current_order: [], desired_order: [] } },
   { category: "viewport", name: "search_and_add_image_node", input: { query: "Image" } },
   { category: "project", name: "recognize_image", input: { ref: "n1", prompt: "Describe" } },
+  { category: "project", name: "delete_edges", input: { edgeRefs: ["e1"] } },
+  { category: "project", name: "create_section", input: { title: "Group" } },
+  { category: "project", name: "edit_section", input: { ref: "n1", title: "Renamed" } },
+  { category: "project", name: "move_entities", input: { moves: [{ ref: "n1", x: 10, y: 20 }] } },
+  { category: "project", name: "set_object_details", input: { ref: "n1", markdown: "Details" } },
+  { category: "viewport", name: "get_viewport_state", input: {} },
+  { category: "viewport", name: "set_viewport", input: { scale: 1 } },
+  { category: "viewport", name: "capture_canvas_image", input: {} },
+  { category: "project", name: "table_get_schema", input: {} },
+  { category: "project", name: "table_query_rows", input: {} },
+  { category: "project", name: "table_update_cells", input: { updates: [{ uuid: "u1", primaryText: "x" }] } },
+  { category: "project", name: "table_create_row", input: { primaryText: "Row" } },
+  { category: "project", name: "table_add_column", input: { name: "Col", type: "text" } },
+  { category: "project", name: "table_update_column", input: { columnId: "col_1", name: "Col2" } },
+  { category: "project", name: "table_delete_column", input: { columnId: "col_1" } },
+  { category: "project", name: "table_manage_view", input: { action: "create", name: "V2" } },
 ];
 
 function expectCliError(args: string[], expected: Record<string, unknown>, exitCode = 2): void {
@@ -396,7 +412,7 @@ describe("Project Graph CLI process contract", { timeout: 15_000 }, () => {
     const tools = JSON.parse(result.stdout) as Array<Record<string, unknown>>;
 
     expect(result).toMatchObject({ status: 0, stderr: "" });
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(46);
     expect(tools[0]).toMatchObject({
       name: "get_all_nodes",
       description: expect.any(String),
@@ -1619,7 +1635,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
     }
   }, 15_000);
 
-  it("routes the complete 19/6/4 built-in tool matrix to the matching Open Project", async () => {
+  it("routes the complete 32/6/7 built-in tool matrix to the matching Open Project", async () => {
     const projectPath = await createProjectFixture();
     const before = readFileSync(projectPath);
     const host = await createOpenProjectHost(projectPath, { routed: true });
@@ -1631,10 +1647,10 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
         ),
       );
 
-      expect(openProjectToolMatrix.filter(({ category }) => category === "project")).toHaveLength(19);
+      expect(openProjectToolMatrix.filter(({ category }) => category === "project")).toHaveLength(32);
       expect(openProjectToolMatrix.filter(({ category }) => category === "selection")).toHaveLength(6);
-      expect(openProjectToolMatrix.filter(({ category }) => category === "viewport")).toHaveLength(4);
-      expect(new Set(openProjectToolMatrix.map(({ name }) => name))).toHaveLength(29);
+      expect(openProjectToolMatrix.filter(({ category }) => category === "viewport")).toHaveLength(7);
+      expect(new Set(openProjectToolMatrix.map(({ name }) => name))).toHaveLength(45);
       expect(results).toEqual(
         openProjectToolMatrix.map(() => ({ status: 0, stdout: '{"routed":true}\n', stderr: "" })),
       );
@@ -1647,7 +1663,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
           })),
         ),
       );
-      expect(host.requests).toHaveLength(29);
+      expect(host.requests).toHaveLength(45);
       expect(readFileSync(projectPath)).toEqual(before);
     } finally {
       await host.close();
@@ -1674,7 +1690,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
       else process.env.PROJECT_GRAPH_CLI_EXECUTOR_READY_PATH = previousExecutorReadyPath;
     }
 
-    expect(liveContextTools).toHaveLength(10);
+    expect(liveContextTools).toHaveLength(13);
     expect(results).toEqual(
       liveContextTools.map(() => ({
         status: 1,
@@ -1684,7 +1700,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
     );
     expect(existsSync(executorReadyPath)).toBe(false);
     expect(readFileSync(projectPath)).toEqual(before);
-  }, 45_000);
+  }, 90_000);
 
   it("returns a structured error when a connectable Open Project host disconnects without using the closed route", async () => {
     const projectPath = await createProjectFixture();
@@ -1773,4 +1789,85 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
     });
     expect(readFileSync(projectPath)).toEqual(projectBefore);
   }, 15_000);
+
+  it("reports APP_NOT_RUNNING for app status when app-control.json is absent", async () => {
+    const appDataDir = mkdtempSync(join(tmpdir(), "project-graph-app-control-"));
+    temporaryDirectories.push(appDataDir);
+    const result = await runCliAsyncWithEnvironment(
+      { PROJECT_GRAPH_OWNERSHIP_DIRECTORY: join(appDataDir, "project-ownership") },
+      "app",
+      "status",
+    );
+    expect(result).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: '{"code":"APP_NOT_RUNNING","message":"Flux Graph desktop application is not running."}\n',
+    });
+  });
+
+  it("forwards app control commands to the running app-control TCP server", async () => {
+    const appDataDir = mkdtempSync(join(tmpdir(), "project-graph-app-control-"));
+    temporaryDirectories.push(appDataDir);
+    const ownershipDir = join(appDataDir, "project-ownership");
+    mkdirSync(ownershipDir, { recursive: true });
+    const receivedRequests: unknown[] = [];
+    const server = createServer((socket) => {
+      let buffer = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => {
+        buffer += chunk;
+        const newlineIndex = buffer.indexOf("\n");
+        if (newlineIndex === -1) return;
+        const payload = JSON.parse(buffer.slice(0, newlineIndex)) as Record<string, unknown>;
+        receivedRequests.push(payload);
+        socket.end(
+          `${JSON.stringify({
+            ok: true,
+            value: { action: payload.action, openProjects: [] },
+          })}\n`,
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP address");
+    writeFileSync(
+      join(appDataDir, "app-control.json"),
+      JSON.stringify({
+        endpoint: `tcp://127.0.0.1:${address.port}`,
+        pid: process.pid,
+        appIdentifier: "liren.project-graph.test",
+      }),
+    );
+
+    try {
+      const statusResult = await runCliAsyncWithEnvironment(
+        { PROJECT_GRAPH_OWNERSHIP_DIRECTORY: ownershipDir },
+        "app",
+        "status",
+      );
+      expect(statusResult.status).toBe(0);
+      expect(statusResult.stderr).toBe("");
+      expect(JSON.parse(statusResult.stdout)).toEqual({ action: "app_status", openProjects: [] });
+
+      const projectFile = join(appDataDir, "demo.prg");
+      writeFileSync(projectFile, "placeholder");
+      const closeResult = await runCliAsyncWithEnvironment(
+        { PROJECT_GRAPH_OWNERSHIP_DIRECTORY: ownershipDir },
+        "app",
+        "close",
+        "--project",
+        projectFile,
+        "--save-first",
+      );
+      expect(closeResult.status).toBe(0);
+      expect(JSON.parse(closeResult.stdout)).toEqual({ action: "app_close_project", openProjects: [] });
+      expect(receivedRequests).toMatchObject([
+        { action: "app_status" },
+        { action: "app_close_project", projectPath: realpathSync(projectFile), saveFirst: true },
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

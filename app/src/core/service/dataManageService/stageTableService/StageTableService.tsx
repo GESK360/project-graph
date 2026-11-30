@@ -282,7 +282,7 @@ export class StageTableService implements Service {
         emitStageCommit: false,
         touchedEntityUuidsForLocalSnapshot: options.touchedEntityUuids,
       });
-    } else if (!this.project.isSqliteV3 || this.project.isDraft) {
+    } else if (!this.project.isSqliteV3 || this.project.isDraft || !this.project.docCommandBus) {
       this.project.projectState = ProjectState.Unsaved;
     }
   }

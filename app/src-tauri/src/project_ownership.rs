@@ -98,6 +98,14 @@ enum OwnershipArtifact {
     ConnectableOwnerRecord,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DesktopOpenProjectInfo {
+    pub canonical_path: String,
+    pub window_labels: Vec<String>,
+    pub is_connectable: bool,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "status",
@@ -504,6 +512,23 @@ impl DesktopProjectOwnershipManager {
             .find(|entry| entry.canonical_path_protocol == key)
             .and_then(|entry| entry.holders.first().cloned())
     }
+
+    pub(crate) fn list_open_projects(&self) -> Vec<DesktopOpenProjectInfo> {
+        let Ok(state) = self.state.lock() else {
+            return Vec::new();
+        };
+        let mut items: Vec<DesktopOpenProjectInfo> = state
+            .ownership_by_id
+            .values()
+            .map(|entry| DesktopOpenProjectInfo {
+                canonical_path: entry.ownership.canonical_path().to_protocol_string(),
+                window_labels: entry.holders.clone(),
+                is_connectable: entry.ownership.connectable_owner_lock.is_some(),
+            })
+            .collect();
+        items.sort_by(|a, b| a.canonical_path.cmp(&b.canonical_path));
+        items
+    }
 }
 
 #[tauri::command]
@@ -786,6 +811,24 @@ fn open_ownership_file(
             OwnershipArtifact::ConnectableOwnerRecord => paths.connectable_owner_record,
         })
         .map_err(|_| ProjectOwnershipError::LoadFailed)
+}
+
+#[cfg(not(test))]
+pub(crate) fn app_data_root_directory() -> Option<PathBuf> {
+    if let Some(override_dir) = std::env::var_os(OWNERSHIP_DIRECTORY_ENVIRONMENT_VARIABLE) {
+        let path = PathBuf::from(override_dir);
+        return path.parent().map(Path::to_path_buf).or(Some(path));
+    }
+    dirs::data_dir().map(|directory| directory.join(APP_IDENTIFIER))
+}
+
+#[cfg(test)]
+pub(crate) fn app_data_root_directory() -> Option<PathBuf> {
+    if let Some(override_dir) = std::env::var_os(OWNERSHIP_DIRECTORY_ENVIRONMENT_VARIABLE) {
+        let path = PathBuf::from(override_dir);
+        return path.parent().map(Path::to_path_buf).or(Some(path));
+    }
+    Some(std::env::temp_dir().join(format!("project-graph-app-tests-{}", std::process::id())))
 }
 
 #[cfg(not(test))]

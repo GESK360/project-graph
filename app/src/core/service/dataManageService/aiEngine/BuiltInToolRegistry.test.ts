@@ -39,6 +39,23 @@ const expectedToolNames = [
   "sort_selected_nodes_by_x",
   "search_and_add_image_node",
   "recognize_image",
+  "delete_edges",
+  "create_section",
+  "create_sections",
+  "edit_section",
+  "move_entities",
+  "set_object_details",
+  "get_viewport_state",
+  "set_viewport",
+  "capture_canvas_image",
+  "table_get_schema",
+  "table_query_rows",
+  "table_update_cells",
+  "table_create_row",
+  "table_add_column",
+  "table_update_column",
+  "table_delete_column",
+  "table_manage_view",
 ] as const;
 
 function expectDeepFrozen(value: unknown, seen = new WeakSet<object>()): void {
@@ -51,7 +68,7 @@ function expectDeepFrozen(value: unknown, seen = new WeakSet<object>()): void {
 }
 
 describe("Built-in Tool Registry catalog", () => {
-  it("exposes the closed, ordered set of 29 built-in tools without loading executors", () => {
+  it("exposes the closed, ordered set of 46 built-in tools without loading executors", () => {
     expect(builtInToolCatalog.map(({ name }) => name)).toEqual(expectedToolNames);
     expect(new Set(expectedToolNames).size).toBe(expectedToolNames.length);
     expect(executorModule.loaded).toBe(false);
@@ -98,13 +115,16 @@ describe("Built-in Tool Registry catalog", () => {
       "sort_selected_nodes_by_y",
       "sort_selected_nodes_by_x",
       "search_and_add_image_node",
+      "get_viewport_state",
+      "set_viewport",
+      "capture_canvas_image",
     ]);
     expect(
       builtInToolCatalog.filter(({ cancellation }) => cancellation === "cooperative").map(({ name }) => name),
     ).toEqual(["search_and_add_image_node"]);
   });
 
-  it("classifies the complete catalog into 19 closed, 6 live-selection, and 4 live-viewport tools", () => {
+  it("classifies the complete catalog into 33 closed, 6 live-selection, and 7 live-viewport tools", () => {
     const namesFor = (projectContext: ReturnType<typeof classifyBuiltInToolProjectContext>) =>
       builtInToolCatalog
         .filter((definition) => classifyBuiltInToolProjectContext(definition) === projectContext)
@@ -130,6 +150,20 @@ describe("Built-in Tool Registry catalog", () => {
       "breadth_expand_node",
       "depth_expand_node",
       "recognize_image",
+      "delete_edges",
+      "create_section",
+      "create_sections",
+      "edit_section",
+      "move_entities",
+      "set_object_details",
+      "table_get_schema",
+      "table_query_rows",
+      "table_update_cells",
+      "table_create_row",
+      "table_add_column",
+      "table_update_column",
+      "table_delete_column",
+      "table_manage_view",
     ]);
     expect(namesFor("live-selection")).toEqual([
       "delete_selected_nodes",
@@ -144,6 +178,9 @@ describe("Built-in Tool Registry catalog", () => {
       "generate_node_tree_by_text",
       "get_nodes_in_viewport",
       "search_and_add_image_node",
+      "get_viewport_state",
+      "set_viewport",
+      "capture_canvas_image",
     ]);
   });
 

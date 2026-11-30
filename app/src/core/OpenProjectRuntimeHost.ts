@@ -67,6 +67,10 @@ export class OpenProjectRuntimeHost {
 
   constructor(private readonly project: Project) {}
 
+  getProject(): Project {
+    return this.project;
+  }
+
   invoke(toolName: string, input: unknown, abortSignal?: AbortSignal): Promise<RuntimeResponse> {
     if (this.closing) return Promise.resolve(unavailableResponse());
     const abortController = new AbortController();
@@ -112,6 +116,7 @@ export class OpenProjectRuntimeHost {
       });
       try {
         const value = await invokeBuiltInTool(toolName, input, host, { abortSignal });
+        await this.project.docCommandBus?.flush();
         response = abortSignal.aborted ? cancelledResponse() : { ok: true, value: value === undefined ? null : value };
       } catch (error) {
         response = failedInvocationResponse(error, abortSignal);
@@ -154,9 +159,26 @@ export function ensureOpenProjectRuntimeBridgeListener(): Promise<void> {
       bridgeInvocationControllers.set(payload.requestId, abortController);
       let response: RuntimeResponse;
       try {
-        response = host
-          ? await host.invoke(payload.toolName, payload.input, abortController.signal)
-          : unavailableResponse();
+        if (!host) {
+          response = unavailableResponse();
+        } else if (payload.toolName === "__app_focus_project__") {
+          const { TabWorkspace } = await import("@/core/TabWorkspace");
+          TabWorkspace.focus(host.getProject().id);
+          response = { ok: true, value: { focused: true, projectId: host.getProject().id } };
+        } else if (payload.toolName === "__app_save_project__") {
+          await host.getProject().save({ createSnapshot: true });
+          response = { ok: true, value: { saved: true } };
+        } else if (payload.toolName === "__app_close_project__") {
+          const saveFirst = Boolean((payload.input as { saveFirst?: boolean } | undefined)?.saveFirst);
+          if (saveFirst) {
+            await host.getProject().save({ createSnapshot: true });
+          }
+          const { TabWorkspace } = await import("@/core/TabWorkspace");
+          await TabWorkspace.close(host.getProject().id, { animate: false });
+          response = { ok: true, value: { closed: true, saved: saveFirst } };
+        } else {
+          response = await host.invoke(payload.toolName, payload.input, abortController.signal);
+        }
       } finally {
         bridgeInvocationControllers.delete(payload.requestId);
       }

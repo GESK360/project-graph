@@ -11,11 +11,16 @@ import {
   canOpenProjectProvideCapabilities,
 } from "../core/service/dataManageService/aiEngine/BuiltInToolRuntimeProfiles";
 import type { ProjectGraphCliOperationalError } from "./ClosedProjectInvocation";
-import type { ProjectGraphCliRuntime } from "./ProjectGraphCliRuntime";
+import { runAppControlInvocation, type AppControlAction, type ProjectGraphCliRuntime } from "./ProjectGraphCliRuntime";
 
 const help = `Usage: project-graph <command>
 
 Commands:
+  app status
+  app open --project <path>
+  app focus --project <path>
+  app save --project <path>
+  app close --project <path> [--save-first]
   tool list
   tool describe <tool>
   tool invoke <tool> --project <path> --input <JSON> [--allow-upgrade]
@@ -33,6 +38,7 @@ type ProjectGraphCliLocalErrorCode =
   | "PROJECT_NOT_FOUND"
   | "PROJECT_BUSY"
   | "PROJECT_MUST_BE_OPEN"
+  | "APP_NOT_RUNNING"
   | "RUNTIME_CLEANUP_FAILED"
   | "RUNTIME_HOST_UNAVAILABLE"
   | "CANCELLED";
@@ -63,6 +69,41 @@ export async function runProjectGraphCli(
   if (args.length === 1 && args[0] === "--version") {
     process.stdout.write(`${options.version}\n`);
     return 0;
+  }
+  if (args[0] === "app") {
+    const sub = args[1];
+    const invokeApp = async (action: AppControlAction, projectPath?: string, saveFirst = false) => {
+      const runtime = await options.loadRuntime();
+      const handler = runtime.runAppControlInvocation ?? runAppControlInvocation;
+      const res = await handler({ action, projectPath, saveFirst });
+      if (!res.ok) {
+        writeError(res.error);
+        return 1;
+      }
+      process.stdout.write(`${JSON.stringify(res.value === undefined ? null : res.value)}\n`);
+      return 0;
+    };
+
+    if (args.length === 2 && sub === "status") {
+      return await invokeApp("app_status");
+    }
+    const actionMap: Record<string, AppControlAction> = {
+      open: "app_open_project",
+      focus: "app_focus_project",
+      save: "app_save_project",
+      close: "app_close_project",
+    };
+    const action = sub ? actionMap[sub] : undefined;
+    if (action && args[2] === "--project" && args[3]) {
+      if (args.length === 4) {
+        return await invokeApp(action, args[3], false);
+      }
+      if (sub === "close" && args.length === 5 && args[4] === "--save-first") {
+        return await invokeApp(action, args[3], true);
+      }
+    }
+    writeError({ code: "INVALID_COMMAND", message: "Invalid Project Graph CLI app command." });
+    return 2;
   }
   if (args.length === 2 && args[0] === "tool" && args[1] === "list") {
     process.stdout.write(`${JSON.stringify(getBuiltInToolCliEntries())}\n`);

@@ -32,7 +32,8 @@ export type BuiltInToolCapability =
   | "settings"
   | "network"
   | "model"
-  | "abort-signal";
+  | "abort-signal"
+  | "table";
 
 export type AcquiredBuiltInToolCapabilities = Readonly<
   Partial<{
@@ -55,6 +56,7 @@ export type AcquiredBuiltInToolCapabilities = Readonly<
     network: true;
     model: true;
     "abort-signal": AbortSignal | undefined;
+    table: true;
   }>
 >;
 
@@ -143,8 +145,24 @@ function defineTool(source: DefinitionSource): BuiltInToolDefinition {
 const definitions: BuiltInToolDefinition[] = [
   defineTool({
     name: "get_all_nodes",
-    description: "获取舞台上所有对象及其项目级引用",
-    inputSchema: z.object({}),
+    description:
+      "获取舞台上所有文本/分组/图片/连线等对象及其项目级引用；默认省略海量 PenStroke 手写笔迹（仅返回数量与包围盒摘要）；传 clusterPenStrokes=true 可直接返回按空间和颜色聚类的笔迹簇包围盒与 refs",
+    inputSchema: z.object({
+      includePenStrokes: z.boolean().optional().describe("是否包含 PenStroke 手写笔迹对象（默认 false）"),
+      clusterPenStrokes: z
+        .boolean()
+        .optional()
+        .describe(
+          "当 includePenStrokes 为 false 时，是否在 penStrokeSummary.clusters 中返回按空间距离与颜色聚类的笔迹簇",
+        ),
+      penStrokeClusterPadding: z
+        .number()
+        .min(0)
+        .max(500)
+        .optional()
+        .describe("笔迹空间聚类的扩张间距阈值（默认 30px）"),
+      splitPenStrokesByColor: z.boolean().optional().describe("笔迹聚类时是否按颜色隔离（默认 true）"),
+    }),
     capabilities: ["project", "references", "dom", "image", "settings"],
     projectReferences: { reads: false, allocates: true },
     cancellation: "none",
@@ -532,6 +550,317 @@ const definitions: BuiltInToolDefinition[] = [
     cancellation: "none",
     transaction: "none",
     persistence: "none",
+  }),
+  defineTool({
+    name: "delete_edges",
+    description: "根据连线引用数组删除指定连线（不会删除端点节点）",
+    inputSchema: z.object({
+      edgeRefs: z.array(edgeRefSchema).min(1).describe("要删除的连线引用数组，例如['e1','e2']"),
+    }),
+    capabilities: ["project", "references", "history", "delete", "settings"],
+    projectReferences: { reads: true, allocates: false },
+    cancellation: "none",
+    transaction: "partial-success",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "create_section",
+    description: "创建分组框（Section），可选将已有节点包裹为子成员",
+    inputSchema: z.object({
+      title: z.string().optional().default("").describe("分组框标题"),
+      childRefs: z.array(nodeRefSchema).optional().describe("要纳入此分组框的节点引用数组"),
+      x: z.number().optional().describe("左上角 X 坐标（未传 childRefs 时使用）"),
+      y: z.number().optional().describe("左上角 Y 坐标（未传 childRefs 时使用）"),
+      w: z.number().min(32).optional().describe("宽度（未传 childRefs 时使用）"),
+      h: z.number().min(32).optional().describe("高度（未传 childRefs 时使用）"),
+      color: z.array(z.number()).optional().describe("[R,G,B,A]"),
+    }),
+    capabilities: ["project", "references", "history", "delete", "settings"],
+    projectReferences: { reads: true, allocates: true },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project-and-references",
+  }),
+  defineTool({
+    name: "create_sections",
+    description: "批量创建多个分组框（Section），可选为每个分组框纳入子成员，仅记录一次撤销步",
+    inputSchema: z.object({
+      sections: z
+        .array(
+          z.object({
+            title: z.string().optional().default("").describe("分组框标题"),
+            childRefs: z.array(nodeRefSchema).optional().describe("要纳入此分组框的节点或笔迹引用数组"),
+            x: z.number().optional().describe("左上角 X 坐标（未传 childRefs 时使用）"),
+            y: z.number().optional().describe("左上角 Y 坐标（未传 childRefs 时使用）"),
+            w: z.number().min(32).optional().describe("宽度（未传 childRefs 时使用）"),
+            h: z.number().min(32).optional().describe("高度（未传 childRefs 时使用）"),
+            color: z.array(z.number()).optional().describe("[R,G,B,A]"),
+          }),
+        )
+        .min(1),
+    }),
+    capabilities: ["project", "references", "history", "delete", "settings"],
+    projectReferences: { reads: true, allocates: true },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project-and-references",
+  }),
+  defineTool({
+    name: "edit_section",
+    description: "编辑分组框（Section）的标题、颜色、折叠/锁定状态或增减子节点",
+    inputSchema: z.object({
+      ref: nodeRefSchema.describe("Section 节点引用"),
+      title: z.string().optional().describe("新的分组框标题"),
+      color: z.array(z.number()).optional().describe("[R,G,B,A]"),
+      isCollapsed: z.boolean().optional(),
+      locked: z.boolean().optional(),
+      addChildRefs: z.array(nodeRefSchema).optional().describe("要移入该分组框的节点引用"),
+      removeChildRefs: z.array(nodeRefSchema).optional().describe("要移出该分组框的节点引用"),
+    }),
+    capabilities: ["project", "references", "history", "delete", "settings"],
+    projectReferences: { reads: true, allocates: false },
+    cancellation: "none",
+    transaction: "rollback-on-error",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "move_entities",
+    description: "批量移动或按整组包围盒整体平移节点/笔迹坐标，并自动更新所属分组框边界",
+    inputSchema: z.object({
+      moves: z
+        .array(
+          z.object({
+            ref: nodeRefSchema,
+            x: z.number().describe("目标 X 坐标或相对偏移 dx"),
+            y: z.number().describe("目标 Y 坐标或相对偏移 dy"),
+          }),
+        )
+        .optional()
+        .describe("逐个对象移动列表"),
+      groupMoves: z
+        .array(
+          z.object({
+            refs: z.array(nodeRefSchema).min(1).describe("作为整体平移的一组节点或笔迹引用"),
+            x: z.number().describe("目标联合包围盒左上角 X 坐标，或 relative=true 时的偏移 dx"),
+            y: z.number().describe("目标联合包围盒左上角 Y 坐标，或 relative=true 时的偏移 dy"),
+          }),
+        )
+        .optional()
+        .describe("按整组联合包围盒整体平移（一次移动一整个笔迹簇或子树，保持内部相对位置）"),
+      relative: z.boolean().optional().default(false).describe("为 true 时按偏移量平移，默认绝对坐标"),
+    }),
+    capabilities: ["project", "references", "history", "layout", "settings"],
+    projectReferences: { reads: true, allocates: false },
+    cancellation: "none",
+    transaction: "partial-success",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "set_object_details",
+    description: "以 Markdown 格式设置节点的详情富文本内容（details）",
+    inputSchema: z.object({
+      ref: nodeRefSchema.describe("目标节点引用"),
+      markdown: z.string().describe("Markdown 格式的详情正文"),
+    }),
+    capabilities: ["project", "references", "history", "dom", "settings"],
+    projectReferences: { reads: true, allocates: false },
+    cancellation: "none",
+    transaction: "rollback-on-error",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "get_viewport_state",
+    description: "获取当前画布相机中心、缩放比例与视口世界矩形范围",
+    inputSchema: z.object({}),
+    capabilities: ["project", "viewport"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "none",
+    persistence: "none",
+  }),
+  defineTool({
+    name: "set_viewport",
+    description: "移动或缩放当前打开窗口的画布视野到指定坐标或节点范围",
+    inputSchema: z.object({
+      centerX: z.number().optional(),
+      centerY: z.number().optional(),
+      scale: z.number().min(0.02).max(20).optional(),
+      fitRefs: z.array(nodeRefSchema).optional().describe("自动缩放到完整包含这些节点的视野"),
+      padding: z.number().min(0).max(1000).optional().default(80),
+    }),
+    capabilities: ["project", "references", "viewport"],
+    projectReferences: { reads: true, allocates: false },
+    cancellation: "none",
+    transaction: "none",
+    persistence: "none",
+  }),
+  defineTool({
+    name: "capture_canvas_image",
+    description:
+      "截取当前打开画布（当前视口、整张画布 scope=all、指定节点范围或世界坐标矩形）的图像，供视觉一次看清整体排版与全部手写内容",
+    inputSchema: z.object({
+      scope: z
+        .enum(["viewport", "all"])
+        .optional()
+        .describe("截图范围：viewport（默认，当前视口）或 all（自动包围舞台全部内容）"),
+      refs: z.array(nodeRefSchema).optional().describe("截取包围这些节点的区域；传入时优先于 scope"),
+      bounds: z
+        .object({
+          x: z.number(),
+          y: z.number(),
+          width: z.number().positive(),
+          height: z.number().positive(),
+        })
+        .optional()
+        .describe("指定世界坐标矩形区域；传入时优先于 scope"),
+      padding: z.number().min(0).max(500).optional(),
+      maxDimension: z.number().min(128).max(4096).optional(),
+      format: z.enum(["png", "jpeg", "webp"]).optional(),
+    }),
+    capabilities: ["project", "references", "dom", "viewport"],
+    projectReferences: { reads: true, allocates: false },
+    cancellation: "none",
+    transaction: "none",
+    persistence: "none",
+    toModelOutput: (output) => ({
+      type: "content",
+      value: output?.base64
+        ? [{ type: "image", data: String(output.base64), mediaType: String(output.mimeType || "image/png") }]
+        : [{ type: "text", text: JSON.stringify(output ?? null) }],
+    }),
+  }),
+  defineTool({
+    name: "table_get_schema",
+    description: "获取多维表格字段结构（table_columns）、视图列表、当前激活视图与系统列配置",
+    inputSchema: z.object({}),
+    capabilities: ["project", "table"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "none",
+    persistence: "none",
+  }),
+  defineTool({
+    name: "table_query_rows",
+    description: "查询多维表格行数据（含主文本、属性单元格、计算公式结果、父子/分组关系与节点引用）",
+    inputSchema: z.object({
+      viewId: z.string().optional(),
+      search: z.string().optional(),
+      kind: z.string().optional(),
+      offset: z.number().int().min(0).optional().default(0),
+      limit: z.number().int().min(1).max(500).optional().default(100),
+      includeDetails: z.boolean().optional().default(false),
+      includeRelations: z.boolean().optional().default(true),
+    }),
+    capabilities: ["project", "references", "table"],
+    projectReferences: { reads: false, allocates: true },
+    cancellation: "none",
+    transaction: "none",
+    persistence: "project-references",
+  }),
+  defineTool({
+    name: "table_update_cells",
+    description: "批量修改或清空多维表格行主文本与自定义列单元格（实时窗口与离线文件均可）",
+    inputSchema: z.object({
+      updates: z
+        .array(
+          z.object({
+            uuid: z.string().describe("行实体的 UUID（来自 table_query_rows）"),
+            primaryText: z.string().optional(),
+            cells: z
+              .record(z.string(), z.union([z.string(), z.number(), z.array(z.string()), z.null()]))
+              .optional()
+              .describe("columnId 或唯一列名 -> 单元格值（传 null 清空）"),
+          }),
+        )
+        .min(1),
+      createMissingOptions: z.boolean().optional().default(true),
+    }),
+    capabilities: ["project", "history", "table", "settings"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "partial-success",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "table_create_row",
+    description: "在多维表格中创建新行（同时在画布生成对应节点），支持指定所属分组与初始字段值",
+    inputSchema: z.object({
+      primaryText: z.string().optional().default(""),
+      outerSectionUuid: z.string().nullable().optional(),
+      cells: z.record(z.string(), z.union([z.string(), z.number(), z.array(z.string()), z.null()])).optional(),
+      createMissingOptions: z.boolean().optional().default(true),
+    }),
+    capabilities: ["project", "references", "history", "table", "settings"],
+    projectReferences: { reads: false, allocates: true },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project-and-references",
+  }),
+  defineTool({
+    name: "table_add_column",
+    description: "为多维表格新增自定义列（text / number / date / select / multi_select / formula）",
+    inputSchema: z.object({
+      name: z.string().min(1),
+      type: z.enum(["text", "number", "date", "select", "multi_select", "formula"]),
+      options: z.array(z.union([z.string(), z.object({ name: z.string(), color: z.string().optional() })])).optional(),
+      formula: z.string().optional(),
+      format: z.string().optional(),
+      width: z.number().optional(),
+    }),
+    capabilities: ["project", "table"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "table_update_column",
+    description: "修改多维表格自定义列名称、宽度、公式或单选/多选选项",
+    inputSchema: z.object({
+      columnId: z.string().min(1).describe("列 ID（col_...）或唯一列名"),
+      name: z.string().optional(),
+      width: z.number().optional(),
+      format: z.string().optional(),
+      formula: z.string().optional(),
+      addOptions: z
+        .array(z.union([z.string(), z.object({ name: z.string(), color: z.string().optional() })]))
+        .optional(),
+      renameOptions: z.record(z.string(), z.string()).optional(),
+      removeOptionIds: z.array(z.string()).optional(),
+    }),
+    capabilities: ["project", "table"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "table_delete_column",
+    description: "删除多维表格中的非受保护自定义列",
+    inputSchema: z.object({
+      columnId: z.string().min(1).describe("列 ID（col_...）或唯一列名"),
+    }),
+    capabilities: ["project", "table"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project",
+  }),
+  defineTool({
+    name: "table_manage_view",
+    description: "创建、重命名、切换激活、更新配置或删除多维表格视图",
+    inputSchema: z.object({
+      action: z.enum(["create", "rename", "set_active", "update_config", "delete"]),
+      viewId: z.string().optional(),
+      name: z.string().optional(),
+      type: z.enum(["table", "kanban", "gantt", "gallery", "calendar", "spaced_repetition"]).optional(),
+      configPatch: z.record(z.string(), z.unknown()).optional(),
+    }),
+    capabilities: ["project", "table"],
+    projectReferences: { reads: false, allocates: false },
+    cancellation: "none",
+    transaction: "non-transactional",
+    persistence: "project",
   }),
 ];
 

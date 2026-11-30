@@ -50,3 +50,11 @@ export const Settings = new Proxy({} as Record<string, unknown>, {
     return true;
   },
 });
+
+export function getSelectedHandwritingPen() {
+  return undefined;
+}
+
+export function getSelectedHandwritingEraser() {
+  return undefined;
+}

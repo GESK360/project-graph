@@ -18,6 +18,7 @@ const closedProjectCapabilities = new Set<BuiltInToolCapability>([
   "network",
   "model",
   "abort-signal",
+  "table",
 ]);
 
 export function canClosedProjectProvideCapabilities(capabilities: readonly BuiltInToolCapability[]): boolean {

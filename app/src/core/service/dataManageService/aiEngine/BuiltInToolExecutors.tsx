@@ -6,8 +6,14 @@ import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import type { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
+import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
+import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
+import { extractPlainTextFromDetails, serializeColumnToV3Record } from "@/core/sqlite/V3Serializer";
+import { type TableCellValue } from "@/types/table";
 import { Color, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 import type { BuiltInToolExecutor } from "./BuiltInToolRegistry";
@@ -15,6 +21,7 @@ import { findFirstImageInChildren } from "./imageNodeFinder";
 import type { ImageOrientation, OpenverseImageCandidate } from "./OpenverseImageSearch";
 import { parseAIRequestHeaders } from "./AIRequestHeaders";
 import { resolveHttpRequestBody } from "./AIHttpBody";
+import { clusterPenStrokes, type PenStrokeClusterInput } from "./penStrokeClustering";
 
 const builtInToolExecutorLoaders: Record<string, () => BuiltInToolExecutor> = {};
 
@@ -33,18 +40,35 @@ function toAgentObjectInfo(object: StageObject, references: AIObjectReferenceReg
   const rect = object.collisionBox.getRectangle();
   const info: Record<string, unknown> = {
     ref: references.getOrCreateRef(object),
+    uuid: object.uuid,
     type: object.constructor.name,
     position: { x: rect.location.x, y: rect.location.y },
     size: { width: rect.size.x, height: rect.size.y },
   };
   if (object instanceof TextNode) info.text = object.text;
+  if (object instanceof UrlNode) {
+    info.text = object.title;
+    info.url = object.url;
+  }
+  if (object instanceof MediaNode) info.text = object.title;
+  if (object instanceof LatexNode) info.text = object.latexSource;
   if (object instanceof ImageNode) {
     info.isBackground = object.isBackground;
     info.imageState = object.state;
   }
   const color = "color" in object ? object.color : undefined;
   if (color instanceof Color) info.color = (color as { toArray(): unknown }).toArray();
+  if (object instanceof Entity) {
+    if (object.parentSection) {
+      info.parentRef = references.getOrCreateRef(object.parentSection);
+    }
+    const detailsPlain = extractPlainTextFromDetails(object.details);
+    if (detailsPlain) info.detailsPlain = detailsPlain;
+  }
   if (object instanceof Section) {
+    info.text = object.text;
+    info.isCollapsed = object.isCollapsed;
+    info.locked = object.locked;
     info.childRefs = object.children.map((child) => references.getOrCreateRef(child));
   }
   if (object instanceof Edge) {
@@ -112,9 +136,63 @@ function deleteEntities(project: Project, entities: Entity[]) {
   };
 }
 
-addExecutor("get_all_nodes", () => (project, _data, references) => ({
-  objects: project.stage.map((object) => toAgentObjectInfo(object, references)),
-}));
+addExecutor("get_all_nodes", () => (project, data, references) => {
+  const includePenStrokes = Boolean(data?.includePenStrokes);
+  if (includePenStrokes) {
+    return {
+      objects: project.stage.map((object) => toAgentObjectInfo(object, references)),
+    };
+  }
+  const wantClusters = Boolean(data?.clusterPenStrokes);
+  const objects: Record<string, unknown>[] = [];
+  const strokeItems: PenStrokeClusterInput[] = [];
+  let penStrokeCount = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const object of project.stage) {
+    if (object instanceof PenStroke) {
+      penStrokeCount += 1;
+      const rect = object.collisionBox.getRectangle();
+      minX = Math.min(minX, rect.left);
+      minY = Math.min(minY, rect.top);
+      maxX = Math.max(maxX, rect.right);
+      maxY = Math.max(maxY, rect.bottom);
+      if (wantClusters) {
+        strokeItems.push({
+          ref: references.getOrCreateRef(object),
+          x: rect.location.x,
+          y: rect.location.y,
+          width: rect.size.x,
+          height: rect.size.y,
+          color: object.color.toArray(),
+        });
+      }
+      continue;
+    }
+    objects.push(toAgentObjectInfo(object, references));
+  }
+  if (penStrokeCount > 0) {
+    const penStrokeSummary: Record<string, unknown> = {
+      count: penStrokeCount,
+      bounds: {
+        x: minX,
+        y: minY,
+        width: Math.max(0, maxX - minX),
+        height: Math.max(0, maxY - minY),
+      },
+    };
+    if (wantClusters) {
+      penStrokeSummary.clusters = clusterPenStrokes(strokeItems, {
+        padding: data?.penStrokeClusterPadding,
+        splitByColor: data?.splitPenStrokesByColor,
+      });
+    }
+    return { objects, penStrokeSummary };
+  }
+  return { objects };
+});
 addExecutor("delete_node", () => (project, { ref }, references) => {
   return deleteEntities(project, resolveEntityRefs([ref], references));
 });
@@ -170,17 +248,31 @@ addExecutor("edit_text_node", () => (project, { ref, data }, references) => {
     rectangle: node.collisionBox.getRectangle().clone(),
   };
   try {
-    node.text = data.text ?? node.text;
-    node.color = data.color ? new Color(...(data.color as [number, number, number, number])) : node.color;
-    node.sizeAdjust = data.sizeAdjust ?? (data.width !== undefined ? "manual" : node.sizeAdjust);
+    if (data.text !== undefined && data.text !== node.text) {
+      node.rename(data.text);
+    }
+    if (data.color) {
+      node.color = new Color(...(data.color as [number, number, number, number]));
+      project.docCommandBus?.markStyleDirty(node);
+    }
+    if (data.sizeAdjust !== undefined || data.width !== undefined) {
+      node.sizeAdjust = data.sizeAdjust ?? (data.width !== undefined ? "manual" : node.sizeAdjust);
+      project.docCommandBus?.markStyleDirty(node);
+    }
     if (data.width !== undefined) {
       const rect = node.collisionBox.getRectangle();
       node.collisionBox.updateShapeList([new Rectangle(rect.location.clone(), new Vector(data.width, rect.size.y))]);
+      project.docCommandBus?.markGeometryDirty(node);
     }
     if (node.sizeAdjust === "manual") {
       node.forceAdjustHeightByText();
     } else {
       node.forceAdjustSizeByText();
+    }
+    project.docCommandBus?.markGeometryDirty(node);
+    if (node.parentSection) {
+      node.parentSection.adjustLocationAndSize();
+      project.docCommandBus?.markGeometryDirty(node.parentSection);
     }
 
     project.historyManager.recordStep();
@@ -260,9 +352,13 @@ addExecutor("edit_image_node", () => (project, { ref, data }, references) => {
           ),
         ]);
       }
+      project.docCommandBus?.markGeometryDirty(node);
     }
 
-    node.isBackground = data.isBackground ?? node.isBackground;
+    if (data.isBackground !== undefined) {
+      node.isBackground = data.isBackground;
+      project.docCommandBus?.markStyleDirty(node);
+    }
     project.historyManager.recordStep();
     const finalRect = node.collisionBox.getRectangle();
     return {
@@ -409,6 +505,8 @@ addExecutor("batch_change_color", () => (project, { refs, color }, references) =
     const obj = references.resolve(ref);
     if ("color" in obj && obj.color instanceof Color) {
       obj.color = colorObj;
+      if (obj instanceof Entity) project.docCommandBus?.markStyleDirty(obj);
+      else if (obj instanceof Edge) project.docCommandBus?.markEdgeStyleDirty(obj);
       changedCount++;
     }
   }
@@ -417,12 +515,22 @@ addExecutor("batch_change_color", () => (project, { refs, color }, references) =
   }
   return { changedCount };
 });
-addExecutor(
-  "get_object_details",
-  () =>
-    (_project, { refs }, references) =>
-      refs.map((ref: string) => toAgentObjectInfo(references.resolve(ref), references)),
-);
+addExecutor("get_object_details", () => async (_project, { refs }, references) => {
+  const { DetailsManager } = await import("@/core/stage/stageObject/tools/entityDetailsManager");
+  return refs.map((ref: string) => {
+    const obj = references.resolve(ref);
+    const info = toAgentObjectInfo(obj, references);
+    if (obj instanceof Entity) {
+      if (typeof DetailsManager?.detailsToMarkdown === "function") {
+        info.detailsMarkdown = DetailsManager.detailsToMarkdown(obj.details);
+      }
+      if (Object.keys(obj.tableFields ?? {}).length > 0) {
+        info.tableFields = obj.tableFields;
+      }
+    }
+    return info;
+  });
+});
 addExecutor("check_connections", () => (project, { pairs }, references) => {
   const results: { fromRef: string; toRef: string; connected: boolean }[] = [];
   for (const [fromRef, toRef] of pairs) {
@@ -707,6 +815,7 @@ addExecutor("sort_selected_nodes_by_y", () => (project, { current_order, desired
     const rect = node.collisionBox.getRectangle();
     node.collisionBox.updateShapeList([new Rectangle(new Vector(rect.location.x, currentY), rect.size)]);
     node.forceAdjustSizeByText();
+    project.docCommandBus?.markGeometryDirty(node);
     // 下一个节点从当前节点底部开始
     currentY += node.collisionBox.getRectangle().size.y;
   }
@@ -764,6 +873,7 @@ addExecutor("sort_selected_nodes_by_x", () => (project, { current_order, desired
     const rect = node.collisionBox.getRectangle();
     node.collisionBox.updateShapeList([new Rectangle(new Vector(currentX, rect.location.y), rect.size)]);
     node.forceAdjustSizeByText();
+    project.docCommandBus?.markGeometryDirty(node);
     // 下一个节点从当前节点右侧开始
     currentX += node.collisionBox.getRectangle().size.x;
   }
@@ -837,6 +947,747 @@ addExecutor("recognize_image", () => async (project, { ref, prompt }, references
   } catch (e) {
     return { success: false, error: e instanceof Error ? e.message : "图片识别失败" };
   }
+});
+
+addExecutor("delete_edges", () => (project, { edgeRefs }, references) => {
+  let deletedCount = 0;
+  for (const edgeRef of edgeRefs) {
+    const obj = references.resolve(edgeRef, "edge");
+    if (obj instanceof Edge) {
+      if (project.deleteManager.deleteEdge(obj)) {
+        deletedCount++;
+      }
+    }
+  }
+  if (deletedCount > 0) {
+    project.historyManager.recordStep();
+  }
+  return { deletedCount };
+});
+
+type SectionCreateSpec = {
+  title?: string;
+  childRefs?: string[];
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  color?: number[];
+};
+
+function createSingleSection(
+  project: Project,
+  { title, childRefs, x, y, w, h, color }: SectionCreateSpec,
+  references: AIObjectReferenceRegistry,
+) {
+  const childEntities: Entity[] = [];
+  for (const ref of childRefs ?? []) {
+    const obj = references.resolve(ref, "node");
+    if (obj instanceof Entity) {
+      childEntities.push(obj);
+    }
+  }
+
+  let rect: Rectangle;
+  if (childEntities.length > 0 && x === undefined && y === undefined) {
+    const rects = childEntities.map((c) => c.collisionBox.getRectangle());
+    const minX = Math.min(...rects.map((r) => r.left));
+    const minY = Math.min(...rects.map((r) => r.top));
+    const maxX = Math.max(...rects.map((r) => r.right));
+    const maxY = Math.max(...rects.map((r) => r.bottom));
+    rect = new Rectangle(
+      new Vector(minX - Section.AUTO_PADDING, minY - 80),
+      new Vector(
+        Math.max(Section.MIN_WIDTH, maxX - minX + Section.AUTO_PADDING * 2),
+        Math.max(Section.MIN_HEIGHT, maxY - minY + 80 + Section.AUTO_PADDING),
+      ),
+    );
+  } else {
+    const defaultSize = new Vector(w ?? 320, h ?? 200);
+    const defaultLoc =
+      x !== undefined && y !== undefined
+        ? new Vector(x, y)
+        : typeof project.renderer?.getCoverWorldRectangle === "function"
+          ? getViewportCenteredLocation(project, defaultSize)
+          : new Vector(0, 0);
+    rect = new Rectangle(defaultLoc, defaultSize);
+  }
+
+  const section = new Section(project, {
+    text: title ?? "",
+    collisionBox: new CollisionBox([rect]),
+    color: color ? new Color(...(color as [number, number, number, number])) : Color.Transparent,
+  });
+  project.stageManager.add(section);
+  if (childEntities.length > 0) {
+    project.sectionInOutManager.goInSection(childEntities, section);
+    section.adjustLocationAndSize();
+  }
+  return section;
+}
+
+function formatCreatedSectionResult(section: Section, references: AIObjectReferenceRegistry) {
+  const finalRect = section.collisionBox.getRectangle();
+  return {
+    ref: references.getOrCreateRef(section),
+    uuid: section.uuid,
+    text: section.text,
+    position: { x: finalRect.location.x, y: finalRect.location.y },
+    size: { width: finalRect.size.x, height: finalRect.size.y },
+    childRefs: section.children.map((c) => references.getOrCreateRef(c)),
+  };
+}
+
+addExecutor("create_section", () => (project, spec, references) => {
+  const section = createSingleSection(project, spec, references);
+  project.stageManager.updateReferences();
+  project.historyManager.recordStep();
+  return formatCreatedSectionResult(section, references);
+});
+
+addExecutor("create_sections", () => (project, { sections }, references) => {
+  const created = (sections as SectionCreateSpec[]).map((spec) => createSingleSection(project, spec, references));
+  project.stageManager.updateReferences();
+  project.historyManager.recordStep();
+  return {
+    createdCount: created.length,
+    sections: created.map((section) => formatCreatedSectionResult(section, references)),
+  };
+});
+
+addExecutor(
+  "edit_section",
+  () =>
+    (project, { ref, title, color, isCollapsed, locked, addChildRefs, removeChildRefs }, references) => {
+      const section = references.resolve(ref, "node");
+      if (!(section instanceof Section)) {
+        return {
+          success: false,
+          error: { code: "wrong_node_type", ref, expected: "Section", actual: section.constructor.name },
+        };
+      }
+
+      if (title !== undefined && title !== section.text) {
+        section.rename(title);
+      }
+      if (color !== undefined) {
+        section.color = new Color(...(color as [number, number, number, number]));
+        project.docCommandBus?.markStyleDirty(section);
+      }
+      if (isCollapsed !== undefined && isCollapsed !== section.isCollapsed) {
+        section.isCollapsed = isCollapsed;
+        project.docCommandBus?.markCollapseDirty(section);
+      }
+      if (locked !== undefined && locked !== section.locked) {
+        section.locked = locked;
+        project.docCommandBus?.markStyleDirty(section);
+      }
+
+      if (Array.isArray(removeChildRefs) && removeChildRefs.length > 0) {
+        const toRemove = removeChildRefs
+          .map((r: string) => references.resolve(r, "node"))
+          .filter((e): e is Entity => e instanceof Entity);
+        if (toRemove.length > 0) {
+          project.sectionInOutManager.goOutSection(toRemove, section);
+        }
+      }
+      if (Array.isArray(addChildRefs) && addChildRefs.length > 0) {
+        const toAdd = addChildRefs
+          .map((r: string) => references.resolve(r, "node"))
+          .filter((e): e is Entity => e instanceof Entity && e !== section);
+        if (toAdd.length > 0) {
+          project.sectionInOutManager.goInSection(toAdd, section);
+        }
+      }
+
+      section.adjustLocationAndSize();
+      project.docCommandBus?.markGeometryDirty(section);
+      project.stageManager.updateReferences();
+      project.historyManager.recordStep();
+      const finalRect = section.collisionBox.getRectangle();
+      return {
+        success: true,
+        ref,
+        text: section.text,
+        isCollapsed: section.isCollapsed,
+        locked: section.locked,
+        position: { x: finalRect.location.x, y: finalRect.location.y },
+        size: { width: finalRect.size.x, height: finalRect.size.y },
+        childRefs: section.children.map((c) => references.getOrCreateRef(c)),
+      };
+    },
+);
+
+addExecutor("move_entities", () => (project, { moves, groupMoves, relative }, references) => {
+  const touchedSections = new Set<Section>();
+  let movedCount = 0;
+
+  for (const item of moves ?? []) {
+    const obj = references.resolve(item.ref, "node");
+    if (!(obj instanceof Entity)) continue;
+    if (relative) {
+      obj.move(new Vector(item.x, item.y));
+    } else {
+      obj.moveTo(new Vector(item.x, item.y));
+    }
+    project.docCommandBus?.markGeometryDirty(obj);
+    if (obj.parentSection) touchedSections.add(obj.parentSection);
+    movedCount++;
+  }
+
+  for (const group of groupMoves ?? []) {
+    const entitiesByUuid = new Map<string, Entity>();
+    for (const ref of group.refs) {
+      const obj = references.resolve(ref, "node");
+      if (obj instanceof Entity) {
+        entitiesByUuid.set(obj.uuid, obj);
+      }
+    }
+    const entities = [...entitiesByUuid.values()];
+    if (entities.length === 0) continue;
+
+    let delta: Vector;
+    if (relative) {
+      delta = new Vector(group.x, group.y);
+    } else {
+      let minX = Infinity;
+      let minY = Infinity;
+      for (const ent of entities) {
+        const rect = ent.collisionBox.getRectangle();
+        minX = Math.min(minX, rect.left);
+        minY = Math.min(minY, rect.top);
+      }
+      delta = new Vector(group.x - minX, group.y - minY);
+    }
+
+    for (const ent of entities) {
+      ent.move(delta);
+      project.docCommandBus?.markGeometryDirty(ent);
+      if (ent.parentSection) touchedSections.add(ent.parentSection);
+      movedCount++;
+    }
+  }
+
+  for (const sec of touchedSections) {
+    sec.adjustLocationAndSize();
+    project.docCommandBus?.markGeometryDirty(sec);
+  }
+  if (movedCount > 0) {
+    project.stageManager.updateReferences();
+    project.historyManager.recordStep();
+  }
+  return { movedCount };
+});
+
+addExecutor("set_object_details", () => async (project, { ref, markdown }, references) => {
+  const { DetailsManager } = await import("@/core/stage/stageObject/tools/entityDetailsManager");
+  const obj = references.resolve(ref, "node");
+  if (!(obj instanceof Entity)) {
+    return {
+      success: false,
+      error: { code: "wrong_node_type", ref, expected: "Entity", actual: obj.constructor.name },
+    };
+  }
+  const details = DetailsManager.markdownToDetails(markdown);
+  obj.details = details;
+  if (
+    "adjustLocationAndSize" in obj &&
+    typeof (obj as { adjustLocationAndSize?: () => void }).adjustLocationAndSize === "function"
+  ) {
+    (obj as { adjustLocationAndSize: () => void }).adjustLocationAndSize();
+  }
+  project.docCommandBus?.markSemanticDirty(obj);
+  project.historyManager.recordStep();
+  return {
+    success: true,
+    ref,
+    detailsPlain: extractPlainTextFromDetails(details),
+  };
+});
+
+addExecutor("get_viewport_state", () => (project) => {
+  const viewRect = project.renderer.getCoverWorldRectangle();
+  const visibleObjects = project.stageManager
+    .getEntities()
+    .filter((e) => e.collisionBox.getRectangle().isAbsoluteIn(viewRect)).length;
+  return {
+    cameraLocation: { x: project.camera.location.x, y: project.camera.location.y },
+    currentScale: project.camera.currentScale,
+    targetScale: project.camera.targetScale,
+    viewportRect: {
+      x: viewRect.location.x,
+      y: viewRect.location.y,
+      width: viewRect.size.x,
+      height: viewRect.size.y,
+    },
+    visibleObjectCount: visibleObjects,
+  };
+});
+
+addExecutor("set_viewport", () => (project, { centerX, centerY, scale, fitRefs, padding }, references) => {
+  if (Array.isArray(fitRefs) && fitRefs.length > 0) {
+    const rects = fitRefs.map((r: string) => references.resolve(r, "node").collisionBox.getRectangle());
+    const pad = padding ?? 80;
+    const minX = Math.min(...rects.map((r) => r.left)) - pad;
+    const minY = Math.min(...rects.map((r) => r.top)) - pad;
+    const maxX = Math.max(...rects.map((r) => r.right)) + pad;
+    const maxY = Math.max(...rects.map((r) => r.bottom)) + pad;
+    const fitRect = new Rectangle(
+      new Vector(minX, minY),
+      new Vector(Math.max(100, maxX - minX), Math.max(100, maxY - minY)),
+    );
+    project.camera.resetByRectangle(fitRect);
+  } else {
+    if (centerX !== undefined || centerY !== undefined) {
+      const nextLoc = new Vector(centerX ?? project.camera.location.x, centerY ?? project.camera.location.y);
+      project.camera.location = nextLoc.clone();
+      project.camera.targetLocationByScale = nextLoc.clone();
+    }
+    if (scale !== undefined) {
+      project.camera.targetScale = scale;
+      project.camera.currentScale = scale;
+    }
+  }
+  const viewRect = project.renderer.getCoverWorldRectangle();
+  return {
+    cameraLocation: { x: project.camera.location.x, y: project.camera.location.y },
+    currentScale: project.camera.currentScale,
+    targetScale: project.camera.targetScale,
+    viewportRect: {
+      x: viewRect.location.x,
+      y: viewRect.location.y,
+      width: viewRect.size.x,
+      height: viewRect.size.y,
+    },
+  };
+});
+
+addExecutor(
+  "capture_canvas_image",
+  () =>
+    (project, { scope, refs, bounds, padding, maxDimension, format }, references) => {
+      const originalCanvas = project.canvas?.element;
+      if (!originalCanvas || typeof document === "undefined") {
+        return { success: false, error: "Canvas element is unavailable in this runtime" };
+      }
+      const maxDim = maxDimension ?? 2048;
+      const pad = padding ?? 60;
+      const imageFormat = format === "jpeg" ? "jpeg" : format === "webp" ? "webp" : "png";
+      const mimeType = `image/${imageFormat}`;
+
+      let targetRect: Rectangle;
+      let isExplicitOrFullRange = false;
+      if (Array.isArray(refs) && refs.length > 0) {
+        isExplicitOrFullRange = true;
+        const rects = refs.map((r: string) => references.resolve(r, "node").collisionBox.getRectangle());
+        const minX = Math.min(...rects.map((r) => r.left)) - pad;
+        const minY = Math.min(...rects.map((r) => r.top)) - pad;
+        const maxX = Math.max(...rects.map((r) => r.right)) + pad;
+        const maxY = Math.max(...rects.map((r) => r.bottom)) + pad;
+        targetRect = new Rectangle(
+          new Vector(minX, minY),
+          new Vector(Math.max(64, maxX - minX), Math.max(64, maxY - minY)),
+        );
+      } else if (bounds) {
+        isExplicitOrFullRange = true;
+        targetRect = new Rectangle(
+          new Vector(bounds.x - pad, bounds.y - pad),
+          new Vector(bounds.width + pad * 2, bounds.height + pad * 2),
+        );
+      } else if (scope === "all") {
+        const entities = project.stageManager.getEntities();
+        if (entities.length > 0) {
+          isExplicitOrFullRange = true;
+          const rects = entities.map((entity) => entity.collisionBox.getRectangle());
+          const minX = Math.min(...rects.map((r) => r.left)) - pad;
+          const minY = Math.min(...rects.map((r) => r.top)) - pad;
+          const maxX = Math.max(...rects.map((r) => r.right)) + pad;
+          const maxY = Math.max(...rects.map((r) => r.bottom)) + pad;
+          targetRect = new Rectangle(
+            new Vector(minX, minY),
+            new Vector(Math.max(64, maxX - minX), Math.max(64, maxY - minY)),
+          );
+        } else {
+          targetRect = project.renderer.getCoverWorldRectangle();
+        }
+      } else {
+        targetRect = project.renderer.getCoverWorldRectangle();
+      }
+
+      const scaleFactor = isExplicitOrFullRange
+        ? Math.max(0.05, Math.min(2, maxDim / targetRect.width, maxDim / targetRect.height))
+        : project.camera.currentScale *
+          Math.min(1, maxDim / Math.max(1, project.renderer.w), maxDim / Math.max(1, project.renderer.h));
+      const canvasWidth = Math.max(1, Math.round(targetRect.width * scaleFactor));
+      const canvasHeight = Math.max(1, Math.round(targetRect.height * scaleFactor));
+
+      const tempCanvas = document.createElement("canvas");
+      tempCanvas.width = canvasWidth;
+      tempCanvas.height = canvasHeight;
+      const tempCtx = tempCanvas.getContext("2d");
+      if (!tempCtx) {
+        tempCanvas.remove();
+        return { success: false, error: "Failed to acquire 2D context for canvas capture" };
+      }
+
+      const originalCtx = project.canvas.ctx;
+      const originalW = project.renderer.w;
+      const originalH = project.renderer.h;
+      const originalLoc = project.camera.location.clone();
+      const originalTargetLoc = project.camera.targetLocationByScale.clone();
+      const originalCurScale = project.camera.currentScale;
+      const originalTargetScale = project.camera.targetScale;
+
+      try {
+        project.canvas.element = tempCanvas;
+        project.canvas.ctx = tempCtx;
+        project.renderer.w = canvasWidth;
+        project.renderer.h = canvasHeight;
+        project.camera.location = targetRect.center.clone();
+        project.camera.targetLocationByScale = targetRect.center.clone();
+        project.camera.currentScale = scaleFactor;
+        project.camera.targetScale = scaleFactor;
+        project.renderer.tick(true);
+        const dataUrl = imageFormat === "png" ? tempCanvas.toDataURL("image/png") : tempCanvas.toDataURL(mimeType, 0.9);
+        const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+        return {
+          success: true,
+          width: canvasWidth,
+          height: canvasHeight,
+          mimeType,
+          worldBounds: {
+            x: targetRect.location.x,
+            y: targetRect.location.y,
+            width: targetRect.size.x,
+            height: targetRect.size.y,
+          },
+          base64,
+        };
+      } finally {
+        project.canvas.element = originalCanvas;
+        project.canvas.ctx = originalCtx;
+        project.renderer.w = originalW;
+        project.renderer.h = originalH;
+        project.camera.location = originalLoc;
+        project.camera.targetLocationByScale = originalTargetLoc;
+        project.camera.currentScale = originalCurScale;
+        project.camera.targetScale = originalTargetScale;
+        tempCanvas.remove();
+      }
+    },
+);
+
+function resolveStageTableColumn(project: Project, columnKey: string) {
+  const columns = project.stageTable.getColumns();
+  let col = columns.find((c) => c.id === columnKey);
+  if (!col) {
+    const matches = columns.filter((c) => c.name === columnKey);
+    if (matches.length === 1) col = matches[0];
+    else if (matches.length > 1) {
+      throw new Error(`Multiple columns share the name "${columnKey}"; pass column id instead.`);
+    }
+  }
+  if (!col) throw new Error(`Table column not found: ${columnKey}`);
+  return col;
+}
+
+function resolveStageTableCellInput(
+  project: Project,
+  colIdOrName: string,
+  rawVal: TableCellValue,
+  createMissingOptions: boolean,
+): { colId: string; value: TableCellValue } {
+  const col = resolveStageTableColumn(project, colIdOrName);
+  if (col.type === "formula") {
+    throw new Error(`Cannot write directly to formula column "${col.name}"`);
+  }
+  if (rawVal === null || rawVal === "" || (Array.isArray(rawVal) && rawVal.length === 0)) {
+    return { colId: col.id, value: null };
+  }
+  if (col.type === "select") {
+    const token = String(rawVal).trim();
+    const existing = (col.options ?? []).find((o) => o.id === token || o.name === token);
+    if (existing) return { colId: col.id, value: existing.id };
+    if (!createMissingOptions) throw new Error(`Option "${token}" not found in column "${col.name}"`);
+    const created = project.stageTable.createOrGetSelectOption(col.id, token);
+    return { colId: col.id, value: created ? created.id : token };
+  }
+  if (col.type === "multi_select") {
+    const tokens = (Array.isArray(rawVal) ? rawVal : [rawVal]).map((v) => String(v).trim()).filter(Boolean);
+    const ids: string[] = [];
+    for (const token of tokens) {
+      const existing = (col.options ?? []).find((o) => o.id === token || o.name === token);
+      if (existing) {
+        if (!ids.includes(existing.id)) ids.push(existing.id);
+      } else {
+        if (!createMissingOptions) throw new Error(`Option "${token}" not found in column "${col.name}"`);
+        const created = project.stageTable.createOrGetSelectOption(col.id, token);
+        if (created && !ids.includes(created.id)) ids.push(created.id);
+      }
+    }
+    return { colId: col.id, value: ids };
+  }
+  if (col.type === "number") {
+    const num = typeof rawVal === "number" ? rawVal : Number(rawVal);
+    if (!Number.isFinite(num)) throw new Error(`Column "${col.name}" expects a finite number`);
+    return { colId: col.id, value: num };
+  }
+  return { colId: col.id, value: String(rawVal) };
+}
+
+addExecutor("table_get_schema", () => (project) => ({
+  activeViewId: project.table.activeViewId,
+  systemColumnNames: project.table.systemColumnNames ?? {},
+  columns: project.stageTable.getColumns(),
+  views: project.stageTable.getViews(),
+}));
+
+addExecutor(
+  "table_query_rows",
+  () =>
+    (
+      project,
+      { viewId, search, kind, offset = 0, limit = 100, includeDetails = false, includeRelations = true },
+      references,
+    ) => {
+      project.stageTable.syncFormulaCacheFull?.({ persistToSqlite: false });
+      const columns = project.stageTable.getColumns();
+      const colById = new Map(columns.map((c) => [c.id, c]));
+      const views = project.stageTable.getViews();
+      const activeView =
+        (viewId ? views.find((v) => v.id === viewId) : undefined) ?? project.stageTable.getActiveView();
+      const needle = typeof search === "string" ? search.trim().toLowerCase() : "";
+
+      const allRows = project.stageTable.getRows();
+      const filtered = allRows.filter((row) => {
+        if (kind && row.kind !== kind) return false;
+        if (needle) {
+          const detailsPlain = row.entity ? extractPlainTextFromDetails(row.entity.details).toLowerCase() : "";
+          const hit =
+            row.primaryText.toLowerCase().includes(needle) ||
+            row.uuid.toLowerCase().includes(needle) ||
+            detailsPlain.includes(needle) ||
+            JSON.stringify(row.tableFields).toLowerCase().includes(needle);
+          if (!hit) return false;
+        }
+        return true;
+      });
+
+      const sliced = filtered.slice(offset, offset + limit).map((row) => {
+        const cellDisplay: Record<string, unknown> = {};
+        for (const [colId, val] of Object.entries(row.tableFields)) {
+          const col = colById.get(colId);
+          if (col?.type === "select" && typeof val === "string") {
+            const opt = col.options?.find((o) => o.id === val);
+            cellDisplay[colId] = opt ? { id: opt.id, name: opt.name, color: opt.color } : val;
+          } else if (col?.type === "multi_select" && Array.isArray(val)) {
+            cellDisplay[colId] = val.map((id) => {
+              const opt = col.options?.find((o) => o.id === id);
+              return opt ? { id: opt.id, name: opt.name, color: opt.color } : { id, name: id };
+            });
+          } else {
+            cellDisplay[colId] = val;
+          }
+        }
+        const rect = row.entity?.collisionBox.getRectangle();
+        return {
+          uuid: row.uuid,
+          ...(row.entity ? { ref: references.getOrCreateRef(row.entity) } : {}),
+          kind: row.kind,
+          primaryText: row.primaryText,
+          ...(includeDetails && row.entity ? { detailsPlain: extractPlainTextFromDetails(row.entity.details) } : {}),
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+          ...(rect ? { position: { x: rect.location.x, y: rect.location.y, w: rect.size.x, h: rect.size.y } } : {}),
+          images: row.images,
+          ...(includeRelations
+            ? {
+                outer: row.outer,
+                inner: row.inner,
+                parents: row.parents,
+                children: row.children,
+              }
+            : {}),
+          cells: row.tableFields,
+          cellDisplay,
+          formulaValues: row.formulaValues,
+        };
+      });
+
+      return {
+        totalCount: filtered.length,
+        offset,
+        limit,
+        returnedCount: sliced.length,
+        activeView,
+        columns,
+        rows: sliced,
+      };
+    },
+);
+
+addExecutor("table_update_cells", () => (project, { updates, createMissingOptions = true }) => {
+  const updatedUuids: string[] = [];
+  for (const item of updates) {
+    let touched = false;
+    if (item.primaryText !== undefined) {
+      if (project.stageTable.updateRowPrimaryText(item.uuid, item.primaryText)) {
+        touched = true;
+      }
+    }
+    if (item.cells && typeof item.cells === "object") {
+      const resolvedPatch: Record<string, TableCellValue> = {};
+      for (const [key, val] of Object.entries(item.cells)) {
+        const resolved = resolveStageTableCellInput(project, key, val as TableCellValue, createMissingOptions);
+        resolvedPatch[resolved.colId] = resolved.value;
+      }
+      if (project.stageTable.updateRowCustomFields(item.uuid, resolvedPatch)) {
+        touched = true;
+      }
+    }
+    if (touched) updatedUuids.push(item.uuid);
+  }
+  return { updatedCount: updatedUuids.length, updatedUuids };
+});
+
+addExecutor(
+  "table_create_row",
+  () =>
+    (project, { primaryText = "", outerSectionUuid = null, cells = {}, createMissingOptions = true }, references) => {
+      const resolvedFields: Record<string, TableCellValue> = {};
+      for (const [key, val] of Object.entries(cells ?? {})) {
+        const resolved = resolveStageTableCellInput(project, key, val as TableCellValue, createMissingOptions);
+        resolvedFields[resolved.colId] = resolved.value;
+      }
+      const row = project.stageTable.createRow({
+        text: primaryText,
+        tableFields: resolvedFields,
+        outerSectionUuid,
+      });
+      if (!row) {
+        return { success: false, error: "Failed to create table row" };
+      }
+      return {
+        uuid: row.uuid,
+        ...(row.entity ? { ref: references.getOrCreateRef(row.entity) } : {}),
+        primaryText: row.primaryText,
+        cells: row.tableFields,
+      };
+    },
+);
+
+addExecutor("table_add_column", () => (project, { name, type, options, formula, format, width }) => {
+  const col = project.stageTable.addCustomColumn({ name, type, formula, format });
+  if (width !== undefined) {
+    project.stageTable.setColumnWidth(col.id, width);
+  }
+  if ((type === "select" || type === "multi_select") && Array.isArray(options)) {
+    for (const rawOpt of options) {
+      const optName = typeof rawOpt === "string" ? rawOpt.trim() : rawOpt.name.trim();
+      if (optName) project.stageTable.createOrGetSelectOption(col.id, optName);
+    }
+  }
+  return { column: project.stageTable.getColumnSchema(col.id) ?? col };
+});
+
+addExecutor(
+  "table_update_column",
+  () =>
+    (project, { columnId, name, width, format, formula, addOptions, renameOptions, removeOptionIds }) => {
+      const col = resolveStageTableColumn(project, columnId);
+      if (name !== undefined || format !== undefined || formula !== undefined) {
+        project.stageTable.updateColumn(col.id, { name, format, formula });
+      }
+      if (width !== undefined) {
+        project.stageTable.setColumnWidth(col.id, width);
+      }
+      if (col.type === "select" || col.type === "multi_select") {
+        if (Array.isArray(addOptions)) {
+          for (const rawOpt of addOptions) {
+            const optName = typeof rawOpt === "string" ? rawOpt.trim() : rawOpt.name.trim();
+            if (optName) project.stageTable.createOrGetSelectOption(col.id, optName);
+          }
+        }
+        const freshCol = project.stageTable.getColumnSchema(col.id);
+        if (freshCol && (renameOptions || removeOptionIds)) {
+          let nextOpts = [...(freshCol.options ?? [])];
+          if (renameOptions) {
+            nextOpts = nextOpts.map((o) =>
+              renameOptions[o.id]
+                ? { ...o, name: renameOptions[o.id] }
+                : renameOptions[o.name]
+                  ? { ...o, name: renameOptions[o.name] }
+                  : o,
+            );
+          }
+          if (Array.isArray(removeOptionIds) && removeOptionIds.length > 0) {
+            const rmSet = new Set(removeOptionIds);
+            nextOpts = nextOpts.filter((o) => !rmSet.has(o.id));
+          }
+          project.table = {
+            ...project.table,
+            columns: project.table.columns.map((c) => (c.id === col.id ? { ...c, options: nextOpts } : c)),
+          };
+          const updatedColIdx = project.table.columns.findIndex((c) => c.id === col.id);
+          if (updatedColIdx !== -1 && project.docCommandBus) {
+            project.docCommandBus.dispatchCommands(
+              [
+                {
+                  type: "upsert_column",
+                  column: serializeColumnToV3Record(project.table.columns[updatedColIdx], updatedColIdx),
+                },
+              ],
+              { label: "table_update_column", recordHistory: false, emitStageCommit: false },
+            );
+          }
+          project.stageTable.notifyChange({ emitSync: false });
+        }
+      }
+      return { column: project.stageTable.getColumnSchema(col.id) };
+    },
+);
+
+addExecutor("table_delete_column", () => (project, { columnId }) => {
+  const col = resolveStageTableColumn(project, columnId);
+  const deleted = project.stageTable.deleteCustomColumn(col.id);
+  if (!deleted) {
+    return { success: false, error: `Cannot delete column "${col.name}" (${col.id})` };
+  }
+  return { deletedColumnId: col.id, deletedColumnName: col.name };
+});
+
+addExecutor("table_manage_view", () => (project, { action, viewId, name, type = "table", configPatch }) => {
+  if (action === "create") {
+    const view = project.stageTable.createView({ type, name });
+    if (configPatch && typeof configPatch === "object") {
+      project.stageTable.setActiveView(view.id);
+      project.stageTable.updateActiveViewConfig(configPatch as never);
+    }
+    return { view: project.stageTable.getViews().find((v) => v.id === view.id) ?? view };
+  }
+  if (!viewId) throw new Error(`viewId is required for action "${action}"`);
+  if (action === "set_active") {
+    const ok = project.stageTable.setActiveView(viewId);
+    if (!ok) throw new Error(`View not found: ${viewId}`);
+    return { activeViewId: viewId };
+  }
+  if (action === "rename") {
+    if (!name) throw new Error("name is required for rename");
+    const ok = project.stageTable.renameView(viewId, name);
+    if (!ok) throw new Error(`View not found: ${viewId}`);
+    return { viewId, name };
+  }
+  if (action === "update_config") {
+    project.stageTable.setActiveView(viewId);
+    project.stageTable.updateActiveViewConfig((configPatch ?? {}) as never);
+    return { view: project.stageTable.getViews().find((v) => v.id === viewId) };
+  }
+  if (action === "delete") {
+    const ok = project.stageTable.deleteView(viewId);
+    if (!ok) throw new Error(`Cannot delete view: ${viewId}`);
+    return { deletedViewId: viewId };
+  }
+  throw new Error(`Unsupported action: ${action}`);
 });
 
 Object.freeze(builtInToolExecutorLoaders);

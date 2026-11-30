@@ -45,4 +45,6 @@ async function invokeClosedProjectToolInDevelopment(
   }, [async () => server?.close()]);
 }
 
-export const { runPathRoutedInvocation } = createProjectGraphCliRuntime(invokeClosedProjectToolInDevelopment);
+export const { runPathRoutedInvocation, runAppControlInvocation } = createProjectGraphCliRuntime(
+  invokeClosedProjectToolInDevelopment,
+);

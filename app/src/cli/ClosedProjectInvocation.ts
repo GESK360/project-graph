@@ -137,6 +137,11 @@ const closedProjectServices = {
     exportName: "NodeConnector",
     load: () => import("@/core/stage/stageManager/concreteMethods/StageNodeConnector"),
   },
+  stageTable: {
+    moduleId: "/src/core/service/dataManageService/stageTableService/StageTableService.tsx",
+    exportName: "StageTableService",
+    load: () => import("@/core/service/dataManageService/stageTableService/StageTableService"),
+  },
 } satisfies Record<string, ClosedProjectServiceDescriptor>;
 
 export async function loadPrecompiledClosedProjectModule(id: string): Promise<Record<string, unknown>> {
@@ -164,6 +169,14 @@ const closedProjectCapabilityServices: Partial<
     closedProjectServices.stageImport,
   ],
   "node-connect": [closedProjectServices.nodeConnector],
+  table: [
+    closedProjectServices.history,
+    closedProjectServices.section,
+    closedProjectServices.sectionInOut,
+    closedProjectServices.syncAssociation,
+    closedProjectServices.text,
+    closedProjectServices.stageTable,
+  ],
 };
 
 function loadServiceOnce(project: Project, service: ServiceConstructor): void {

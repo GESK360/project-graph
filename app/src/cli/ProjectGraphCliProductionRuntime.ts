@@ -12,4 +12,6 @@ function invokeClosedProjectToolInProduction(
   });
 }
 
-export const { runPathRoutedInvocation } = createProjectGraphCliRuntime(invokeClosedProjectToolInProduction);
+export const { runPathRoutedInvocation, runAppControlInvocation } = createProjectGraphCliRuntime(
+  invokeClosedProjectToolInProduction,
+);

@@ -30,10 +30,25 @@ export function resolveProjectGraphOwnershipDirectory(
   homeDirectory = homedir(),
 ): string {
   const path = platform === "win32" ? win32 : posix;
+  if (environment.PROJECT_GRAPH_OWNERSHIP_DIRECTORY) {
+    return environment.PROJECT_GRAPH_OWNERSHIP_DIRECTORY;
+  }
   return path.join(
     resolveProjectGraphAppDataDirectories(platform, environment, homeDirectory)[0],
     PROJECT_OWNERSHIP_DIRECTORY,
   );
+}
+
+export function resolveProjectGraphAppControlPath(
+  platform = process.platform,
+  environment: NodeJS.ProcessEnv = process.env,
+  homeDirectory = homedir(),
+): string {
+  const path = platform === "win32" ? win32 : posix;
+  if (environment.PROJECT_GRAPH_OWNERSHIP_DIRECTORY) {
+    return path.join(path.dirname(environment.PROJECT_GRAPH_OWNERSHIP_DIRECTORY), "app-control.json");
+  }
+  return path.join(resolveProjectGraphAppDataDirectories(platform, environment, homeDirectory)[0], "app-control.json");
 }
 
 export function resolveProjectOwnershipArtifactPaths(

@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
+import { resolveProjectGraphAppControlPath } from "./ProjectGraphAppDataPath";
 import { prepareBuiltInToolInvocation } from "../core/service/dataManageService/aiEngine/BuiltInToolRegistry";
 import {
   canClosedProjectProvideCapabilities,
@@ -28,11 +29,36 @@ type RuntimeResult =
               | "PROJECT_MUST_BE_OPEN"
               | "RUNTIME_CLEANUP_FAILED"
               | "RUNTIME_HOST_UNAVAILABLE"
+              | "APP_NOT_RUNNING"
+              | "INVALID_COMMAND"
               | "CANCELLED";
             message: string;
           };
     }
   | { forwarded: true; exitCode: number };
+
+export type AppControlAction =
+  | "app_status"
+  | "app_open_project"
+  | "app_focus_project"
+  | "app_save_project"
+  | "app_close_project";
+
+export type AppControlInvocationResult =
+  | { ok: true; value: unknown }
+  | {
+      ok: false;
+      error: {
+        code:
+          | "APP_NOT_RUNNING"
+          | "PROJECT_NOT_FOUND"
+          | "PROJECT_LOAD_FAILED"
+          | "PROJECT_MUST_BE_OPEN"
+          | "RUNTIME_HOST_UNAVAILABLE"
+          | "INVALID_COMMAND";
+        message: string;
+      };
+    };
 
 export type ClosedProjectRuntimeOptions = {
   toolName: string;
@@ -52,6 +78,11 @@ export type ProjectGraphCliRuntime = {
     allowUpgrade: boolean;
     abortSignal?: AbortSignal;
   }): Promise<RuntimeResult>;
+  runAppControlInvocation?(options: {
+    action: AppControlAction;
+    projectPath?: string;
+    saveFirst?: boolean;
+  }): Promise<AppControlInvocationResult>;
 };
 
 const cancelledResult = (): RuntimeResult => ({
@@ -376,8 +407,106 @@ async function runPathRoutedInvocation(
   return { forwarded: true, exitCode: worker.status };
 }
 
+export async function runAppControlInvocation(options: {
+  action: AppControlAction;
+  projectPath?: string;
+  saveFirst?: boolean;
+}): Promise<AppControlInvocationResult> {
+  let resolvedProjectPath = options.projectPath;
+  if (options.action !== "app_status") {
+    if (!options.projectPath) {
+      return { ok: false, error: { code: "INVALID_COMMAND", message: "The --project path is required." } };
+    }
+    const pathResult = canonicalizeProjectPath(options.projectPath);
+    if (!pathResult.ok) return pathResult;
+    resolvedProjectPath = pathResult.canonicalPath;
+  }
+
+  let endpoint: string;
+  try {
+    const raw = readFileSync(resolveProjectGraphAppControlPath(), "utf8");
+    const parsed = JSON.parse(raw) as { endpoint?: unknown };
+    if (typeof parsed?.endpoint !== "string" || !parsed.endpoint) throw new Error("Missing endpoint");
+    endpoint = parsed.endpoint;
+  } catch {
+    return {
+      ok: false,
+      error: { code: "APP_NOT_RUNNING", message: "Flux Graph desktop application is not running." },
+    };
+  }
+
+  let address: URL;
+  try {
+    address = new URL(endpoint);
+    if (address.protocol !== "tcp:" || !address.hostname || !address.port) throw new Error("Invalid endpoint");
+  } catch {
+    return {
+      ok: false,
+      error: { code: "APP_NOT_RUNNING", message: "Flux Graph desktop application is not running." },
+    };
+  }
+
+  return await new Promise<AppControlInvocationResult>((resolve) => {
+    let output = "";
+    let settled = false;
+    const socket = createConnection({ host: address.hostname, port: Number(address.port) });
+    socket.setEncoding("utf8");
+
+    const finish = (result: AppControlInvocationResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    socket.once("connect", () => {
+      socket.write(
+        `${JSON.stringify({
+          action: options.action,
+          requestId: randomUUID(),
+          ...(resolvedProjectPath ? { projectPath: resolvedProjectPath } : {}),
+          ...(options.saveFirst ? { saveFirst: true } : {}),
+        })}\n`,
+      );
+    });
+    socket.on("data", (chunk) => {
+      output += chunk;
+    });
+    socket.once("error", () => {
+      finish({
+        ok: false,
+        error: { code: "APP_NOT_RUNNING", message: "Flux Graph desktop application is not running." },
+      });
+    });
+    socket.once("end", () => {
+      try {
+        const parsed = JSON.parse(output) as {
+          ok?: boolean;
+          value?: unknown;
+          error?: { code?: string; message?: string };
+        };
+        if (parsed?.ok === true) {
+          return finish({ ok: true, value: parsed.value ?? null });
+        }
+        if (parsed?.ok === false && parsed.error?.code && parsed.error?.message) {
+          return finish({
+            ok: false,
+            error: parsed.error as Extract<AppControlInvocationResult, { ok: false }>["error"],
+          });
+        }
+      } catch {
+        // Ignore malformed response and return unavailable error below.
+      }
+      finish({
+        ok: false,
+        error: { code: "RUNTIME_HOST_UNAVAILABLE", message: "Open Project Runtime Host is unavailable." },
+      });
+    });
+  });
+}
+
 export function createProjectGraphCliRuntime(invokeClosedProjectTool: ClosedProjectInvoker): ProjectGraphCliRuntime {
   return {
     runPathRoutedInvocation: (options) => runPathRoutedInvocation(options, invokeClosedProjectTool),
+    runAppControlInvocation,
   };
 }

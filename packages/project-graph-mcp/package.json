@@ -1,0 +1,13 @@
+{
+  "name": "@graphif/project-graph-mcp",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MCP stdio server bridging Antigravity and other MCP clients to Flux Graph (Project Graph) canvas and multi-dimensional table tools.",
+  "type": "module",
+  "bin": {
+    "flux-graph-mcp": "src/mcp.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

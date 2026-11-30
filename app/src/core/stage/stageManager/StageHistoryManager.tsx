@@ -24,7 +24,7 @@ export class HistoryManager {
    */
   public recordStep(label = ""): void {
     const committed = this.project.docCommandBus?.commitDirtyStep({ label }) ?? false;
-    if (!committed && (!this.project.isSqliteV3 || this.project.isDraft)) {
+    if (!committed && (!this.project.isSqliteV3 || this.project.isDraft || !this.project.docCommandBus)) {
       this.project.projectState = ProjectState.Unsaved;
     }
     if (this.project.getService?.("stageTable")) {

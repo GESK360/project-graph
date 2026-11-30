@@ -10,6 +10,7 @@ import { Edge } from "@/core/stage/stageObject/association/Edge";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/MutiTargetUndirectedEdge";
 import { SyncAssociation } from "@/core/stage/stageObject/association/SyncAssociation";
+import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { cloneTableFields, type PrgTableData, type TableCellValue } from "@/types/table";
 import {
@@ -643,7 +644,7 @@ export class DocCommandBus {
       if (!(live instanceof Entity)) continue;
       const rec = serializeEntityToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
       if (!rec) continue;
-      if (live instanceof Section) {
+      if (live instanceof Section || live instanceof PenStroke) {
         nonSemanticUpserts.push(rec);
       } else {
         moves.push({ uuid: rec.uuid, x: rec.x, y: rec.y });

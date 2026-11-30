@@ -75,6 +75,22 @@ const invocationDefinitions: readonly InvocationDefinition[] = [
     input: { ref: "n1", prompt: "Describe this image" },
     fixture: "image",
   },
+  { category: "project", name: "delete_edges", input: { edgeRefs: ["e1"] }, fixture: "graph" },
+  { category: "project", name: "create_section", input: { title: "Acceptance Section" } },
+  { category: "project", name: "edit_section", input: { ref: "n1", title: "Edited" } },
+  { category: "project", name: "move_entities", input: { moves: [{ ref: "n1", x: 100, y: 100 }] } },
+  { category: "project", name: "set_object_details", input: { ref: "n1", markdown: "Details" } },
+  { category: "viewport", name: "get_viewport_state", input: {} },
+  { category: "viewport", name: "set_viewport", input: { scale: 1 } },
+  { category: "viewport", name: "capture_canvas_image", input: {} },
+  { category: "project", name: "table_get_schema", input: {} },
+  { category: "project", name: "table_query_rows", input: {} },
+  { category: "project", name: "table_update_cells", input: { updates: [{ uuid: "u1", primaryText: "x" }] } },
+  { category: "project", name: "table_create_row", input: { primaryText: "Row" } },
+  { category: "project", name: "table_add_column", input: { name: "Col", type: "text" } },
+  { category: "project", name: "table_update_column", input: { columnId: "col_1", name: "Col2" } },
+  { category: "project", name: "table_delete_column", input: { columnId: "col_1" } },
+  { category: "project", name: "table_manage_view", input: { action: "create", name: "V2" } },
 ];
 
 function textNode(uuid: string, text: string, x: number) {
@@ -414,10 +430,10 @@ async function runAcceptance(): Promise<void> {
       { phase: "ready" }
     >;
     if (
-      ready.projectCount !== 29 ||
-      ready.categories.project !== 19 ||
+      ready.projectCount !== 45 ||
+      ready.categories.project !== 32 ||
       ready.categories.selection !== 6 ||
-      ready.categories.viewport !== 4
+      ready.categories.viewport !== 7
     ) {
       throw new Error(`Unexpected desktop matrix: ${JSON.stringify(ready)}`);
     }

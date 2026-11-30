@@ -40,13 +40,14 @@ export class PenStroke extends Entity {
       segment.location = segment.location.add(delta);
     }
     this.updateCollisionBoxBySegmentList();
+    this.project?.stageManager?.updateSpatialIndex?.(this);
+    this.project?.docCommandBus?.markGeometryDirty(this);
   }
   moveTo(location: Vector): void {
-    for (const segment of this.segments) {
-      const delta = location.subtract(segment.location);
-      segment.location = segment.location.add(delta);
-    }
-    this.updateCollisionBoxBySegmentList();
+    const anchor =
+      this.collisionBox.shapes.length > 0 ? this.collisionBox.getRectangle().location : this.segments[0]?.location;
+    if (!anchor) return;
+    this.move(location.subtract(anchor));
   }
 
   replaceSegments(segments: PenStrokeSegment[]) {
