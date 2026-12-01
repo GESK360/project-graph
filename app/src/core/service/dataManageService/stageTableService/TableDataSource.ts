@@ -52,6 +52,9 @@ import type {
   StageTableRow,
   StageTableRowKind,
 } from "./StageTableService";
+import type { ColumnGroupReorderTarget, ColumnGroupTreeMoveTarget } from "./columnGroupUtils";
+
+export type { ColumnGroupReorderTarget, ColumnGroupTreeMoveTarget };
 
 export type RelationColumnKind = "parents" | "children" | "outer" | "inner";
 
@@ -253,6 +256,10 @@ export interface TableDataSource {
   renameColumnGroup(groupId: string, name: string): void;
   setColumnInGroup(colId: string, groupId: string | null): void;
   dissolveColumnGroup(groupId: string): void;
+  moveColumnInGroupTree?(dragColId: string, target: ColumnGroupTreeMoveTarget): boolean;
+  reorderColumnGroup?(dragGroupId: string, target: ColumnGroupReorderTarget): boolean;
+  setColumnGroupVisible?(groupId: string, visible: boolean): boolean;
+  setColumnGroupSpan?(groupId: string, visibleColumnIds: string[]): boolean;
 
   // ── 排序与筛选 ──
   setSort(sort: TableSortConfig | null): void;
@@ -637,6 +644,22 @@ export class SingleFileTableSource implements TableDataSource {
 
   public dissolveColumnGroup(groupId: string): void {
     this.project.stageTable.dissolveColumnGroup?.(groupId);
+  }
+
+  public moveColumnInGroupTree(dragColId: string, target: ColumnGroupTreeMoveTarget): boolean {
+    return this.project.stageTable.moveColumnInGroupTree?.(dragColId, target) ?? false;
+  }
+
+  public reorderColumnGroup(dragGroupId: string, target: ColumnGroupReorderTarget): boolean {
+    return this.project.stageTable.reorderColumnGroup?.(dragGroupId, target) ?? false;
+  }
+
+  public setColumnGroupVisible(groupId: string, visible: boolean): boolean {
+    return this.project.stageTable.setColumnGroupVisible?.(groupId, visible) ?? false;
+  }
+
+  public setColumnGroupSpan(groupId: string, visibleColumnIds: string[]): boolean {
+    return this.project.stageTable.setColumnGroupSpan?.(groupId, visibleColumnIds) ?? false;
   }
 
   // ── 排序与筛选 ──

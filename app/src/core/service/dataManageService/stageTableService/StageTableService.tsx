@@ -78,6 +78,18 @@ import {
 } from "@/core/sqlite/V3Serializer";
 import { FormulaDagEngine, extractFormulaDeltaFromChangeSet } from "./FormulaDagEngine";
 import { materializeFormulaCellToStatic } from "./formulaEngine";
+import {
+  alignGroupColumnsContiguously,
+  computeColumnVisibleWithGroups,
+  computeMoveColumnInGroupTree,
+  computeReorderColumnGroup,
+  computeReorderColumnWithGroups,
+  computeSetColumnGroupSpan,
+  computeSetColumnGroupVisible,
+  syncColumnGroupsWithVisibleOrder,
+  type ColumnGroupReorderTarget,
+  type ColumnGroupTreeMoveTarget,
+} from "./columnGroupUtils";
 
 export type StageTableRowKind =
   | "text"
@@ -1072,25 +1084,32 @@ export class StageTableService implements Service {
     return this.getVisibleColumnIds().includes(columnId);
   }
 
+  private isValidColumnId(columnId: string): boolean {
+    return (
+      (ALL_SYSTEM_COLUMN_IDS as readonly string[]).includes(columnId) ||
+      this.project.table.columns.some((col) => col.id === columnId)
+    );
+  }
+
+  private getValidColumnIdSet(): Set<string> {
+    return new Set<string>([...ALL_SYSTEM_COLUMN_IDS, ...this.project.table.columns.map((c) => c.id)]);
+  }
+
   public setColumnVisible(columnId: string, visible: boolean): void {
     if (columnId === "name") return;
-    const isSystem = (ALL_SYSTEM_COLUMN_IDS as readonly string[]).includes(columnId);
-    const isCustom = this.project.table.columns.some((col) => col.id === columnId);
-    if (!isSystem && !isCustom) return;
+    if (!this.isValidColumnId(columnId)) return;
 
     const activeView = this.getActiveView();
     const currentVisible = this.getVisibleColumnIds();
-    let orderedVisible: string[];
-    let nextFrozenId = activeView.frozenColumnId;
-    if (visible) {
-      orderedVisible = currentVisible.includes(columnId) ? currentVisible : [...currentVisible, columnId];
-    } else {
-      const idx = currentVisible.indexOf(columnId);
-      orderedVisible = currentVisible.filter((id) => id !== columnId);
-      if (nextFrozenId === columnId) {
-        nextFrozenId = idx > 0 ? currentVisible[idx - 1] : undefined;
-      }
-    }
+    const currentGroups = activeView.columnGroups ?? [];
+    const { visibleColumnIds: orderedVisible, frozenColumnId: nextFrozenId } = computeColumnVisibleWithGroups(
+      currentVisible,
+      currentGroups,
+      columnId,
+      visible,
+      activeView.frozenColumnId,
+    );
+    const nextGroups = syncColumnGroupsWithVisibleOrder(orderedVisible, currentGroups);
 
     this.project.table = {
       ...this.project.table,
@@ -1100,6 +1119,7 @@ export class StageTableService implements Service {
               ...view,
               visibleColumnIds: orderedVisible,
               frozenColumnId: nextFrozenId,
+              columnGroups: nextGroups.length > 0 ? nextGroups : undefined,
             }
           : view,
       ),
@@ -1109,31 +1129,26 @@ export class StageTableService implements Service {
   }
 
   public reorderColumn(draggedColumnId: string, targetColumnId: string, position: "before" | "after"): boolean {
-    if (draggedColumnId === "name" || draggedColumnId === targetColumnId) {
-      return false;
-    }
-    const current = this.getVisibleColumnIds();
-    if (!current.includes(draggedColumnId) || !current.includes(targetColumnId)) {
-      return false;
-    }
-
-    const withoutDragged = current.filter((id) => id !== draggedColumnId);
-    const targetIdx = withoutDragged.indexOf(targetColumnId);
-    if (targetIdx === -1) return false;
-
-    const insertIdx = targetColumnId === "name" ? 1 : position === "before" ? Math.max(1, targetIdx) : targetIdx + 1;
-    const nextOrder = [...withoutDragged];
-    nextOrder.splice(insertIdx, 0, draggedColumnId);
-
-    if (nextOrder.every((id, idx) => id === current[idx])) {
-      return false;
-    }
-
     const activeView = this.getActiveView();
+    const result = computeReorderColumnWithGroups(
+      this.getVisibleColumnIds(),
+      activeView.columnGroups ?? [],
+      draggedColumnId,
+      targetColumnId,
+      position,
+    );
+    if (!result) return false;
+
     this.project.table = {
       ...this.project.table,
       views: this.project.table.views.map((view) =>
-        view.id === activeView.id ? { ...view, visibleColumnIds: nextOrder } : view,
+        view.id === activeView.id
+          ? {
+              ...view,
+              visibleColumnIds: result.visibleColumnIds,
+              columnGroups: result.columnGroups.length > 0 ? result.columnGroups : undefined,
+            }
+          : view,
       ),
     };
     this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "reorder_column" });
@@ -1963,25 +1978,9 @@ export class StageTableService implements Service {
     return this.getActiveView().columnGroups ?? [];
   }
 
-  private alignGroupColumnsContiguously(visible: string[], groupColIds: Set<string>): string[] {
-    const membersInOrder = visible.filter((id) => groupColIds.has(id));
-    if (membersInOrder.length <= 1) {
-      return visible;
-    }
-    if (groupColIds.has("name")) {
-      return ["name", ...membersInOrder.filter((id) => id !== "name"), ...visible.filter((id) => !groupColIds.has(id))];
-    }
-    const firstIdx = visible.findIndex((id) => groupColIds.has(id));
-    const nonMembers = visible.filter((id) => !groupColIds.has(id));
-    const insertAt = Math.max(1, Math.min(firstIdx, nonMembers.length));
-    const result = [...nonMembers];
-    result.splice(insertAt, 0, ...membersInOrder);
-    return result;
-  }
-
   public createColumnGroup(name: string, initialColumnIds: string[]): TableColumnGroup | null {
     const visible = this.getVisibleColumnIds();
-    const validCols = Array.from(new Set(initialColumnIds.filter((id) => visible.includes(id))));
+    const validCols = Array.from(new Set(initialColumnIds.filter((id) => this.isValidColumnId(id))));
     if (validCols.length === 0) return null;
 
     const activeView = this.getActiveView();
@@ -1992,12 +1991,12 @@ export class StageTableService implements Service {
 
     const newGroup: TableColumnGroup = {
       id: createColumnGroupId(),
-      name: name.trim() || "基础信息",
+      name: name.trim() || "新编组",
       columnIds: validCols,
     };
 
-    const nextVisible = this.alignGroupColumnsContiguously(visible, validSet);
-    const nextGroups = [...cleanedExisting, newGroup];
+    const nextVisible = alignGroupColumnsContiguously(visible, validSet);
+    const nextGroups = syncColumnGroupsWithVisibleOrder(nextVisible, [...cleanedExisting, newGroup]);
 
     this.project.table = {
       ...this.project.table,
@@ -2013,7 +2012,7 @@ export class StageTableService implements Service {
     };
     this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "create_column_group" });
     this.notifyChange({ emitSync: false });
-    return newGroup;
+    return nextGroups.find((g) => g.id === newGroup.id) ?? newGroup;
   }
 
   public renameColumnGroup(groupId: string, nextName: string): boolean {
@@ -2042,8 +2041,8 @@ export class StageTableService implements Service {
   }
 
   public setColumnInGroup(columnId: string, targetGroupId: string | null): boolean {
+    if (!this.isValidColumnId(columnId)) return false;
     const visible = this.getVisibleColumnIds();
-    if (!visible.includes(columnId)) return false;
 
     const activeView = this.getActiveView();
     let nextGroups = (activeView.columnGroups ?? []).map((grp) => ({
@@ -2056,10 +2055,13 @@ export class StageTableService implements Service {
       const targetGrp = nextGroups.find((g) => g.id === targetGroupId);
       if (!targetGrp) return false;
       targetGrp.columnIds.push(columnId);
-      nextVisible = this.alignGroupColumnsContiguously(visible, new Set(targetGrp.columnIds));
+      nextVisible = alignGroupColumnsContiguously(visible, new Set(targetGrp.columnIds));
     }
 
-    nextGroups = nextGroups.filter((grp) => grp.columnIds.length > 0);
+    nextGroups = syncColumnGroupsWithVisibleOrder(
+      nextVisible,
+      nextGroups.filter((grp) => grp.columnIds.length > 0),
+    );
 
     this.project.table = {
       ...this.project.table,
@@ -2096,6 +2098,118 @@ export class StageTableService implements Service {
       ),
     };
     this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "dissolve_column_group" });
+    this.notifyChange({ emitSync: false });
+    return true;
+  }
+
+  public moveColumnInGroupTree(dragColId: string, target: ColumnGroupTreeMoveTarget): boolean {
+    const activeView = this.getActiveView();
+    const result = computeMoveColumnInGroupTree(
+      this.getVisibleColumnIds(),
+      activeView.columnGroups ?? [],
+      this.getValidColumnIdSet(),
+      dragColId,
+      target,
+    );
+    if (!result) return false;
+
+    this.project.table = {
+      ...this.project.table,
+      views: this.project.table.views.map((view) =>
+        view.id === activeView.id
+          ? {
+              ...view,
+              visibleColumnIds: result.visibleColumnIds,
+              columnGroups: result.columnGroups.length > 0 ? result.columnGroups : undefined,
+            }
+          : view,
+      ),
+    };
+    this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "move_column_in_group_tree" });
+    this.notifyChange({ emitSync: false });
+    return true;
+  }
+
+  public reorderColumnGroup(dragGroupId: string, target: ColumnGroupReorderTarget): boolean {
+    const activeView = this.getActiveView();
+    const result = computeReorderColumnGroup(
+      this.getVisibleColumnIds(),
+      activeView.columnGroups ?? [],
+      dragGroupId,
+      target,
+    );
+    if (!result) return false;
+
+    this.project.table = {
+      ...this.project.table,
+      views: this.project.table.views.map((view) =>
+        view.id === activeView.id
+          ? {
+              ...view,
+              visibleColumnIds: result.visibleColumnIds,
+              columnGroups: result.columnGroups.length > 0 ? result.columnGroups : undefined,
+            }
+          : view,
+      ),
+    };
+    this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "reorder_column_group" });
+    this.notifyChange({ emitSync: false });
+    return true;
+  }
+
+  public setColumnGroupVisible(groupId: string, visible: boolean): boolean {
+    const activeView = this.getActiveView();
+    const currentGroups = activeView.columnGroups ?? [];
+    const result = computeSetColumnGroupVisible(
+      this.getVisibleColumnIds(),
+      currentGroups,
+      groupId,
+      visible,
+      activeView.frozenColumnId,
+    );
+    if (!result) return false;
+
+    const nextGroups = syncColumnGroupsWithVisibleOrder(result.visibleColumnIds, currentGroups);
+    this.project.table = {
+      ...this.project.table,
+      views: this.project.table.views.map((view) =>
+        view.id === activeView.id
+          ? {
+              ...view,
+              visibleColumnIds: result.visibleColumnIds,
+              frozenColumnId: result.frozenColumnId,
+              columnGroups: nextGroups.length > 0 ? nextGroups : undefined,
+            }
+          : view,
+      ),
+    };
+    this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "set_column_group_visible" });
+    this.notifyChange({ emitSync: false });
+    return true;
+  }
+
+  public setColumnGroupSpan(groupId: string, targetVisibleColIds: string[]): boolean {
+    const activeView = this.getActiveView();
+    const result = computeSetColumnGroupSpan(
+      this.getVisibleColumnIds(),
+      activeView.columnGroups ?? [],
+      groupId,
+      targetVisibleColIds,
+    );
+    if (!result) return false;
+
+    this.project.table = {
+      ...this.project.table,
+      views: this.project.table.views.map((view) =>
+        view.id === activeView.id
+          ? {
+              ...view,
+              columnGroups: result.columnGroups.length > 0 ? result.columnGroups : undefined,
+            }
+          : view,
+      ),
+    };
+    this.commitSchemaCommands(this.buildViewUpsertCommand(activeView.id), { label: "set_column_group_span" });
     this.notifyChange({ emitSync: false });
     return true;
   }

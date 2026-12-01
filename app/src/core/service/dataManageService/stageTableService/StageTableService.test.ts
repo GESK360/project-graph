@@ -1418,4 +1418,175 @@ describe("StageTableService & .prg v2.8.0", () => {
     expect(project.stageTable.getActiveView().spacedRepetition?.frontFieldIds).not.toContain(frontCustom.id);
     expect(project.stageTable.deleteCustomColumn(roleIds.dueStatus!)).toBe(false);
   });
+
+  it("keeps columnGroups in sync on reorderColumn, setColumnVisible, moveColumnInGroupTree, reorderColumnGroup, and setColumnGroupVisible", () => {
+    const project = createTestHarness();
+    const nodeA = new TextNode(project as never, { uuid: "cg-r1", text: "节点 1" });
+    project.stage.push(nodeA);
+    project.stageManager.updateReferences();
+    project.historyManager.clearHistory();
+
+    project.stageTable.setColumnVisible("images", true);
+    project.stageTable.setColumnVisible("createdAt", true);
+    const colA = project.stageTable.addCustomColumn({ name: "属性A", type: "text" });
+    const colB = project.stageTable.addCustomColumn({ name: "属性B", type: "number" });
+    const colC = project.stageTable.addCustomColumn({ name: "属性C", type: "select" });
+
+    // 初始顺序: ["name", "images", "createdAt", colA, colB, colC]
+    const grp1 = project.stageTable.createColumnGroup("基础信息", ["name", "images"])!;
+    const grp2 = project.stageTable.createColumnGroup("拓展数据", [colA.id, colB.id])!;
+    const defaultNamedGrp = project.stageTable.createColumnGroup("   ", [colC.id])!;
+    expect(defaultNamedGrp.name).toBe("新编组");
+    expect(project.stageTable.dissolveColumnGroup(defaultNamedGrp.id)).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      "createdAt",
+      colA.id,
+      colB.id,
+      colC.id,
+    ]);
+    expect(project.stageTable.getColumnGroups().map((g) => g.id)).toEqual([grp1.id, grp2.id]);
+
+    // 1. 组内拖动列排序同步更新 columnIds
+    expect(project.stageTable.reorderColumn(colB.id, colA.id, "before")).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      "createdAt",
+      colB.id,
+      colA.id,
+      colC.id,
+    ]);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp2.id)?.columnIds).toEqual([colB.id, colA.id]);
+
+    // 2. 将未分组列 colC 拖入 grp2 内部 (colB 和 colA 之间) -> 自动加入 grp2
+    expect(project.stageTable.reorderColumn(colC.id, colB.id, "after")).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      "createdAt",
+      colB.id,
+      colC.id,
+      colA.id,
+    ]);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp2.id)?.columnIds).toEqual([
+      colB.id,
+      colC.id,
+      colA.id,
+    ]);
+
+    // 3. 将 colC 拖离 grp2 到末尾 (colA 之后但已在其右侧无其他成员? 等一下，拖到 images 之前即 createdAt 前面) -> 离开 grp2
+    expect(project.stageTable.reorderColumn(colC.id, "createdAt", "before")).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      colC.id,
+      "createdAt",
+      colB.id,
+      colA.id,
+    ]);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp2.id)?.columnIds).toEqual([colB.id, colA.id]);
+
+    // 4. 隐藏组内列 colB 后再恢复显示 -> 回到 grp2 连续区间内（colA 之前），不落到表尾
+    project.stageTable.setColumnVisible(colB.id, false);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual(["name", "images", colC.id, "createdAt", colA.id]);
+    project.stageTable.setColumnVisible(colB.id, true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      colC.id,
+      "createdAt",
+      colB.id,
+      colA.id,
+    ]);
+
+    // 5. moveColumnInGroupTree: 将 colC 拖入 grp1，再拖出到 grp2 之后
+    expect(project.stageTable.moveColumnInGroupTree(colC.id, { kind: "group_into", groupId: grp1.id })).toBe(true);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp1.id)?.columnIds).toEqual([
+      "name",
+      "images",
+      colC.id,
+    ]);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      colC.id,
+      "createdAt",
+      colB.id,
+      colA.id,
+    ]);
+
+    expect(
+      project.stageTable.moveColumnInGroupTree(colC.id, { kind: "group_edge", groupId: grp2.id, position: "after" }),
+    ).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      "createdAt",
+      colB.id,
+      colA.id,
+      colC.id,
+    ]);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp1.id)?.columnIds).toEqual(["name", "images"]);
+
+    // 6. reorderColumnGroup: 整组拖动 grp2 到 createdAt 之前；含 name 的 grp1 禁止拖动
+    expect(project.stageTable.reorderColumnGroup(grp1.id, { kind: "column", colId: colC.id, position: "after" })).toBe(
+      false,
+    );
+    expect(
+      project.stageTable.reorderColumnGroup(grp2.id, { kind: "column", colId: "createdAt", position: "before" }),
+    ).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      colB.id,
+      colA.id,
+      "createdAt",
+      colC.id,
+    ]);
+
+    // 7. setColumnGroupVisible: 整组隐藏/恢复，且包含 name 的组仅隐藏非 name 列
+    expect(project.stageTable.setColumnGroupVisible(grp2.id, false)).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual(["name", "images", "createdAt", colC.id]);
+    expect(project.stageTable.setColumnGroupVisible(grp2.id, true)).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual([
+      "name",
+      "images",
+      "createdAt",
+      colC.id,
+      colB.id,
+      colA.id,
+    ]);
+    expect(project.stageTable.setColumnGroupVisible(grp1.id, false)).toBe(true);
+    expect(project.stageTable.getVisibleColumnIds()).toEqual(["name", "createdAt", colC.id, colB.id, colA.id]);
+
+    // 8. setColumnGroupSpan: 向右扩编纳入未分组列、跨组扩编吸收相邻编组并解散被清空编组、保留组内隐藏列
+    project.stageTable.setColumnGroupVisible(grp1.id, true);
+    project.stageTable.setColumnGroupVisible(grp2.id, true);
+    // 先把 colB 隐藏以验证扩编/缩编时保留 grp2 内部隐藏成员
+    project.stageTable.setColumnVisible(colB.id, false);
+    // 当前可见顺序: ["name", "images", "createdAt", colC.id, colA.id]
+    // grp1 含 ["name", "images"], grp2 含 [colB(hidden), colA]
+    expect(project.stageTable.setColumnGroupSpan(grp2.id, [colC.id, colA.id])).toBe(true);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp2.id)?.columnIds).toEqual([
+      colC.id,
+      colA.id,
+      colB.id,
+    ]);
+    // grp1 向右扩编跨过 createdAt 吸收 colC.id 与 colA.id -> grp2 仅剩隐藏的 colB.id 保留，或扩编吸收可见列
+    expect(project.stageTable.setColumnGroupSpan(grp1.id, ["name", "images", "createdAt"])).toBe(true);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp1.id)?.columnIds).toEqual([
+      "name",
+      "images",
+      "createdAt",
+    ]);
+    // grp2 收缩为只剩 colA.id (可见) + colB.id (隐藏)
+    expect(project.stageTable.setColumnGroupSpan(grp2.id, [colA.id])).toBe(true);
+    expect(project.stageTable.getColumnGroups().find((g) => g.id === grp2.id)?.columnIds).toEqual([colA.id, colB.id]);
+    // grp1 扩编吸收 grp2 最后一个可见列（同时恢复 colB 并吸收，测试吸收其他单列编组导致解散）
+    const grp3 = project.stageTable.createColumnGroup("临时组", ["createdAt"])!;
+    expect(project.stageTable.setColumnGroupSpan(grp1.id, ["name", "images", "createdAt"])).toBe(true);
+    expect(project.stageTable.getColumnGroups().some((g) => g.id === grp3.id)).toBe(false);
+  });
 });

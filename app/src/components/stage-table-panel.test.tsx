@@ -1,9 +1,23 @@
 // @vitest-environment jsdom
 
 import { createTabGroup } from "@/core/TabGroup";
+import {
+  alignGroupColumnsContiguously,
+  computeColumnVisibleWithGroups,
+  computeMoveColumnInGroupTree,
+  computeReorderColumnGroup,
+  computeReorderColumnWithGroups,
+  computeSetColumnGroupSpan,
+  computeSetColumnGroupVisible,
+  syncColumnGroupsWithVisibleOrder,
+  type ColumnGroupReorderTarget,
+  type ColumnGroupTreeMoveTarget,
+} from "@/core/service/dataManageService/stageTableService/columnGroupUtils";
 import { evaluateTableFormulas } from "@/core/service/dataManageService/stageTableService/formulaEngine";
 import { activeTabAtom, stageTableOpenAtom, store, tabGroupRootAtom, tabsAtom } from "@/state";
 import {
+  ALL_SYSTEM_COLUMN_IDS,
+  createColumnGroupId,
   createDefaultTableData,
   getColumnFilterKind,
   getDefaultFilterOperator,
@@ -335,10 +349,18 @@ const MockProjectClass = vi.hoisted(() => {
           colId === "name" || this.stageTable.getActiveView().visibleColumnIds.includes(colId),
         setColumnVisible: (colId: string, visible: boolean) => {
           const active = this.stageTable.getActiveView();
-          const cur = active.visibleColumnIds;
-          active.visibleColumnIds = visible
-            ? ["name", ...cur.filter((x: string) => x !== "name" && x !== colId), colId]
-            : ["name", ...cur.filter((x: string) => x !== "name" && x !== colId)];
+          const currentGroups = active.columnGroups ?? [];
+          const res = computeColumnVisibleWithGroups(
+            this.stageTable.getVisibleColumnIds(),
+            currentGroups,
+            colId,
+            visible,
+            active.frozenColumnId,
+          );
+          active.visibleColumnIds = res.visibleColumnIds;
+          active.frozenColumnId = res.frozenColumnId;
+          const nextGroups = syncColumnGroupsWithVisibleOrder(res.visibleColumnIds, currentGroups);
+          active.columnGroups = nextGroups.length > 0 ? nextGroups : undefined;
           this.listeners.forEach((fn) => fn());
         },
         setColumnWidth: (colId: string, width: number) => {
@@ -347,12 +369,17 @@ const MockProjectClass = vi.hoisted(() => {
           this.listeners.forEach((fn) => fn());
         },
         reorderColumn: (draggedId: string, targetId: string, position: "before" | "after") => {
-          if (draggedId === "name" || draggedId === targetId) return false;
-          const rest = this.table.views[0].visibleColumnIds.filter((x) => x !== draggedId);
-          const idx = rest.indexOf(targetId);
-          const insertAt = targetId === "name" ? 1 : position === "before" ? Math.max(1, idx) : idx + 1;
-          rest.splice(insertAt, 0, draggedId);
-          this.table.views[0].visibleColumnIds = rest;
+          const active = this.stageTable.getActiveView();
+          const res = computeReorderColumnWithGroups(
+            this.stageTable.getVisibleColumnIds(),
+            active.columnGroups ?? [],
+            draggedId,
+            targetId,
+            position,
+          );
+          if (!res) return false;
+          active.visibleColumnIds = res.visibleColumnIds;
+          active.columnGroups = res.columnGroups.length > 0 ? res.columnGroups : undefined;
           this.listeners.forEach((fn) => fn());
           return true;
         },
@@ -396,7 +423,124 @@ const MockProjectClass = vi.hoisted(() => {
           this.listeners.forEach((fn) => fn());
           return this.table.views[0].frozenColumnId ?? null;
         },
-        getColumnGroups: () => this.table.views[0].columnGroups ?? [],
+        getColumnGroups: () => this.stageTable.getActiveView().columnGroups ?? [],
+        createColumnGroup: (name: string, initialColumnIds: string[]) => {
+          const active = this.stageTable.getActiveView();
+          const validSet = new Set<string>([...ALL_SYSTEM_COLUMN_IDS, ...this.table.columns.map((c: any) => c.id)]);
+          const validCols = Array.from(new Set(initialColumnIds.filter((id) => validSet.has(id))));
+          if (validCols.length === 0) return null;
+          const claimed = new Set(validCols);
+          const cleaned = (active.columnGroups ?? [])
+            .map((g: any) => ({ ...g, columnIds: g.columnIds.filter((id: string) => !claimed.has(id)) }))
+            .filter((g: any) => g.columnIds.length > 0);
+          const newGroup = { id: createColumnGroupId(), name: name.trim() || "新编组", columnIds: validCols };
+          const nextVisible = alignGroupColumnsContiguously(this.stageTable.getVisibleColumnIds(), claimed);
+          const nextGroups = syncColumnGroupsWithVisibleOrder(nextVisible, [...cleaned, newGroup]);
+          active.visibleColumnIds = nextVisible;
+          active.columnGroups = nextGroups;
+          this.listeners.forEach((fn) => fn());
+          return nextGroups.find((g) => g.id === newGroup.id) ?? newGroup;
+        },
+        renameColumnGroup: (groupId: string, nextName: string) => {
+          const trimmed = nextName.trim();
+          if (!trimmed) return false;
+          const active = this.stageTable.getActiveView();
+          active.columnGroups = (active.columnGroups ?? []).map((g: any) =>
+            g.id === groupId ? { ...g, name: trimmed } : g,
+          );
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
+        setColumnInGroup: (colId: string, targetGroupId: string | null) => {
+          const active = this.stageTable.getActiveView();
+          let nextGroups = (active.columnGroups ?? []).map((g: any) => ({
+            ...g,
+            columnIds: g.columnIds.filter((id: string) => id !== colId),
+          }));
+          let nextVisible = this.stageTable.getVisibleColumnIds();
+          if (targetGroupId !== null) {
+            const targetGrp = nextGroups.find((g: any) => g.id === targetGroupId);
+            if (!targetGrp) return false;
+            targetGrp.columnIds.push(colId);
+            nextVisible = alignGroupColumnsContiguously(nextVisible, new Set(targetGrp.columnIds));
+          }
+          nextGroups = syncColumnGroupsWithVisibleOrder(
+            nextVisible,
+            nextGroups.filter((g: any) => g.columnIds.length > 0),
+          );
+          active.visibleColumnIds = nextVisible;
+          active.columnGroups = nextGroups.length > 0 ? nextGroups : undefined;
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
+        dissolveColumnGroup: (groupId: string) => {
+          const active = this.stageTable.getActiveView();
+          const nextGroups = (active.columnGroups ?? []).filter((g: any) => g.id !== groupId);
+          active.columnGroups = nextGroups.length > 0 ? nextGroups : undefined;
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
+        moveColumnInGroupTree: (dragColId: string, target: ColumnGroupTreeMoveTarget) => {
+          const active = this.stageTable.getActiveView();
+          const validSet = new Set<string>([...ALL_SYSTEM_COLUMN_IDS, ...this.table.columns.map((c: any) => c.id)]);
+          const res = computeMoveColumnInGroupTree(
+            this.stageTable.getVisibleColumnIds(),
+            active.columnGroups ?? [],
+            validSet,
+            dragColId,
+            target,
+          );
+          if (!res) return false;
+          active.visibleColumnIds = res.visibleColumnIds;
+          active.columnGroups = res.columnGroups.length > 0 ? res.columnGroups : undefined;
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
+        reorderColumnGroup: (dragGroupId: string, target: ColumnGroupReorderTarget) => {
+          const active = this.stageTable.getActiveView();
+          const res = computeReorderColumnGroup(
+            this.stageTable.getVisibleColumnIds(),
+            active.columnGroups ?? [],
+            dragGroupId,
+            target,
+          );
+          if (!res) return false;
+          active.visibleColumnIds = res.visibleColumnIds;
+          active.columnGroups = res.columnGroups.length > 0 ? res.columnGroups : undefined;
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
+        setColumnGroupVisible: (groupId: string, visible: boolean) => {
+          const active = this.stageTable.getActiveView();
+          const currentGroups = active.columnGroups ?? [];
+          const res = computeSetColumnGroupVisible(
+            this.stageTable.getVisibleColumnIds(),
+            currentGroups,
+            groupId,
+            visible,
+            active.frozenColumnId,
+          );
+          if (!res) return false;
+          active.visibleColumnIds = res.visibleColumnIds;
+          active.frozenColumnId = res.frozenColumnId;
+          const nextGroups = syncColumnGroupsWithVisibleOrder(res.visibleColumnIds, currentGroups);
+          active.columnGroups = nextGroups.length > 0 ? nextGroups : undefined;
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
+        setColumnGroupSpan: (groupId: string, targetVisibleColIds: string[]) => {
+          const active = this.stageTable.getActiveView();
+          const res = computeSetColumnGroupSpan(
+            this.stageTable.getVisibleColumnIds(),
+            active.columnGroups ?? [],
+            groupId,
+            targetVisibleColIds,
+          );
+          if (!res) return false;
+          active.columnGroups = res.columnGroups.length > 0 ? res.columnGroups : undefined;
+          this.listeners.forEach((fn) => fn());
+          return true;
+        },
         isColumnProtected: (colId: string) => {
           const col: any = this.table.columns.find((c: any) => c.id === colId);
           return Boolean(col?.protectedRole);
@@ -2047,5 +2191,405 @@ describe("Docked StageTablePanel split & sliders", () => {
       (el) => el.dataset.srCard,
     );
     expect(cardIdsNameAsc).toEqual(["sr-proj-row-1", "sr-proj-row-0"]);
+  });
+
+  it("fixes header context menu interaction while column is selected, supports group tree popover drag/collapse/visibility, and groups properties popover into system/custom", async () => {
+    const projectA = new MockProjectClass("proj-grp-ui", ["卡片 1", "卡片 2"]);
+    const colNote = projectA.stageTable.addCustomColumn({ name: "备注", type: "text" });
+    const colScore = projectA.stageTable.addCustomColumn({ name: "掌握程度", type: "number" });
+    projectA.table.views[0].visibleColumnIds = ["name", "images", colNote.id, colScore.id, "createdAt"];
+
+    store.set(tabsAtom, [projectA as never]);
+    store.set(tabGroupRootAtom, createTabGroup(["proj-grp-ui"], "main"));
+    store.set(activeTabAtom, projectA as never);
+    store.set(stageTableOpenAtom, true);
+
+    await React.act(async () => {
+      root.render(
+        <Provider store={store}>
+          <DockedArea onTabClick={vi.fn()} onTabClose={vi.fn()} onTitleBarMouseDown={vi.fn()} isClassroomMode={false} />
+          <div data-pg-titlebar-tab-space />
+        </Provider>,
+      );
+    });
+
+    // 1. Bug 1 & Bug 2: 选中一列后，右键表头并通过完整 pointerdown -> pointerup -> click 点击菜单项仍正常响应
+    const noteTh = container.querySelector<HTMLElement>(`[data-table-col-id="${colNote.id}"]`)!;
+    await React.act(async () => {
+      noteTh.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    });
+    expect(noteTh.dataset.colSelected).toBe("true");
+
+    await React.act(async () => {
+      noteTh
+        .querySelector<HTMLElement>("[data-slot='context-menu-trigger']")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 }));
+    });
+    const editItem = Array.from(document.body.querySelectorAll<HTMLElement>("[role='menuitem']")).find((el) =>
+      el.textContent?.includes("headerMenu.editField"),
+    )!;
+    expect(editItem).toBeTruthy();
+
+    await React.act(async () => {
+      editItem.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      editItem.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+      editItem.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const editPanel = document.body.querySelector<HTMLElement>("[data-stage-table-edit-field-panel]");
+    expect(editPanel).toBeTruthy();
+    // 关闭编辑字段弹窗
+    await React.act(async () => {
+      const cancelBtn = Array.from(editPanel!.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("fieldDialog.cancel"),
+      )!;
+      cancelBtn.click();
+    });
+
+    // 多列选中后右键「字段编组 -> 新建字段编组」应将已选列一起编组并渲染超表头
+    const scoreTh = container.querySelector<HTMLElement>(`[data-table-col-id="${colScore.id}"]`)!;
+    await React.act(async () => {
+      scoreTh.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: true }));
+    });
+    expect(scoreTh.dataset.colSelected).toBe("true");
+
+    await React.act(async () => {
+      noteTh
+        .querySelector<HTMLElement>("[data-slot='context-menu-trigger']")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 }));
+    });
+    const groupSubTrigger = Array.from(document.body.querySelectorAll<HTMLElement>("[role='menuitem']")).find((el) =>
+      el.textContent?.includes("columnGroups.menuLabel"),
+    )!;
+    expect(groupSubTrigger).toBeTruthy();
+    await React.act(async () => {
+      groupSubTrigger.dispatchEvent(new MouseEvent("pointerenter", { bubbles: true }));
+      groupSubTrigger.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+      groupSubTrigger.click();
+    });
+    const createGroupMenuItem = Array.from(document.body.querySelectorAll<HTMLElement>("[role='menuitem']")).find(
+      (el) => el.textContent?.includes("columnGroups.createGroup"),
+    )!;
+    expect(createGroupMenuItem).toBeTruthy();
+    await React.act(async () => {
+      createGroupMenuItem.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      createGroupMenuItem.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+      createGroupMenuItem.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(projectA.stageTable.getColumnGroups()).toHaveLength(1);
+    expect(projectA.stageTable.getColumnGroups()[0].columnIds).toEqual([colNote.id, colScore.id]);
+    expect(container.querySelector("[data-stage-table-group-row]")).toBeTruthy();
+
+    // 2. 需求 3: 点击工具栏「分组」按钮打开字段编组面板，按实际视图顺序展示编组和字段
+    const grpId = projectA.stageTable.getColumnGroups()[0].id;
+    await React.act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-stage-table-group-toolbar]")!.click();
+    });
+    const groupPopover = document.body.querySelector<HTMLElement>("[data-stage-table-group-popover]")!;
+    expect(groupPopover).toBeTruthy();
+
+    const orderedColNodes = Array.from(groupPopover.querySelectorAll<HTMLElement>("[data-group-panel-col]")).map(
+      (el) => el.dataset.groupPanelCol,
+    );
+    expect(orderedColNodes).toEqual(["name", "images", colNote.id, colScore.id, "createdAt"]);
+
+    // 折叠与展开编组
+    await React.act(async () => {
+      groupPopover.querySelector<HTMLButtonElement>(`[data-group-panel-collapse="${grpId}"]`)!.click();
+    });
+    expect(groupPopover.querySelector(`[data-group-panel-col="${colNote.id}"]`)).toBeNull();
+    await React.act(async () => {
+      groupPopover.querySelector<HTMLButtonElement>(`[data-group-panel-collapse="${grpId}"]`)!.click();
+    });
+    expect(groupPopover.querySelector(`[data-group-panel-col="${colNote.id}"]`)).toBeTruthy();
+
+    // 眼睛按钮隐藏并恢复整个编组
+    await React.act(async () => {
+      groupPopover.querySelector<HTMLButtonElement>(`[data-group-panel-group-visibility="${grpId}"]`)!.click();
+    });
+    expect(projectA.stageTable.getVisibleColumnIds()).toEqual(["name", "images", "createdAt"]);
+    await React.act(async () => {
+      groupPopover.querySelector<HTMLButtonElement>(`[data-group-panel-group-visibility="${grpId}"]`)!.click();
+    });
+    expect(projectA.stageTable.getVisibleColumnIds()).toEqual(["name", "images", "createdAt", colNote.id, colScore.id]);
+
+    // 弹窗内 pointer 拖拽排序：将未分组的 "images" 拖到 "createdAt" 之后，同步改动表格顺序
+    const imagesRowEl = groupPopover.querySelector<HTMLElement>('[data-group-panel-col="images"]')!;
+    const createdAtRowEl = groupPopover.querySelector<HTMLElement>('[data-group-panel-col="createdAt"]')!;
+    vi.spyOn(imagesRowEl, "getBoundingClientRect").mockReturnValue({
+      top: 40,
+      bottom: 68,
+      left: 0,
+      right: 260,
+      width: 260,
+      height: 28,
+      x: 0,
+      y: 40,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(createdAtRowEl, "getBoundingClientRect").mockReturnValue({
+      top: 80,
+      bottom: 108,
+      left: 0,
+      right: 260,
+      width: 260,
+      height: 28,
+      x: 0,
+      y: 80,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    await React.act(async () => {
+      imagesRowEl.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 40, clientY: 54 }),
+      );
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 40, clientY: 104 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 40, clientY: 104 }));
+    });
+    expect(projectA.stageTable.getVisibleColumnIds()).toEqual(["name", "createdAt", "images", colNote.id, colScore.id]);
+
+    // 反向同步：表格中直接调用 reorderColumn，弹窗列表同步更新
+    await React.act(async () => {
+      projectA.stageTable.reorderColumn("images", "name", "after");
+    });
+    const syncedColNodes = Array.from(groupPopover.querySelectorAll<HTMLElement>("[data-group-panel-col]")).map(
+      (el) => el.dataset.groupPanelCol,
+    );
+    expect(syncedColNodes).toEqual(["name", "images", "createdAt", colNote.id, colScore.id]);
+
+    // 整体拖拽编组到 "images" 之前，同步整体移动编组内列
+    const grpHeaderEl = groupPopover.querySelector<HTMLElement>(
+      `[data-group-drop-kind="group"][data-group-drop-id="${grpId}"]`,
+    )!;
+    const imagesTopEl = groupPopover.querySelector<HTMLElement>(
+      '[data-group-top-kind="column"][data-group-top-id="images"]',
+    )!;
+    const nameTopEl = groupPopover.querySelector<HTMLElement>(
+      '[data-group-top-kind="column"][data-group-top-id="name"]',
+    )!;
+    const createdAtTopEl = groupPopover.querySelector<HTMLElement>(
+      '[data-group-top-kind="column"][data-group-top-id="createdAt"]',
+    )!;
+    vi.spyOn(nameTopEl, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 28,
+      left: 0,
+      right: 260,
+      width: 260,
+      height: 28,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(imagesTopEl, "getBoundingClientRect").mockReturnValue({
+      top: 30,
+      bottom: 58,
+      left: 0,
+      right: 260,
+      width: 260,
+      height: 28,
+      x: 0,
+      y: 30,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(createdAtTopEl, "getBoundingClientRect").mockReturnValue({
+      top: 60,
+      bottom: 88,
+      left: 0,
+      right: 260,
+      width: 260,
+      height: 28,
+      x: 0,
+      y: 60,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(grpHeaderEl, "getBoundingClientRect").mockReturnValue({
+      top: 90,
+      bottom: 118,
+      left: 0,
+      right: 260,
+      width: 260,
+      height: 28,
+      x: 0,
+      y: 90,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    await React.act(async () => {
+      grpHeaderEl.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 40, clientY: 104 }),
+      );
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 40, clientY: 36 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 40, clientY: 36 }));
+    });
+    expect(projectA.stageTable.getVisibleColumnIds()).toEqual(["name", colNote.id, colScore.id, "images", "createdAt"]);
+
+    // 关闭分组弹窗
+    await React.act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-stage-table-group-toolbar]")!.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // 3. 需求 4: 点击工具栏「属性」按钮，按「系统属性」与「自定义属性」折叠分组展示，与「分组」互不干扰
+    await React.act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-stage-table-properties-toolbar]")!.click();
+    });
+    const propsPopover = document.body.querySelector<HTMLElement>("[data-stage-table-properties-popover]")!;
+    expect(propsPopover).toBeTruthy();
+
+    const sysGroup = propsPopover.querySelector<HTMLElement>('[data-properties-group="system"]')!;
+    const customGroup = propsPopover.querySelector<HTMLElement>('[data-properties-group="custom"]')!;
+    expect(sysGroup).toBeTruthy();
+    expect(customGroup).toBeTruthy();
+    expect(sysGroup.querySelector('[data-properties-item="name"]')).toBeTruthy();
+    expect(sysGroup.querySelector(`[data-properties-item="${colNote.id}"]`)).toBeNull();
+    expect(customGroup.querySelector(`[data-properties-item="${colNote.id}"]`)).toBeTruthy();
+    expect(customGroup.querySelector(`[data-properties-item="${colScore.id}"]`)).toBeTruthy();
+
+    // 折叠系统属性组不影响自定义属性组
+    await React.act(async () => {
+      propsPopover.querySelector<HTMLButtonElement>('[data-properties-group-toggle="system"]')!.click();
+    });
+    expect(sysGroup.querySelector('[data-properties-item="name"]')).toBeNull();
+    expect(customGroup.querySelector(`[data-properties-item="${colNote.id}"]`)).toBeTruthy();
+
+    // 搜索关键词自动展开匹配的系统属性组并过滤自定义属性组（不受 columnGroups 影响）
+    const propsSearchInput = propsPopover.querySelector<HTMLInputElement>("input")!;
+    await React.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(propsSearchInput, "columns.name");
+      propsSearchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(propsPopover.querySelector('[data-properties-item="name"]')).toBeTruthy();
+    expect(propsPopover.querySelector('[data-properties-group="custom"]')).toBeNull();
+  });
+
+  it("supports header column group edge-drag expansion/shrinking, clicking group to select all owned columns, and header group drag-reordering with owned columns", async () => {
+    const projectA = new MockProjectClass("proj-grp-header", ["行 1", "行 2"]);
+    const colA = projectA.stageTable.addCustomColumn({ name: "字段A", type: "text" });
+    const colB = projectA.stageTable.addCustomColumn({ name: "字段B", type: "number" });
+    projectA.table.views[0].visibleColumnIds = ["name", "images", colA.id, colB.id, "createdAt"];
+    const grpA = projectA.stageTable.createColumnGroup("编组A", [colA.id, colB.id])!;
+
+    store.set(tabsAtom, [projectA as never]);
+    store.set(tabGroupRootAtom, createTabGroup(["proj-grp-header"], "main"));
+    store.set(activeTabAtom, projectA as never);
+    store.set(stageTableOpenAtom, true);
+
+    await React.act(async () => {
+      root.render(
+        <Provider store={store}>
+          <DockedArea onTabClick={vi.fn()} onTabClose={vi.fn()} onTitleBarMouseDown={vi.fn()} isClassroomMode={false} />
+          <div data-pg-titlebar-tab-space />
+        </Provider>,
+      );
+    });
+
+    const mockColRects = (orderedIds: string[]) => {
+      orderedIds.forEach((cid, idx) => {
+        const th = container.querySelector<HTMLElement>(`[data-table-col-id="${cid}"]`)!;
+        const left = 50 + idx * 100;
+        vi.spyOn(th, "getBoundingClientRect").mockReturnValue({
+          left,
+          right: left + 100,
+          top: 30,
+          bottom: 66,
+          width: 100,
+          height: 36,
+          x: left,
+          y: 30,
+          toJSON: () => ({}),
+        } as DOMRect);
+      });
+    };
+
+    // 1. 拖拽编组右边缘到 "createdAt" 上方 -> 自动将 "createdAt" 加入该字段编组
+    mockColRects(["name", "images", colA.id, colB.id, "createdAt"]);
+    const rightEdge = container.querySelector<HTMLElement>(`[data-group-edge-resizer="${grpA.id}:right"]`)!;
+    expect(rightEdge).toBeTruthy();
+
+    await React.act(async () => {
+      rightEdge.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 450, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 500, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 500, clientY: 14 }));
+    });
+    expect(projectA.stageTable.getColumnGroups().find((g: any) => g.id === grpA.id)?.columnIds).toEqual([
+      colA.id,
+      colB.id,
+      "createdAt",
+    ]);
+
+    // 2. 拖拽编组左边缘向右收缩，将 colA.id 移出该编组，再向左扩张纳入 "images"
+    mockColRects(["name", "images", colA.id, colB.id, "createdAt"]);
+    const leftEdge = container.querySelector<HTMLElement>(`[data-group-edge-resizer="${grpA.id}:left"]`)!;
+    await React.act(async () => {
+      leftEdge.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 250, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 400, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 400, clientY: 14 }));
+    });
+    expect(projectA.stageTable.getColumnGroups().find((g: any) => g.id === grpA.id)?.columnIds).toEqual([
+      colB.id,
+      "createdAt",
+    ]);
+
+    await React.act(async () => {
+      container
+        .querySelector<HTMLElement>(`[data-group-edge-resizer="${grpA.id}:left"]`)!
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 350, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 200, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 200, clientY: 14 }));
+    });
+    expect(projectA.stageTable.getColumnGroups().find((g: any) => g.id === grpA.id)?.columnIds).toEqual([
+      "images",
+      colA.id,
+      colB.id,
+      "createdAt",
+    ]);
+
+    // 缩回 [colA.id, colB.id] 以便测试编组整体拖动到 "images" 之前
+    await React.act(async () => {
+      container
+        .querySelector<HTMLElement>(`[data-group-edge-resizer="${grpA.id}:left"]`)!
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 150, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 300, clientY: 14 }));
+    });
+    await React.act(async () => {
+      container
+        .querySelector<HTMLElement>(`[data-group-edge-resizer="${grpA.id}:right"]`)!
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 550, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 400, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 400, clientY: 14 }));
+    });
+    expect(projectA.stageTable.getColumnGroups().find((g: any) => g.id === grpA.id)?.columnIds).toEqual([
+      colA.id,
+      colB.id,
+    ]);
+
+    // 3. 点击字段编组表头 -> 选中编组同时选中它拥有的全部列
+    const grpTh = container.querySelector<HTMLElement>(`[data-table-group-id="${grpA.id}"]`)!;
+    await React.act(async () => {
+      grpTh.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 320, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 320, clientY: 14 }));
+    });
+    expect(grpTh.dataset.groupSelected).toBe("true");
+    expect(container.querySelector<HTMLElement>(`[data-table-col-id="${colA.id}"]`)!.dataset.colSelected).toBe("true");
+    expect(container.querySelector<HTMLElement>(`[data-table-col-id="${colB.id}"]`)!.dataset.colSelected).toBe("true");
+    expect(container.querySelector<HTMLElement>('[data-table-col-id="images"]')!.dataset.colSelected).toBeUndefined();
+
+    // 4. 在表头中整体拖拽字段编组到 "images" 左侧 -> 编组与拥有的列 [colA.id, colB.id] 一起移动
+    mockColRects(["name", "images", colA.id, colB.id, "createdAt"]);
+    await React.act(async () => {
+      grpTh.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 320, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 170, clientY: 14 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 170, clientY: 14 }));
+    });
+    expect(projectA.stageTable.getVisibleColumnIds()).toEqual(["name", colA.id, colB.id, "images", "createdAt"]);
+    expect(projectA.stageTable.getColumnGroups().find((g: any) => g.id === grpA.id)?.columnIds).toEqual([
+      colA.id,
+      colB.id,
+    ]);
   });
 });

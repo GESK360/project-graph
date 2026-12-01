@@ -75,6 +75,10 @@ stageTable:
     rowHeight: Row height
   propertiesPopover:
     searchPlaceholder: Find property...
+    systemGroup: System properties
+    customGroup: Custom properties
+    emptyCustom: No custom properties yet
+    noSearchMatch: No matching properties
   columns:
     name: Name
     sourceFile: Source file
@@ -120,13 +124,26 @@ stageTable:
     titlePlaceholder: Field title
   columnGroups:
     menuLabel: Column group
-    defaultName: Basic Info
+    panelTitle: Column groups
+    defaultName: New group
     createGroup: New column group
     manageGroup: Manage column group
     groupNameLabel: Group name
     includedColumns: Included columns
     removeFromGroup: Remove from group
     dissolveGroup: Ungroup
+    addField: Add field
+    renameGroup: Rename
+    moveToGroup: Move to group
+    showField: Show field
+    hideField: Hide field
+    showGroup: Show group
+    hideGroup: Hide group
+    moreActions: More actions
+    createGroupSubmit: Create
+    selectColumnsHint: Select at least 1 column
+    resizeLeftEdge: Drag to resize group left edge
+    resizeRightEdge: Drag to resize group right edge
   addColumnPopover:
     triggerAria: Add custom column
     namePlaceholder: Field name (optional)

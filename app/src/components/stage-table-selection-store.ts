@@ -88,6 +88,14 @@ export function useIsColumnSelected(store: StageTableSelectionStore, colId: stri
   });
 }
 
+export function useIsColumnGroupSelected(store: StageTableSelectionStore, colIds: readonly string[]): boolean {
+  return useSyncExternalStore(store.subscribe, () => {
+    if (colIds.length === 0) return false;
+    const s = store.getState();
+    return s.mode === "all" || (s.mode === "columns" && colIds.every((id) => s.colIds.has(id)));
+  });
+}
+
 /**
  * 返回单个行内单元格相关的选中位掩码（`bit0`: 行/列/格被选中，`bit1`: 当前激活单元格），
  * 仅当该单元格自身状态变化时才触发单元格重新渲染。

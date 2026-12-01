@@ -39,6 +39,18 @@ import {
 } from "@/types/table";
 import type { SpacedRepetitionAnswerSnapshot, StageTableRow, StageTableRowKind } from "./StageTableService";
 import {
+  alignGroupColumnsContiguously,
+  computeColumnVisibleWithGroups,
+  computeMoveColumnInGroupTree,
+  computeReorderColumnGroup,
+  computeReorderColumnWithGroups,
+  computeSetColumnGroupSpan,
+  computeSetColumnGroupVisible,
+  syncColumnGroupsWithVisibleOrder,
+  type ColumnGroupReorderTarget,
+  type ColumnGroupTreeMoveTarget,
+} from "./columnGroupUtils";
+import {
   hydrateV3TableRow,
   type TableActiveViewConfigPatch,
   type TableDataSource,
@@ -551,13 +563,17 @@ export class WorkspaceTableSource implements TableDataSource {
   public setColumnVisible(colId: string, visible: boolean): void {
     if (colId === "name") return;
     const active = this.getActiveStoredView();
-    const current = this.getVisibleColumnIds();
-    const next = visible
-      ? current.includes(colId)
-        ? current
-        : [...current, colId]
-      : current.filter((id) => id !== colId);
-    active.visibleColumnIds = next;
+    const currentGroups = active.columnGroups ?? [];
+    const { visibleColumnIds: nextVisible, frozenColumnId: nextFrozen } = computeColumnVisibleWithGroups(
+      this.getVisibleColumnIds(),
+      currentGroups,
+      colId,
+      visible,
+      active.frozenColumnId,
+    );
+    active.visibleColumnIds = nextVisible;
+    active.frozenColumnId = nextFrozen;
+    active.columnGroups = syncColumnGroupsWithVisibleOrder(nextVisible, currentGroups);
     this.persistView(active.id);
     this.notifyChange();
   }
@@ -583,14 +599,17 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   public reorderColumn(dragColId: string, targetColId: string, position: "before" | "after"): void {
-    if (dragColId === "name" || dragColId === targetColId) return;
     const active = this.getActiveStoredView();
-    const list = this.getVisibleColumnIds().filter((id) => id !== dragColId);
-    const idx = list.indexOf(targetColId);
-    if (idx === -1) return;
-    const insertIdx = targetColId === "name" ? 1 : position === "before" ? Math.max(1, idx) : idx + 1;
-    list.splice(insertIdx, 0, dragColId);
-    active.visibleColumnIds = list;
+    const result = computeReorderColumnWithGroups(
+      this.getVisibleColumnIds(),
+      active.columnGroups ?? [],
+      dragColId,
+      targetColId,
+      position,
+    );
+    if (!result) return;
+    active.visibleColumnIds = result.visibleColumnIds;
+    active.columnGroups = result.columnGroups;
     this.persistView(active.id);
     this.notifyChange();
   }
@@ -702,19 +721,28 @@ export class WorkspaceTableSource implements TableDataSource {
     return optimistic;
   }
 
+  private getValidColumnIdSet(): Set<string> {
+    return new Set<string>([...ALL_WORKSPACE_SYSTEM_COLUMN_IDS, ...this.columns.map((c) => c.id)]);
+  }
+
   public createColumnGroup(name: string, columnIds: string[]): TableColumnGroup | null {
     const trimmed = name.trim();
-    if (!trimmed || columnIds.length === 0) return null;
+    const validSet = this.getValidColumnIdSet();
+    const validCols = Array.from(new Set(columnIds.filter((id) => validSet.has(id))));
+    if (!trimmed || validCols.length === 0) return null;
     const active = this.getActiveStoredView();
-    const grp: TableColumnGroup = { id: createColumnGroupId(), name: trimmed, columnIds: [...columnIds] };
-    const claimed = new Set(columnIds);
+    const grp: TableColumnGroup = { id: createColumnGroupId(), name: trimmed, columnIds: validCols };
+    const claimed = new Set(validCols);
     const cleaned = (active.columnGroups ?? [])
       .map((g) => ({ ...g, columnIds: g.columnIds.filter((id) => !claimed.has(id)) }))
       .filter((g) => g.columnIds.length > 0);
-    active.columnGroups = [...cleaned, grp];
+    const nextVisible = alignGroupColumnsContiguously(this.getVisibleColumnIds(), claimed);
+    const nextGroups = syncColumnGroupsWithVisibleOrder(nextVisible, [...cleaned, grp]);
+    active.visibleColumnIds = nextVisible;
+    active.columnGroups = nextGroups;
     this.persistView(active.id);
     this.notifyChange();
-    return grp;
+    return nextGroups.find((g) => g.id === grp.id) ?? grp;
   }
 
   public renameColumnGroup(groupId: string, name: string): void {
@@ -727,7 +755,9 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   public setColumnInGroup(colId: string, groupId: string | null): void {
+    if (!this.getValidColumnIdSet().has(colId)) return;
     const active = this.getActiveStoredView();
+    const visible = this.getVisibleColumnIds();
     const groups = (active.columnGroups ?? [])
       .map((g) => ({
         ...g,
@@ -735,7 +765,10 @@ export class WorkspaceTableSource implements TableDataSource {
       }))
       .map((g) => (g.id === groupId ? { ...g, columnIds: [...g.columnIds, colId] } : g))
       .filter((g) => g.columnIds.length > 0);
-    active.columnGroups = groups;
+    const targetGrp = groupId !== null ? groups.find((g) => g.id === groupId) : undefined;
+    const nextVisible = targetGrp ? alignGroupColumnsContiguously(visible, new Set(targetGrp.columnIds)) : visible;
+    active.visibleColumnIds = nextVisible;
+    active.columnGroups = syncColumnGroupsWithVisibleOrder(nextVisible, groups);
     this.persistView(active.id);
     this.notifyChange();
   }
@@ -745,6 +778,73 @@ export class WorkspaceTableSource implements TableDataSource {
     active.columnGroups = (active.columnGroups ?? []).filter((g) => g.id !== groupId);
     this.persistView(active.id);
     this.notifyChange();
+  }
+
+  public moveColumnInGroupTree(dragColId: string, target: ColumnGroupTreeMoveTarget): boolean {
+    const active = this.getActiveStoredView();
+    const result = computeMoveColumnInGroupTree(
+      this.getVisibleColumnIds(),
+      active.columnGroups ?? [],
+      this.getValidColumnIdSet(),
+      dragColId,
+      target,
+    );
+    if (!result) return false;
+    active.visibleColumnIds = result.visibleColumnIds;
+    active.columnGroups = result.columnGroups;
+    this.persistView(active.id);
+    this.notifyChange();
+    return true;
+  }
+
+  public reorderColumnGroup(dragGroupId: string, target: ColumnGroupReorderTarget): boolean {
+    const active = this.getActiveStoredView();
+    const result = computeReorderColumnGroup(
+      this.getVisibleColumnIds(),
+      active.columnGroups ?? [],
+      dragGroupId,
+      target,
+    );
+    if (!result) return false;
+    active.visibleColumnIds = result.visibleColumnIds;
+    active.columnGroups = result.columnGroups;
+    this.persistView(active.id);
+    this.notifyChange();
+    return true;
+  }
+
+  public setColumnGroupVisible(groupId: string, visible: boolean): boolean {
+    const active = this.getActiveStoredView();
+    const currentGroups = active.columnGroups ?? [];
+    const result = computeSetColumnGroupVisible(
+      this.getVisibleColumnIds(),
+      currentGroups,
+      groupId,
+      visible,
+      active.frozenColumnId,
+    );
+    if (!result) return false;
+    active.visibleColumnIds = result.visibleColumnIds;
+    active.frozenColumnId = result.frozenColumnId;
+    active.columnGroups = syncColumnGroupsWithVisibleOrder(result.visibleColumnIds, currentGroups);
+    this.persistView(active.id);
+    this.notifyChange();
+    return true;
+  }
+
+  public setColumnGroupSpan(groupId: string, targetVisibleColIds: string[]): boolean {
+    const active = this.getActiveStoredView();
+    const result = computeSetColumnGroupSpan(
+      this.getVisibleColumnIds(),
+      active.columnGroups ?? [],
+      groupId,
+      targetVisibleColIds,
+    );
+    if (!result) return false;
+    active.columnGroups = result.columnGroups;
+    this.persistView(active.id);
+    this.notifyChange();
+    return true;
   }
 
   // ── 排序与筛选 ──

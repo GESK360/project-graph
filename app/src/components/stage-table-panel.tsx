@@ -9,6 +9,7 @@ import {
   type ActiveCellEditorState,
   type StageTableVirtualRowCallbacks,
 } from "@/components/stage-table-cell-editor-portal";
+import { StageTableColumnGroupPopover } from "@/components/stage-table-column-group-popover";
 import { StageTableFilterToolbarPopover } from "@/components/stage-table-filter-popover";
 import {
   FormulaPillPreview,
@@ -26,6 +27,7 @@ import {
   StageTableSelectionStore,
   extractRowIdsFromCellKeys,
   makeTableCellKey,
+  useIsColumnGroupSelected,
   useIsColumnSelected,
   useSelectedRowIdsSnapshot,
   useTableSelectionBadgeInfo,
@@ -54,6 +56,7 @@ import { registerMidnightVolatileWatcher } from "@/core/service/dataManageServic
 import type { StageTableRow } from "@/core/service/dataManageService/stageTableService/StageTableService";
 import {
   createSingleFileTableSource,
+  type ColumnGroupReorderTarget,
   type RelationColumnKind,
   type TableDataSource,
 } from "@/core/service/dataManageService/stageTableService/TableDataSource";
@@ -577,6 +580,27 @@ function ColumnFilterSortPopoverContent({
 
 // 原子化订阅选中状态的局部 Header / Badge 子组件（避免 StageTablePanel 顶层因选中态变动全表重渲染）
 
+function getHeaderDividerStyle(options: {
+  rightAlpha?: number;
+  bottomAlpha?: number;
+  isFreezeBoundary?: boolean;
+  stickyLeftPx?: number;
+}): React.CSSProperties {
+  const shadows: string[] = [];
+  if (options.isFreezeBoundary) {
+    shadows.push("inset -2px 0 0 color-mix(in srgb, var(--primary) 65%, transparent)");
+  } else if (options.rightAlpha && options.rightAlpha > 0) {
+    shadows.push(`inset -1px 0 0 color-mix(in srgb, var(--foreground) ${options.rightAlpha}%, transparent)`);
+  }
+  if (options.bottomAlpha && options.bottomAlpha > 0) {
+    shadows.push(`inset 0 -1px 0 color-mix(in srgb, var(--foreground) ${options.bottomAlpha}%, transparent)`);
+  }
+  return {
+    ...(options.stickyLeftPx !== undefined ? { left: `${options.stickyLeftPx}px` } : {}),
+    ...(shadows.length > 0 ? { boxShadow: shadows.join(", ") } : {}),
+  };
+}
+
 function SelectAllHeaderCell({
   selectionStore,
   frozenEndIndex,
@@ -594,12 +618,16 @@ function SelectAllHeaderCell({
       data-stage-table-select-all
       title={title}
       onClick={onToggleSelectAll}
-      style={frozenEndIndex >= 0 ? { left: "0px" } : undefined}
+      style={getHeaderDividerStyle({
+        rightAlpha: 20,
+        bottomAlpha: 24,
+        stickyLeftPx: frozenEndIndex >= 0 ? 0 : undefined,
+      })}
       className={cn(
-        "border-border/50 bg-muted hover:bg-accent/70 h-9 cursor-pointer border-r px-1 text-center text-[11px] font-medium transition-colors select-none",
+        "bg-muted hover:bg-accent/70 h-9 cursor-pointer px-1 text-center text-[11px] font-medium transition-colors select-none",
         mode === "all"
           ? "text-primary after:bg-primary/18 font-semibold after:pointer-events-none after:absolute after:inset-0"
-          : "text-muted-foreground/70",
+          : "text-muted-foreground/75",
         frozenEndIndex >= 0 ? "sticky z-30" : "relative",
       )}
     >
@@ -651,12 +679,72 @@ function SelectionSummaryBadge({
   );
 }
 
+const EMPTY_STRING_ARRAY: readonly string[] = [];
+
+function SelectableGroupHeaderCell({
+  groupId,
+  groupVisibleColIds,
+  selectionStore,
+  colSpan,
+  isFrozen,
+  style,
+  isDraggingThis,
+  showDropBefore,
+  showDropAfter,
+  isPreviewHighlighted,
+  canDrag,
+  onPointerDown,
+  children,
+}: {
+  groupId: string | null;
+  groupVisibleColIds: readonly string[];
+  selectionStore: StageTableSelectionStore;
+  colSpan: number;
+  isFrozen: boolean;
+  style: React.CSSProperties;
+  isDraggingThis: boolean;
+  showDropBefore: boolean;
+  showDropAfter: boolean;
+  isPreviewHighlighted: boolean;
+  canDrag: boolean;
+  onPointerDown?: (e: React.PointerEvent) => void;
+  children: React.ReactNode;
+}) {
+  const isGroupSelected = useIsColumnGroupSelected(selectionStore, groupId ? groupVisibleColIds : EMPTY_STRING_ARRAY);
+  return (
+    <th
+      data-table-group-id={groupId ?? undefined}
+      data-group-selected={groupId && isGroupSelected ? "true" : undefined}
+      colSpan={colSpan}
+      style={style}
+      onPointerDown={onPointerDown}
+      className={cn(
+        "h-7 px-2 font-medium select-none",
+        isFrozen ? "sticky z-30" : "relative",
+        groupId ? "bg-accent/55" : "bg-muted",
+        groupId && (canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"),
+        isDraggingThis && "opacity-55",
+        isPreviewHighlighted && "bg-primary/15 ring-primary/70 ring-1 ring-inset",
+        groupId &&
+          isGroupSelected &&
+          "text-primary after:bg-primary/18 after:pointer-events-none after:absolute after:inset-0",
+      )}
+    >
+      {showDropBefore && <div className="bg-primary pointer-events-none absolute top-0 bottom-0 left-0 z-30 w-0.5" />}
+      {showDropAfter && <div className="bg-primary pointer-events-none absolute top-0 right-0 bottom-0 z-30 w-0.5" />}
+      {children}
+    </th>
+  );
+}
+
 function SelectableColumnHeaderCell({
   colId,
   colIdx,
   selectionStore,
   isFrozen,
   isFreezeBoundary,
+  isGroupBoundary = false,
+  isGroupSpanPreview = false,
   stickyLeftPx,
   isNameCol,
   isCreatingThis,
@@ -672,6 +760,8 @@ function SelectableColumnHeaderCell({
   selectionStore: StageTableSelectionStore;
   isFrozen: boolean;
   isFreezeBoundary: boolean;
+  isGroupBoundary?: boolean;
+  isGroupSpanPreview?: boolean;
   stickyLeftPx: number;
   isNameCol: boolean;
   isCreatingThis: boolean;
@@ -690,18 +780,26 @@ function SelectableColumnHeaderCell({
       data-col-selected={isColSelected ? "true" : undefined}
       data-col-sort={colSortDir ?? undefined}
       data-col-filtered={isColFiltered ? "true" : undefined}
-      style={isFrozen ? { left: `${stickyLeftPx}px` } : undefined}
+      style={getHeaderDividerStyle({
+        rightAlpha: isGroupBoundary ? 26 : 16,
+        bottomAlpha: 24,
+        isFreezeBoundary,
+        stickyLeftPx: isFrozen ? stickyLeftPx : undefined,
+      })}
       onPointerDown={onPointerDown}
       className={cn(
-        "group/th border-border/50 bg-muted text-muted-foreground h-9 border-r p-0 font-medium select-none",
+        "group/th bg-muted text-foreground/85 h-9 p-0 font-medium select-none",
         !isNameCol && !isCreatingThis ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
         isDraggingThis && "bg-accent/60 opacity-60",
         isFrozen ? "sticky z-30" : "relative",
-        isFreezeBoundary && "border-r-primary/45 border-r-2",
         (colSortDir || isColFiltered) && "text-foreground",
-        isColSelected &&
+        isGroupSpanPreview &&
+          "after:bg-primary/14 after:ring-primary/55 after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset",
+        !isGroupSpanPreview &&
+          isColSelected &&
           "text-foreground after:bg-primary/15 after:border-b-primary after:pointer-events-none after:absolute after:inset-0 after:border-b-2",
-        !isColSelected &&
+        !isGroupSpanPreview &&
+          !isColSelected &&
           (colSortDir || isColFiltered || isFilterMenuOpen) &&
           "after:bg-primary/10 after:pointer-events-none after:absolute after:inset-0",
       )}
@@ -911,6 +1009,8 @@ export default function StageTablePanel({
   const { t } = useTranslation("stageTable");
   const [revision, setRevision] = useState(0);
   const [propertySearch, setPropertySearch] = useState("");
+  const [collapsedPropertyGroups, setCollapsedPropertyGroups] = useState<Set<"system" | "custom">>(() => new Set());
+  const [groupPopoverOpen, setGroupPopoverOpen] = useState(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const tableGridRef = useRef<HTMLTableElement | null>(null);
@@ -1029,10 +1129,23 @@ export default function StageTablePanel({
   creatingColStateRef.current = creatingColState;
   const creatingTitleInputRef = useRef<HTMLInputElement>(null);
 
-  // 顶部分组表头重命名状态
+  // 顶部分组表头重命名与拖拽状态
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renamingGroupDraft, setRenamingGroupDraft] = useState("");
   const groupRenameInputRef = useRef<HTMLInputElement>(null);
+  const suppressHeaderMenuCloseAutoFocusRef = useRef(false);
+  const [draggingGroupId, setDraggingGroupId] = useState<string | null>(null);
+  const [groupDropHint, setGroupDropHint] = useState<{
+    target: ColumnGroupReorderTarget;
+    indicatorColId: string;
+    indicatorPosition: "before" | "after";
+  } | null>(null);
+  const [groupSpanPreview, setGroupSpanPreview] = useState<{
+    groupId: string;
+    startIdx: number;
+    endIdx: number;
+    side: "left" | "right";
+  } | null>(null);
 
   // 图片放大预览灯箱状态
   const [previewLightboxState, setPreviewLightboxState] = useState<{
@@ -1966,6 +2079,85 @@ export default function StageTablePanel({
     });
   };
 
+  const selectColumnGroupByInteraction = (
+    groupId: string,
+    modifiers: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
+  ) => {
+    const grp = columnGroups.find((g) => g.id === groupId);
+    if (!grp) return;
+    const grpVisibleCols = visibleColumnIds.filter((id) => grp.columnIds.includes(id));
+    if (grpVisibleCols.length === 0) return;
+
+    panelRef.current?.focus({ preventScroll: true });
+    const prev = selectionStore.getState();
+    const isToggle = modifiers.ctrlKey || modifiers.metaKey;
+    const isRange = modifiers.shiftKey;
+
+    if (isRange) {
+      const grpFirstIdx = visibleColIndexById.get(grpVisibleCols[0]);
+      const grpLastIdx = visibleColIndexById.get(grpVisibleCols[grpVisibleCols.length - 1]);
+      if (grpFirstIdx === undefined || grpLastIdx === undefined) return;
+      const anchor =
+        prev.anchorColId && visibleColIndexById.has(prev.anchorColId) ? prev.anchorColId : grpVisibleCols[0];
+      const anchorIdx = visibleColIndexById.get(anchor) ?? grpFirstIdx;
+      const lo = Math.min(anchorIdx, grpFirstIdx);
+      const hi = Math.max(anchorIdx, grpLastIdx);
+      const nextCols = new Set<string>();
+      for (let i = lo; i <= hi; i++) {
+        nextCols.add(visibleColumnIds[i]);
+      }
+      selectionStore.setState({
+        mode: "columns",
+        rowIds: new Set<string>(),
+        colIds: nextCols,
+        cells: new Set<string>(),
+        anchorRowId: null,
+        anchorColId: anchor,
+        activeCell: null,
+      });
+      return;
+    }
+
+    if (isToggle) {
+      const base =
+        prev.mode === "all"
+          ? new Set(visibleColumnIds)
+          : prev.mode === "columns"
+            ? new Set(prev.colIds)
+            : new Set<string>();
+      const allSelected = grpVisibleCols.every((cid) => base.has(cid));
+      if (allSelected) {
+        for (const cid of grpVisibleCols) base.delete(cid);
+      } else {
+        for (const cid of grpVisibleCols) base.add(cid);
+      }
+      if (base.size === 0) {
+        selectionStore.clear();
+      } else {
+        selectionStore.setState({
+          mode: "columns",
+          rowIds: new Set<string>(),
+          colIds: base,
+          cells: new Set<string>(),
+          anchorRowId: null,
+          anchorColId: grpVisibleCols[0],
+          activeCell: null,
+        });
+      }
+      return;
+    }
+
+    selectionStore.setState({
+      mode: "columns",
+      rowIds: new Set<string>(),
+      colIds: new Set(grpVisibleCols),
+      cells: new Set<string>(),
+      anchorRowId: null,
+      anchorColId: grpVisibleCols[0],
+      activeCell: null,
+    });
+  };
+
   const getCellCopyText = (row: StageTableRow, colId: string): string => {
     switch (colId) {
       case "name":
@@ -2245,6 +2437,9 @@ export default function StageTablePanel({
   const startColumnDragReorder = (colId: string, event: React.PointerEvent) => {
     if (event.button !== 0 || creatingColState?.colId === colId) return;
     const targetEl = event.target as HTMLElement | null;
+    if (targetEl && !event.currentTarget.contains(targetEl)) {
+      return;
+    }
     if (targetEl?.closest("[data-col-resizer], [data-col-filter-trigger], [data-col-sort-indicator], input, button")) {
       return;
     }
@@ -2317,6 +2512,218 @@ export default function StageTablePanel({
     window.addEventListener("pointerup", onPointerUp);
   };
 
+  const startGroupSpanEdgeDrag = (groupId: string, side: "left" | "right", event: React.PointerEvent) => {
+    if (event.button !== 0 || renamingGroupId === groupId) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const grp = columnGroups.find((g) => g.id === groupId);
+    if (!grp) return;
+    const grpSet = new Set(grp.columnIds);
+    const memberIndices = visibleColumnIds.map((id, idx) => (grpSet.has(id) ? idx : -1)).filter((idx) => idx !== -1);
+    if (memberIndices.length === 0) return;
+
+    const origStartIdx = memberIndices[0];
+    const origEndIdx = memberIndices[memberIndices.length - 1];
+    let latestPreview = { groupId, startIdx: origStartIdx, endIdx: origEndIdx, side };
+    setGroupSpanPreview(latestPreview);
+
+    const resolveHoverColIdx = (clientX: number): number => {
+      const rowEl = headerRowRef.current;
+      if (!rowEl) return side === "right" ? origEndIdx : origStartIdx;
+      const thNodes = Array.from(rowEl.querySelectorAll<HTMLElement>("[data-table-col-id]"));
+      if (thNodes.length === 0) return side === "right" ? origEndIdx : origStartIdx;
+      for (const th of thNodes) {
+        const rect = th.getBoundingClientRect();
+        if (clientX >= rect.left && clientX <= rect.right) {
+          const idx = Number(th.dataset.colIdx);
+          if (Number.isFinite(idx)) return idx;
+        }
+      }
+      const firstRect = thNodes[0].getBoundingClientRect();
+      if (clientX < firstRect.left) return 0;
+      return visibleColumnIds.length - 1;
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const hoverIdx = resolveHoverColIdx(moveEvent.clientX);
+      const nextStartIdx = side === "left" ? Math.min(origEndIdx, hoverIdx) : origStartIdx;
+      const nextEndIdx = side === "right" ? Math.max(origStartIdx, hoverIdx) : origEndIdx;
+      latestPreview = { groupId, startIdx: nextStartIdx, endIdx: nextEndIdx, side };
+      setGroupSpanPreview(latestPreview);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+    };
+
+    const onPointerUp = () => {
+      cleanup();
+      setGroupSpanPreview(null);
+      if (latestPreview.startIdx !== origStartIdx || latestPreview.endIdx !== origEndIdx) {
+        const nextCols = visibleColumnIds.slice(latestPreview.startIdx, latestPreview.endIdx + 1);
+        dataSource.setColumnGroupSpan?.(groupId, nextCols);
+      }
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      setGroupSpanPreview(null);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+  };
+
+  const startGroupHeaderDragReorder = (groupId: string, event: React.PointerEvent) => {
+    if (event.button !== 0 || renamingGroupId === groupId) return;
+    const targetEl = event.target as HTMLElement | null;
+    if (targetEl && !event.currentTarget.contains(targetEl)) {
+      return;
+    }
+    if (targetEl?.closest("[data-group-edge-resizer], [data-column-group-menu-trigger], input, button")) {
+      return;
+    }
+
+    const grp = columnGroups.find((g) => g.id === groupId);
+    if (!grp) return;
+
+    const modifiers = { shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey };
+    if (grp.columnIds.includes("name") || modifiers.shiftKey || modifiers.ctrlKey || modifiers.metaKey) {
+      selectColumnGroupByInteraction(groupId, modifiers);
+      return;
+    }
+
+    const startX = event.clientX;
+    let isDragging = false;
+    let latestHint: {
+      target: ColumnGroupReorderTarget;
+      indicatorColId: string;
+      indicatorPosition: "before" | "after";
+    } | null = null;
+
+    const buildNonSelfBlocks = () => {
+      const rowEl = headerRowRef.current;
+      if (!rowEl) return [];
+      const thByColId = new Map<string, HTMLElement>();
+      rowEl.querySelectorAll<HTMLElement>("[data-table-col-id]").forEach((th) => {
+        if (th.dataset.tableColId) thByColId.set(th.dataset.tableColId, th);
+      });
+
+      const blocks: Array<{
+        kind: "group" | "column";
+        id: string;
+        hasName: boolean;
+        firstColId: string;
+        lastColId: string;
+        left: number;
+        right: number;
+      }> = [];
+
+      for (const colId of visibleColumnIds) {
+        const colGrp = groupByColId.get(colId);
+        if (colGrp?.id === groupId) continue;
+        const th = thByColId.get(colId);
+        if (!th) continue;
+        const rect = th.getBoundingClientRect();
+
+        if (colGrp) {
+          const prev = blocks[blocks.length - 1];
+          if (prev && prev.kind === "group" && prev.id === colGrp.id) {
+            prev.lastColId = colId;
+            prev.right = Math.max(prev.right, rect.right);
+            if (colId === "name") prev.hasName = true;
+          } else {
+            blocks.push({
+              kind: "group",
+              id: colGrp.id,
+              hasName: colGrp.columnIds.includes("name") || colId === "name",
+              firstColId: colId,
+              lastColId: colId,
+              left: rect.left,
+              right: rect.right,
+            });
+          }
+        } else {
+          blocks.push({
+            kind: "column",
+            id: colId,
+            hasName: colId === "name",
+            firstColId: colId,
+            lastColId: colId,
+            left: rect.left,
+            right: rect.right,
+          });
+        }
+      }
+      return blocks;
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (!isDragging) {
+        if (Math.abs(moveEvent.clientX - startX) < 5) return;
+        isDragging = true;
+        setDraggingGroupId(groupId);
+      }
+
+      const blocks = buildNonSelfBlocks();
+      if (blocks.length === 0) return;
+
+      let matchedBlock = blocks.find((b) => moveEvent.clientX >= b.left && moveEvent.clientX <= b.right);
+      let rawPos: "before" | "after";
+      if (matchedBlock) {
+        const mid = (matchedBlock.left + matchedBlock.right) / 2;
+        rawPos = moveEvent.clientX < mid ? "before" : "after";
+      } else if (moveEvent.clientX < blocks[0].left) {
+        matchedBlock = blocks[0];
+        rawPos = "before";
+      } else {
+        matchedBlock = blocks[blocks.length - 1];
+        rawPos = "after";
+      }
+
+      const effPos: "before" | "after" = matchedBlock.hasName ? "after" : rawPos;
+      const indicatorColId = effPos === "before" ? matchedBlock.firstColId : matchedBlock.lastColId;
+      const target: ColumnGroupReorderTarget =
+        matchedBlock.kind === "group"
+          ? { kind: "group", groupId: matchedBlock.id, position: effPos }
+          : { kind: "column", colId: matchedBlock.id, position: effPos };
+
+      latestHint = { target, indicatorColId, indicatorPosition: effPos };
+      setGroupDropHint(latestHint);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+    };
+
+    const onPointerUp = () => {
+      cleanup();
+      if (isDragging && latestHint) {
+        dataSource.reorderColumnGroup?.(groupId, latestHint.target);
+      } else if (!isDragging) {
+        selectColumnGroupByInteraction(groupId, modifiers);
+      }
+      setDraggingGroupId(null);
+      setGroupDropHint(null);
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      setDraggingGroupId(null);
+      setGroupDropHint(null);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+  };
+
   const openEditFieldPanel = (colId: string, preferredAnchor: "header" | "floating" = "header") => {
     const customCol = customColumnMap.get(colId);
     const effectiveAnchor = preferredAnchor === "header" && visibleColumnSet.has(colId) ? "header" : "floating";
@@ -2387,6 +2794,7 @@ export default function StageTablePanel({
   };
 
   const scheduleAfterContextMenu = (fn: () => void) => {
+    suppressHeaderMenuCloseAutoFocusRef.current = true;
     setTimeout(fn, 0);
   };
 
@@ -2449,6 +2857,17 @@ export default function StageTablePanel({
     if (!q) return true;
     return getColumnLabel(colId).toLowerCase().includes(q);
   });
+  const propertySearchQuery = propertySearch.trim().toLowerCase();
+  const filteredSystemPropertyIds = dataSource.getSystemColumnIds().filter((colId) => {
+    if (!propertySearchQuery) return true;
+    return getColumnLabel(colId).toLowerCase().includes(propertySearchQuery);
+  });
+  const filteredCustomPropertyIds = customColumns
+    .map((col) => col.id)
+    .filter((colId) => {
+      if (!propertySearchQuery) return true;
+      return getColumnLabel(colId).toLowerCase().includes(propertySearchQuery);
+    });
 
   // 跨列分组表头连续区间计算
   const columnGroups: TableColumnGroup[] = dataSource.getColumnGroups();
@@ -2701,6 +3120,9 @@ export default function StageTablePanel({
   const startViewTabDragReorder = (viewId: string, event: React.PointerEvent) => {
     if (event.button !== 0 || renamingViewId === viewId) return;
     const targetEl = event.target as HTMLElement | null;
+    if (targetEl && !event.currentTarget.contains(targetEl)) {
+      return;
+    }
     if (targetEl?.closest("[data-view-tab-menu-trigger], input, button")) {
       return;
     }
@@ -2987,6 +3409,7 @@ export default function StageTablePanel({
                 className="w-40"
                 onWheel={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
               >
                 <ContextMenuItem
                   onSelect={() =>
@@ -3350,6 +3773,7 @@ export default function StageTablePanel({
               <PopoverTrigger asChild>
                 <button
                   type="button"
+                  data-stage-table-properties-toolbar
                   className="text-foreground hover:bg-accent data-[state=open]:bg-accent inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded px-2 transition-colors"
                 >
                   <List className="size-3.5" />
@@ -3358,9 +3782,11 @@ export default function StageTablePanel({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-60 p-0"
+                data-stage-table-properties-popover
+                className="w-64 p-0 select-none"
                 onWheel={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
               >
                 <div className="border-b p-2">
                   <div className="relative flex items-center">
@@ -3374,57 +3800,121 @@ export default function StageTablePanel({
                     />
                   </div>
                 </div>
-                <div className="max-h-72 overflow-y-auto p-1">
-                  {filteredPropertyIds.map((colId) => {
-                    const isPrimary = colId === "name";
-                    const checked = dataSource.isColumnVisible(colId);
-                    const customCol = customColumnMap.get(colId);
-                    return (
-                      <div
-                        key={colId}
-                        className={cn(
-                          "hover:bg-accent flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs select-none",
-                          isPrimary && "opacity-85",
-                        )}
-                      >
-                        <Checkbox
-                          checked={checked}
-                          disabled={isPrimary}
-                          onCheckedChange={(val) => {
-                            if (!isPrimary) {
-                              dataSource.setColumnVisible(colId, Boolean(val));
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isPrimary) {
-                              dataSource.setColumnVisible(colId, !checked);
-                            }
-                          }}
-                          className={cn(
-                            "flex min-w-0 flex-1 items-center gap-2 text-left",
-                            isPrimary ? "cursor-default" : "cursor-pointer",
-                          )}
-                        >
-                          <ColumnIcon columnId={colId} customColumn={customCol} />
-                          <span className="min-w-0 flex-1 truncate">{getColumnLabel(colId)}</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t("headerMenu.editField")}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditFieldPanel(colId, "floating");
-                          }}
-                          className="text-muted-foreground/70 hover:bg-background hover:text-foreground rounded p-0.5"
-                        >
-                          <ChevronRight className="size-3.5 shrink-0" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                <div className="max-h-80 space-y-1 overflow-y-auto p-1.5">
+                  {filteredPropertyIds.length === 0 ? (
+                    <div className="text-muted-foreground px-2 py-4 text-center text-xs">
+                      {t("propertiesPopover.noSearchMatch")}
+                    </div>
+                  ) : (
+                    <>
+                      {(
+                        [
+                          {
+                            key: "system" as const,
+                            title: t("propertiesPopover.systemGroup"),
+                            ids: filteredSystemPropertyIds,
+                            emptyText: null,
+                          },
+                          {
+                            key: "custom" as const,
+                            title: t("propertiesPopover.customGroup"),
+                            ids: filteredCustomPropertyIds,
+                            emptyText: propertySearchQuery ? null : t("propertiesPopover.emptyCustom"),
+                          },
+                        ] as const
+                      ).map((group) => {
+                        if (propertySearchQuery && group.ids.length === 0) return null;
+                        const isCollapsed = !propertySearchQuery && collapsedPropertyGroups.has(group.key);
+                        return (
+                          <div key={group.key} data-properties-group={group.key} className="space-y-0.5">
+                            <button
+                              type="button"
+                              data-properties-group-toggle={group.key}
+                              aria-expanded={!isCollapsed}
+                              onClick={() => {
+                                setCollapsedPropertyGroups((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(group.key)) next.delete(group.key);
+                                  else next.add(group.key);
+                                  return next;
+                                });
+                              }}
+                              className="hover:bg-accent/70 text-foreground/90 flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-sm px-1.5 text-left text-xs font-medium transition-colors"
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />
+                              ) : (
+                                <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
+                              )}
+                              <span className="min-w-0 flex-1 truncate">{group.title}</span>
+                              <span className="text-muted-foreground text-[11px] font-normal tabular-nums">
+                                {group.ids.length}
+                              </span>
+                            </button>
+                            {!isCollapsed && (
+                              <div className="border-border/60 ml-3 space-y-0.5 border-l pl-2">
+                                {group.ids.length === 0 && group.emptyText ? (
+                                  <div className="text-muted-foreground px-2 py-1.5 text-[11px]">{group.emptyText}</div>
+                                ) : (
+                                  group.ids.map((colId) => {
+                                    const isPrimary = colId === "name";
+                                    const checked = dataSource.isColumnVisible(colId);
+                                    const customCol = customColumnMap.get(colId);
+                                    return (
+                                      <div
+                                        key={colId}
+                                        data-properties-item={colId}
+                                        className={cn(
+                                          "hover:bg-accent flex items-center gap-2 rounded-sm px-2 py-1 text-xs select-none",
+                                          isPrimary && "opacity-85",
+                                        )}
+                                      >
+                                        <Checkbox
+                                          checked={checked}
+                                          disabled={isPrimary}
+                                          onCheckedChange={(val) => {
+                                            if (!isPrimary) {
+                                              dataSource.setColumnVisible(colId, Boolean(val));
+                                            }
+                                          }}
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (!isPrimary) {
+                                              dataSource.setColumnVisible(colId, !checked);
+                                            }
+                                          }}
+                                          className={cn(
+                                            "flex min-w-0 flex-1 items-center gap-2 text-left",
+                                            isPrimary ? "cursor-default" : "cursor-pointer",
+                                          )}
+                                        >
+                                          <ColumnIcon columnId={colId} customColumn={customCol} />
+                                          <span className="min-w-0 flex-1 truncate">{getColumnLabel(colId)}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={t("headerMenu.editField")}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openEditFieldPanel(colId, "floating");
+                                          }}
+                                          className="text-muted-foreground/70 hover:bg-background hover:text-foreground rounded p-0.5"
+                                        >
+                                          <ChevronRight className="size-3.5 shrink-0" />
+                                        </button>
+                                      </div>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
                 </div>
               </PopoverContent>
             </Popover>
@@ -3452,13 +3942,24 @@ export default function StageTablePanel({
               t={t}
             />
 
-            <button
-              type="button"
-              className="text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded px-2 transition-colors"
-            >
-              <ListTree className="size-3.5" />
-              <span>{t("toolbar.group")}</span>
-            </button>
+            <StageTableColumnGroupPopover
+              open={groupPopoverOpen}
+              onOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                  setRenamingGroupId(null);
+                }
+                setGroupPopoverOpen(nextOpen);
+              }}
+              allPropertyIds={allPropertyIds}
+              visibleColumnIds={visibleColumnIds}
+              columnGroups={columnGroups}
+              customColumnMap={customColumnMap}
+              dataSource={dataSource}
+              getColumnLabel={getColumnLabel}
+              onOpenEditField={(colId) => openEditFieldPanel(colId, "floating")}
+              onAddField={() => triggerInsertNewColumn()}
+              t={t}
+            />
 
             <Popover>
               <PopoverTrigger asChild>
@@ -3604,27 +4105,62 @@ export default function StageTablePanel({
 
               <thead className="bg-muted sticky top-0 z-20">
                 {hasVisibleColumnGroups && (
-                  <tr data-stage-table-group-row className="border-border/60 border-b">
+                  <tr data-stage-table-group-row>
                     <th
-                      style={frozenEndIndex >= 0 ? { left: "0px" } : undefined}
-                      className={cn(
-                        "border-border/50 bg-muted h-7 border-r p-0 select-none",
-                        frozenEndIndex >= 0 && "sticky z-30",
-                      )}
+                      style={getHeaderDividerStyle({
+                        rightAlpha: 20,
+                        bottomAlpha: 22,
+                        stickyLeftPx: frozenEndIndex >= 0 ? 0 : undefined,
+                      })}
+                      className={cn("bg-muted h-7 p-0 select-none", frozenEndIndex >= 0 && "sticky z-30")}
                     />
-                    {superHeaderSegments.map((seg) => {
+                    {superHeaderSegments.map((seg, segIdx) => {
                       const grp = seg.group;
                       const isRenamingThis = grp && renamingGroupId === grp.id;
+                      const isFirstSegOfGroup = Boolean(
+                        grp && (segIdx === 0 || superHeaderSegments[segIdx - 1]?.group?.id !== grp.id),
+                      );
+                      const isLastSegOfGroup = Boolean(
+                        grp &&
+                        (segIdx === superHeaderSegments.length - 1 ||
+                          superHeaderSegments[segIdx + 1]?.group?.id !== grp.id),
+                      );
+                      const grpVisibleColIds = grp
+                        ? visibleColumnIds.filter((id) => grp.columnIds.includes(id))
+                        : EMPTY_STRING_ARRAY;
+                      const isDraggingGroupThis = Boolean(grp && draggingGroupId === grp.id);
+                      const showGroupDropBefore = Boolean(
+                        groupDropHint &&
+                        groupDropHint.indicatorPosition === "before" &&
+                        seg.colIds[0] === groupDropHint.indicatorColId,
+                      );
+                      const showGroupDropAfter = Boolean(
+                        groupDropHint &&
+                        groupDropHint.indicatorPosition === "after" &&
+                        seg.colIds[seg.colIds.length - 1] === groupDropHint.indicatorColId,
+                      );
+                      const isPreviewHighlighted = Boolean(grp && groupSpanPreview?.groupId === grp.id);
+                      const canDragGroup = Boolean(grp && !grp.columnIds.includes("name") && !isRenamingThis);
                       return (
-                        <th
+                        <SelectableGroupHeaderCell
                           key={seg.key}
+                          groupId={grp?.id ?? null}
+                          groupVisibleColIds={grpVisibleColIds}
+                          selectionStore={selectionStore}
                           colSpan={seg.colIds.length}
-                          style={seg.isFrozen ? { left: `${seg.stickyLeftPx ?? 0}px` } : undefined}
-                          className={cn(
-                            "border-border/50 bg-muted relative h-7 border-r px-2 font-medium select-none",
-                            seg.isFrozen && "sticky z-30",
-                            seg.isFreezeBoundary && "border-r-primary/45 border-r-2",
-                          )}
+                          isFrozen={seg.isFrozen}
+                          style={getHeaderDividerStyle({
+                            rightAlpha: grp ? 24 : 18,
+                            bottomAlpha: 22,
+                            isFreezeBoundary: seg.isFreezeBoundary,
+                            stickyLeftPx: seg.isFrozen ? (seg.stickyLeftPx ?? 0) : undefined,
+                          })}
+                          isDraggingThis={isDraggingGroupThis}
+                          showDropBefore={showGroupDropBefore}
+                          showDropAfter={showGroupDropAfter}
+                          isPreviewHighlighted={isPreviewHighlighted}
+                          canDrag={canDragGroup}
+                          onPointerDown={grp ? (e) => startGroupHeaderDragReorder(grp.id, e) : undefined}
                         >
                           {grp ? (
                             isRenamingThis ? (
@@ -3654,93 +4190,117 @@ export default function StageTablePanel({
                                 className="h-5 px-1.5 py-0 text-center text-[11px]"
                               />
                             ) : (
-                              <div
-                                onDoubleClick={() => {
-                                  setRenamingGroupId(grp.id);
-                                  setRenamingGroupDraft(grp.name);
-                                }}
-                                className="flex h-full w-full items-center justify-center gap-1"
-                              >
-                                <span className="text-foreground/90 truncate text-[11px] font-medium">{grp.name}</span>
-                                <Popover>
-                                  <PopoverTrigger asChild>
-                                    <button
-                                      type="button"
-                                      data-column-group-menu-trigger={grp.id}
-                                      aria-label={t("columnGroups.manageGroup")}
-                                      className="text-muted-foreground hover:bg-accent hover:text-foreground absolute right-1.5 flex size-4 items-center justify-center rounded-xs transition-colors"
-                                    >
-                                      <ChevronDown className="size-3" />
-                                    </button>
-                                  </PopoverTrigger>
-                                  <PopoverContent
-                                    align="end"
-                                    className="w-56 p-2"
-                                    onWheel={(e) => e.stopPropagation()}
-                                    onMouseDown={(e) => e.stopPropagation()}
-                                  >
-                                    <div className="mb-2 space-y-1">
-                                      <div className="text-muted-foreground px-1 text-[11px] font-medium">
-                                        {t("columnGroups.groupNameLabel")}
-                                      </div>
-                                      <Input
-                                        defaultValue={grp.name}
-                                        onBlur={(e) => {
-                                          if (e.target.value.trim()) {
-                                            dataSource.renameColumnGroup(grp.id, e.target.value);
-                                          }
-                                        }}
-                                        onKeyDown={(e) => {
-                                          e.stopPropagation();
-                                          if (e.key === "Enter") {
-                                            e.preventDefault();
-                                            const val = (e.currentTarget as HTMLInputElement).value;
-                                            if (val.trim()) {
-                                              dataSource.renameColumnGroup(grp.id, val);
-                                            }
-                                          }
-                                        }}
-                                        className="h-7 text-xs"
-                                      />
-                                    </div>
-                                    <div className="text-muted-foreground mb-1 px-1 text-[11px] font-medium">
-                                      {t("columnGroups.includedColumns")}
-                                    </div>
-                                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
-                                      {visibleColumnIds.map((cid) => {
-                                        const inThisGroup = grp.columnIds.includes(cid);
-                                        return (
-                                          <label
-                                            key={cid}
-                                            className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-xs"
-                                          >
-                                            <Checkbox
-                                              checked={inThisGroup}
-                                              onCheckedChange={(checked) => {
-                                                dataSource.setColumnInGroup(cid, checked ? grp.id : null);
-                                              }}
-                                            />
-                                            <ColumnIcon columnId={cid} customColumn={customColumnMap.get(cid)} />
-                                            <span className="truncate">{getColumnLabel(cid)}</span>
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
-                                    <div className="border-border/60 mt-2 border-t pt-1.5">
-                                      <Button
+                              <>
+                                {isFirstSegOfGroup && (
+                                  <div
+                                    role="separator"
+                                    aria-orientation="vertical"
+                                    aria-label={t("columnGroups.resizeLeftEdge")}
+                                    data-group-edge-resizer={`${grp.id}:left`}
+                                    onPointerDown={(e) => startGroupSpanEdgeDrag(grp.id, "left", e)}
+                                    className="hover:bg-primary/60 absolute top-0 bottom-0 left-0 z-20 w-2 cursor-ew-resize transition-colors"
+                                  />
+                                )}
+                                <div
+                                  onDoubleClick={() => {
+                                    setRenamingGroupId(grp.id);
+                                    setRenamingGroupDraft(grp.name);
+                                  }}
+                                  className="flex h-full w-full items-center justify-center gap-1"
+                                >
+                                  <span className="truncate text-[11px] font-semibold">{grp.name}</span>
+                                  <Popover>
+                                    <PopoverTrigger asChild>
+                                      <button
                                         type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => dataSource.dissolveColumnGroup(grp.id)}
-                                        className="text-destructive hover:text-destructive h-7 w-full justify-start gap-1.5 px-2 text-xs"
+                                        data-column-group-menu-trigger={grp.id}
+                                        aria-label={t("columnGroups.manageGroup")}
+                                        className="text-muted-foreground hover:bg-accent hover:text-foreground absolute right-2.5 flex size-4 items-center justify-center rounded-xs transition-colors"
                                       >
-                                        <Trash2 className="size-3.5" />
-                                        <span>{t("columnGroups.dissolveGroup")}</span>
-                                      </Button>
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                              </div>
+                                        <ChevronDown className="size-3" />
+                                      </button>
+                                    </PopoverTrigger>
+                                    <PopoverContent
+                                      align="end"
+                                      className="w-56 p-2"
+                                      onWheel={(e) => e.stopPropagation()}
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                    >
+                                      <div className="mb-2 space-y-1">
+                                        <div className="text-muted-foreground px-1 text-[11px] font-medium">
+                                          {t("columnGroups.groupNameLabel")}
+                                        </div>
+                                        <Input
+                                          key={`${grp.id}:${grp.name}`}
+                                          defaultValue={grp.name}
+                                          onBlur={(e) => {
+                                            if (e.target.value.trim()) {
+                                              dataSource.renameColumnGroup(grp.id, e.target.value);
+                                            }
+                                          }}
+                                          onKeyDown={(e) => {
+                                            e.stopPropagation();
+                                            if (e.key === "Enter") {
+                                              e.preventDefault();
+                                              const val = (e.currentTarget as HTMLInputElement).value;
+                                              if (val.trim()) {
+                                                dataSource.renameColumnGroup(grp.id, val);
+                                              }
+                                            }
+                                          }}
+                                          className="h-7 text-xs"
+                                        />
+                                      </div>
+                                      <div className="text-muted-foreground mb-1 px-1 text-[11px] font-medium">
+                                        {t("columnGroups.includedColumns")}
+                                      </div>
+                                      <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                                        {visibleColumnIds.map((cid) => {
+                                          const inThisGroup = grp.columnIds.includes(cid);
+                                          return (
+                                            <label
+                                              key={cid}
+                                              className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-xs"
+                                            >
+                                              <Checkbox
+                                                checked={inThisGroup}
+                                                onCheckedChange={(checked) => {
+                                                  dataSource.setColumnInGroup(cid, checked ? grp.id : null);
+                                                }}
+                                              />
+                                              <ColumnIcon columnId={cid} customColumn={customColumnMap.get(cid)} />
+                                              <span className="truncate">{getColumnLabel(cid)}</span>
+                                            </label>
+                                          );
+                                        })}
+                                      </div>
+                                      <div className="border-border/60 mt-2 border-t pt-1.5">
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => dataSource.dissolveColumnGroup(grp.id)}
+                                          className="text-destructive hover:text-destructive h-7 w-full justify-start gap-1.5 px-2 text-xs"
+                                        >
+                                          <Trash2 className="size-3.5" />
+                                          <span>{t("columnGroups.dissolveGroup")}</span>
+                                        </Button>
+                                      </div>
+                                    </PopoverContent>
+                                  </Popover>
+                                </div>
+                                {isLastSegOfGroup && (
+                                  <div
+                                    role="separator"
+                                    aria-orientation="vertical"
+                                    aria-label={t("columnGroups.resizeRightEdge")}
+                                    data-group-edge-resizer={`${grp.id}:right`}
+                                    onPointerDown={(e) => startGroupSpanEdgeDrag(grp.id, "right", e)}
+                                    className="hover:bg-primary/60 absolute top-0 right-0 bottom-0 z-20 w-2 cursor-ew-resize transition-colors"
+                                  />
+                                )}
+                              </>
                             )
                           ) : (
                             <div className="group/ungrp flex h-full w-full items-center justify-center">
@@ -3763,14 +4323,14 @@ export default function StageTablePanel({
                               </button>
                             </div>
                           )}
-                        </th>
+                        </SelectableGroupHeaderCell>
                       );
                     })}
-                    <th className="bg-muted h-7 p-0" />
+                    <th style={getHeaderDividerStyle({ bottomAlpha: 22 })} className="bg-muted h-7 p-0" />
                   </tr>
                 )}
 
-                <tr ref={headerRowRef} className="border-border/60 border-b">
+                <tr ref={headerRowRef}>
                   <SelectAllHeaderCell
                     selectionStore={selectionStore}
                     frozenEndIndex={frozenEndIndex}
@@ -3782,15 +4342,31 @@ export default function StageTablePanel({
                     const width = getColumnWidth(colId);
                     const customCol = customColumnMap.get(colId);
                     const isNameCol = colId === "name";
-                    const isDraggingThis = draggingColId === colId;
-                    const showDropBefore = dropHint?.targetColId === colId && dropHint.position === "before";
-                    const showDropAfter = dropHint?.targetColId === colId && dropHint.position === "after";
+                    const currentGroup = groupByColId.get(colId);
+                    const isGroupDraggingThis = Boolean(draggingGroupId && currentGroup?.id === draggingGroupId);
+                    const isDraggingThis = draggingColId === colId || isGroupDraggingThis;
+                    const showDropBefore =
+                      (dropHint?.targetColId === colId && dropHint.position === "before") ||
+                      (groupDropHint?.indicatorColId === colId && groupDropHint.indicatorPosition === "before") ||
+                      (groupSpanPreview?.side === "left" && colIdx === groupSpanPreview.startIdx);
+                    const showDropAfter =
+                      (dropHint?.targetColId === colId && dropHint.position === "after") ||
+                      (groupDropHint?.indicatorColId === colId && groupDropHint.indicatorPosition === "after") ||
+                      (groupSpanPreview?.side === "right" && colIdx === groupSpanPreview.endIdx);
+                    const isGroupSpanPreviewCol = Boolean(
+                      groupSpanPreview && colIdx >= groupSpanPreview.startIdx && colIdx <= groupSpanPreview.endIdx,
+                    );
                     const isFrozen = colIdx <= frozenEndIndex;
                     const isFreezeBoundary = colIdx === frozenEndIndex;
                     const isFrozenTarget = frozenColumnId === colId;
                     const isHeaderEditing = editingFieldState?.colId === colId && editingFieldState.anchor === "header";
                     const isCreatingThis = creatingColState?.colId === colId;
-                    const currentGroup = groupByColId.get(colId);
+                    const nextColId = visibleColumnIds[colIdx + 1];
+                    const nextGroup = nextColId ? groupByColId.get(nextColId) : undefined;
+                    const isGroupBoundary =
+                      hasVisibleColumnGroups &&
+                      nextColId !== undefined &&
+                      (currentGroup?.id ?? null) !== (nextGroup?.id ?? null);
                     const colSortDir: TableSortDirection | null =
                       activeSort?.columnId === colId ? activeSort.direction : null;
                     const colFilter = activeFilterByColId.get(colId) ?? null;
@@ -3805,6 +4381,8 @@ export default function StageTablePanel({
                         selectionStore={selectionStore}
                         isFrozen={isFrozen}
                         isFreezeBoundary={isFreezeBoundary}
+                        isGroupBoundary={isGroupBoundary}
+                        isGroupSpanPreview={isGroupSpanPreviewCol}
                         stickyLeftPx={columnLeftOffsets[colIdx]}
                         isNameCol={isNameCol}
                         isCreatingThis={isCreatingThis}
@@ -3946,6 +4524,13 @@ export default function StageTablePanel({
                                     className="w-52"
                                     onWheel={(e) => e.stopPropagation()}
                                     onMouseDown={(e) => e.stopPropagation()}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onCloseAutoFocus={(e) => {
+                                      if (suppressHeaderMenuCloseAutoFocusRef.current) {
+                                        e.preventDefault();
+                                        suppressHeaderMenuCloseAutoFocusRef.current = false;
+                                      }
+                                    }}
                                   >
                                     <ContextMenuItem
                                       onSelect={() =>
@@ -3980,6 +4565,7 @@ export default function StageTablePanel({
                                         className="w-36"
                                         onWheel={(e) => e.stopPropagation()}
                                         onMouseDown={(e) => e.stopPropagation()}
+                                        onPointerDown={(e) => e.stopPropagation()}
                                       >
                                         <ContextMenuItem
                                           disabled={isNameCol}
@@ -4012,13 +4598,20 @@ export default function StageTablePanel({
                                         className="w-44"
                                         onWheel={(e) => e.stopPropagation()}
                                         onMouseDown={(e) => e.stopPropagation()}
+                                        onPointerDown={(e) => e.stopPropagation()}
                                       >
                                         <ContextMenuItem
                                           onSelect={() =>
                                             scheduleAfterContextMenu(() => {
-                                              const grp = dataSource.createColumnGroup(t("columnGroups.defaultName"), [
-                                                colId,
-                                              ]);
+                                              const sel = selectionStore.getState();
+                                              const colsToGroup =
+                                                sel.mode === "columns" && sel.colIds.has(colId)
+                                                  ? visibleColumnIds.filter((id) => sel.colIds.has(id))
+                                                  : [colId];
+                                              const grp = dataSource.createColumnGroup(
+                                                t("columnGroups.defaultName"),
+                                                colsToGroup.length > 0 ? colsToGroup : [colId],
+                                              );
                                               if (grp) {
                                                 setRenamingGroupId(grp.id);
                                                 setRenamingGroupDraft(grp.name);
@@ -4084,7 +4677,15 @@ export default function StageTablePanel({
                                       <span>{t("toolbar.filter")}</span>
                                     </ContextMenuItem>
 
-                                    <ContextMenuItem className="text-xs">
+                                    <ContextMenuItem
+                                      onSelect={() =>
+                                        scheduleAfterContextMenu(() => {
+                                          setRenamingGroupId(null);
+                                          setGroupPopoverOpen(true);
+                                        })
+                                      }
+                                      className="text-xs"
+                                    >
                                       <ListTree className="size-3.5" />
                                       <span>{t("toolbar.group")}</span>
                                     </ContextMenuItem>
@@ -4098,6 +4699,7 @@ export default function StageTablePanel({
                                         className="w-36"
                                         onWheel={(e) => e.stopPropagation()}
                                         onMouseDown={(e) => e.stopPropagation()}
+                                        onPointerDown={(e) => e.stopPropagation()}
                                       >
                                         <ContextMenuItem
                                           onSelect={() => dataSource.setSort({ columnId: colId, direction: "asc" })}
@@ -4259,6 +4861,7 @@ export default function StageTablePanel({
                             }}
                             onWheel={(e) => e.stopPropagation()}
                             onMouseDown={(e) => e.stopPropagation()}
+                            onPointerDown={(e) => e.stopPropagation()}
                           >
                             {isHeaderEditing && renderEditFieldFormContent(colId)}
                             {isCreatingThis && creatingColState && (
@@ -4290,7 +4893,10 @@ export default function StageTablePanel({
                     );
                   })}
 
-                  <th className="border-border/50 bg-muted h-9 p-0 text-center select-none">
+                  <th
+                    style={getHeaderDividerStyle({ bottomAlpha: 24 })}
+                    className="bg-muted h-9 p-0 text-center select-none"
+                  >
                     <button
                       type="button"
                       data-stage-table-add-col
@@ -4485,6 +5091,7 @@ export default function StageTablePanel({
             onOpenAutoFocus={(e) => e.preventDefault()}
             onWheel={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-xl border shadow-xl outline-none"
           >
             <DialogPrimitive.Title className="sr-only">{t("headerMenu.editField")}</DialogPrimitive.Title>

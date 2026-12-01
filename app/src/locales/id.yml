@@ -71,6 +71,10 @@ stageTable:
     rowHeight: Tinggi baris
   propertiesPopover:
     searchPlaceholder: Cari properti...
+    systemGroup: Properti sistem
+    customGroup: Properti khusus
+    emptyCustom: Belum ada properti khusus
+    noSearchMatch: Tidak ada properti yang cocok
   columns:
     name: Nama
     sourceFile: File sumber
@@ -116,13 +120,26 @@ stageTable:
     titlePlaceholder: Judul kolom
   columnGroups:
     menuLabel: Grup kolom
-    defaultName: Info Dasar
+    panelTitle: Grup kolom
+    defaultName: Grup baru
     createGroup: Grup kolom baru
     manageGroup: Kelola grup kolom
     groupNameLabel: Nama grup
     includedColumns: Kolom dalam grup
     removeFromGroup: Keluarkan dari grup
     dissolveGroup: Bubarkan grup
+    addField: Tambah kolom
+    renameGroup: Ganti nama
+    moveToGroup: Pindah ke grup
+    showField: Tampilkan kolom
+    hideField: Sembunyikan kolom
+    showGroup: Tampilkan grup
+    hideGroup: Sembunyikan grup
+    moreActions: Tindakan lainnya
+    createGroupSubmit: Buat
+    selectColumnsHint: Pilih minimal 1 kolom
+    resizeLeftEdge: Seret untuk ubah batas kiri grup
+    resizeRightEdge: Seret untuk ubah batas kanan grup
   addColumnPopover:
     triggerAria: Tambah kolom khusus
     namePlaceholder: Nama kolom (opsional)

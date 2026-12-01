@@ -71,6 +71,10 @@ stageTable:
     rowHeight: 列高
   propertiesPopover:
     searchPlaceholder: 尋找屬性...
+    systemGroup: 系統屬性
+    customGroup: 自訂屬性
+    emptyCustom: 尚無自訂屬性
+    noSearchMatch: 找不到相符的屬性
   columns:
     name: 名稱
     sourceFile: 來源檔案
@@ -116,13 +120,26 @@ stageTable:
     titlePlaceholder: 欄位標題
   columnGroups:
     menuLabel: 欄位編組
-    defaultName: 基礎資訊
+    panelTitle: 欄位編組
+    defaultName: 新編組
     createGroup: 新增欄位編組
     manageGroup: 管理欄位編組
     groupNameLabel: 編組名稱
     includedColumns: 包含的欄位
     removeFromGroup: 移出目前編組
     dissolveGroup: 解散編組
+    addField: 新增欄位
+    renameGroup: 重新命名
+    moveToGroup: 移至編組
+    showField: 顯示欄位
+    hideField: 隱藏欄位
+    showGroup: 顯示編組
+    hideGroup: 隱藏編組
+    moreActions: 更多操作
+    createGroupSubmit: 建立
+    selectColumnsHint: 請至少選擇 1 欄
+    resizeLeftEdge: 拖曳調整編組左邊界
+    resizeRightEdge: 拖曳調整編組右邊界
   addColumnPopover:
     triggerAria: 新增自訂欄位
     namePlaceholder: 欄位名稱（選填）
