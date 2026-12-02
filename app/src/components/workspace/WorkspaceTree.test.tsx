@@ -385,3 +385,74 @@ it("highlights all displayed tabs, shows indent guides for expanded folders, and
   expect(rowFor(expandedDir.path).className).toContain("ring-emerald-500");
   expect(rowFor(rootPage.path).className).not.toContain("ring-emerald-500");
 });
+
+it("renders drop indicator lines indented according to target row depth", async () => {
+  const leaf: WorkspaceNode = { kind: "page", name: "叶子", path: `${parent}/笔记/子目录/叶子.prg` };
+  const subDir: WorkspaceNode = { kind: "dir", name: "子目录", path: `${parent}/笔记/子目录`, children: [leaf] };
+  const expandedDir: WorkspaceNode = { kind: "dir", name: "笔记", path: `${parent}/笔记`, children: [subDir] };
+  const rootPage: WorkspaceNode = { kind: "page", name: "总览", path: `${parent}/总览.prg` };
+  const rows = flattenWorkspaceTree([rootPage, expandedDir], new Set(), parent);
+
+  const renderWithTarget = (dropTarget: NonNullable<Parameters<typeof WorkspaceTree>[0]["dropTarget"]>) =>
+    act(async () =>
+      root.render(
+        <WorkspaceTree
+          nodes={[rootPage, expandedDir]}
+          rows={rows}
+          root={parent}
+          actions={actions}
+          collapsedDirs={new Set()}
+          selectedPaths={new Set()}
+          activeFsPath={undefined}
+          clipboard={null}
+          versionCounts={new Map()}
+          dropTarget={dropTarget}
+          manualOrder={true}
+          renameOnDoubleClick={true}
+          focusRequest={null}
+          finishEdit={vi.fn()}
+        />,
+      ),
+    );
+
+  await renderWithTarget({
+    type: "before",
+    path: rootPage.path,
+    dirPath: parent,
+    beforeFileName: "总览.prg",
+    depth: 0,
+  });
+  let line = container.querySelector<HTMLElement>("[data-pg-workspace-drop-line]")!;
+  expect(line.dataset.pgWorkspaceDropLine).toBe("before");
+  expect(line.dataset.pgWorkspaceDropDepth).toBe("0");
+  expect(line.style.left).toBe("4px");
+
+  await renderWithTarget({
+    type: "after",
+    path: subDir.path,
+    dirPath: expandedDir.path,
+    depth: 1,
+  });
+  line = container.querySelector<HTMLElement>("[data-pg-workspace-drop-line]")!;
+  expect(line.dataset.pgWorkspaceDropLine).toBe("after");
+  expect(line.dataset.pgWorkspaceDropDepth).toBe("1");
+  expect(line.style.left).toBe("18px");
+
+  await renderWithTarget({
+    type: "before",
+    path: leaf.path,
+    dirPath: subDir.path,
+    beforeFileName: "叶子.prg",
+    depth: 2,
+  });
+  line = container.querySelector<HTMLElement>("[data-pg-workspace-drop-line]")!;
+  expect(line.dataset.pgWorkspaceDropDepth).toBe("2");
+  expect(line.style.left).toBe("32px");
+
+  await renderWithTarget({ type: "drop", path: expandedDir.path });
+  expect(container.querySelector("[data-pg-workspace-drop-line]")).toBeNull();
+  const dirRow = Array.from(container.querySelectorAll<HTMLElement>("[data-pg-workspace-row]")).find(
+    (el) => el.dataset.pgWorkspacePath === expandedDir.path,
+  )!;
+  expect(dirRow.className).toContain("ring-primary");
+});

@@ -4,7 +4,13 @@ import { DocClient } from "@/core/sqlite/DocClient";
 import { WorkspaceClient } from "@/core/sqlite/WorkspaceClient";
 import { Settings } from "@/core/service/Settings";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { buildTempDraftName, isSameOrInsideWorkspacePath, resolveWorkspaceRelativeFolder } from "./WorkspaceTempDraft";
+import {
+  buildTempDraftName,
+  isSameOrInsideWorkspacePath,
+  isTimestampInDraftPeriod,
+  resolveWorkspaceRelativeFolder,
+  type TempDraftCreateSchedule,
+} from "./WorkspaceTempDraft";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   copyFile,
@@ -219,8 +225,54 @@ export class WorkspaceManagerClass {
     const tempDir = this.getTempDraftFolderPath();
     if (!tempDir) this.requireRoot();
     await mkdir(tempDir!, { recursive: true });
-    const name = buildTempDraftName(Settings.workspaceTempDraftNamePrefix, Settings.workspaceTempDraftDateFormat, now);
+    const name = buildTempDraftName(Settings.workspaceTempDraftNamePrefix, Settings.workspaceTempDraftDateFormat, now, {
+      schedule: Settings.workspaceTempDraftCreateSchedule,
+      showPeriodRange: Settings.workspaceTempDraftShowPeriodRange,
+      compactRange: Settings.workspaceTempDraftCompactRange,
+    });
     return await this.createPage(tempDir!, name, undefined, { empty: true });
+  }
+
+  /** 在临时草稿目录中查找创建时间落在当前周期内的最新 .prg 文件 */
+  async findTempDraftInCurrentPeriod(
+    tempDir: string,
+    schedule: Exclude<TempDraftCreateSchedule, "everyLaunch">,
+    now: Date = new Date(),
+  ): Promise<string | undefined> {
+    if (!(await exists(tempDir))) return undefined;
+    const entries = await readDir(tempDir);
+    const candidates: Array<{ path: string; createdMs: number; mtimeMs: number }> = [];
+    for (const entry of entries) {
+      if (entry.isDirectory || !isVisibleEntry(entry.name) || !isPagePath(entry.name)) continue;
+      const entryPath = WorkspacePaths.join(tempDir, entry.name);
+      try {
+        const info = await stat(entryPath);
+        const createdMs = info.birthtime?.getTime() ?? info.mtime?.getTime();
+        const mtimeMs = info.mtime?.getTime() ?? createdMs ?? 0;
+        if (createdMs !== undefined && isTimestampInDraftPeriod(createdMs, schedule, now)) {
+          candidates.push({ path: entryPath, createdMs, mtimeMs });
+        }
+      } catch {
+        // 忽略单个无法读取元信息的条目（如瞬时被外部删除）
+      }
+    }
+    candidates.sort((a, b) => b.createdMs - a.createdMs || b.mtimeMs - a.mtimeMs);
+    return candidates[0]?.path;
+  }
+
+  /** 按新建时机解析或创建启动临时草稿：周期内已有草稿则直接打开，否则新建并打开 */
+  async resolveOrCreateStartupTempDraftPage(now: Date = new Date()): Promise<{ path: string; created: boolean }> {
+    const tempDir = this.getTempDraftFolderPath();
+    if (!tempDir) this.requireRoot();
+    const schedule = Settings.workspaceTempDraftCreateSchedule ?? "everyLaunch";
+    if (schedule !== "everyLaunch") {
+      const existing = await this.findTempDraftInCurrentPeriod(tempDir!, schedule, now);
+      if (existing) {
+        return { path: existing, created: false };
+      }
+    }
+    const createdPath = await this.createTempDraftPage(now);
+    return { path: createdPath, created: true };
   }
 
   private syncTempDraftFolderAfterFolderPathChange(source: string, target: string): void {

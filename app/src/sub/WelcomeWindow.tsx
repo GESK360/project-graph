@@ -7,6 +7,7 @@ import { Telemetry } from "@/core/service/Telemetry";
 import { Tutorials } from "@/core/service/Tutorials";
 import { Settings } from "@/core/service/Settings";
 import { createSubWindow } from "@/core/subWindowOpen";
+import { isResourceTab, Tab } from "@/core/Tab";
 import { TabWorkspace } from "@/core/TabWorkspace";
 import { store, tabsAtom } from "@/state";
 import RecentFilesWindow from "@/sub/RecentFilesWindow";
@@ -16,6 +17,7 @@ import { Path } from "@/utils/path";
 import { isMac } from "@/utils/platform";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
+import { isTauri } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { join, tempDir } from "@tauri-apps/api/path";
 import { writeFile } from "@tauri-apps/plugin-fs";
@@ -36,7 +38,8 @@ import {
   TableProperties,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useAtomValue } from "jotai";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cpuInfo } from "tauri-plugin-system-info-api";
@@ -51,6 +54,15 @@ interface Announcement {
 }
 
 const welcomeTabIds = new Set<string>();
+let cachedAppVersion = "";
+
+if (typeof window !== "undefined" && isTauri()) {
+  void getVersion()
+    .then((version) => {
+      cachedAppVersion = version;
+    })
+    .catch(() => {});
+}
 
 const slogans = [
   "思维框架图和思维导图的区别在于，思维框架图不局限于树形结构，可以自由连接节点，形成用于分析项目结构的网络结构",
@@ -95,8 +107,19 @@ function getWelcomeRect() {
   return new Rectangle(viewport.subtract(size).divide(2), size);
 }
 
-export default function WelcomeWindow({ tabId }: { tabId: string }) {
+function isPageLikeTab(tab: Tab) {
+  return isResourceTab(tab) || "isWorkspaceTableTab" in tab;
+}
+
+export default function WelcomeWindow({ tabId }: { tabId?: string }) {
+  const tabs = useAtomValue(tabsAtom);
+  const initialPageTabIdsRef = useRef<Set<string> | null>(null);
+  if (tabId && initialPageTabIdsRef.current === null) {
+    initialPageTabIdsRef.current = new Set(tabs.filter((t) => !t.closing && isPageLikeTab(t)).map((t) => t.id));
+  }
+
   useLayoutEffect(() => {
+    if (!tabId) return;
     const recenter = () => {
       const tab = TabWorkspace.get(tabId);
       if (!tab || tab.layout !== "floating" || tab.closing) return;
@@ -112,23 +135,39 @@ export default function WelcomeWindow({ tabId }: { tabId: string }) {
       unwatch();
     };
   }, [tabId]);
-  const [recentFiles, setRecentFiles] = useState<RecentFileManager.RecentFile[]>([]);
+
+  useEffect(() => {
+    if (!tabId) return;
+    const initialIds = initialPageTabIdsRef.current;
+    const openedNewPageTab = tabs.some((t) => !t.closing && isPageLikeTab(t) && !initialIds?.has(t.id));
+    if (openedNewPageTab) {
+      void TabWorkspace.close(tabId).finally(() => {
+        welcomeTabIds.delete(tabId);
+      });
+    }
+  }, [tabId, tabs]);
+  const [recentFiles, setRecentFiles] = useState<RecentFileManager.RecentFile[]>(() =>
+    RecentFileManager.getCachedRecentFiles(),
+  );
   const { t } = useTranslation("welcome");
-  const [appVersion, setAppVersion] = useState("unknown");
+  const [appVersion, setAppVersion] = useState(() => cachedAppVersion);
   const [isDownloadingGuideFile, setIsDownloadingGuideFile] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [lastClickFileURIPath, setLastClickFileURIPath] = useState("");
   const [isAmdCpu, setIsAmdCpu] = useState(false);
   const [isAmdWarningDismissed, setIsAmdWarningDismissed] = useState(true);
-  const [currentSlogan, setCurrentSlogan] = useState("");
+  const [currentSlogan, setCurrentSlogan] = useState(() => slogans[Math.floor(Math.random() * slogans.length)]);
   const [isHoveringSlogan, setIsHoveringSlogan] = useState(false);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [announcementLoadError, setAnnouncementLoadError] = useState(false);
 
   useEffect(() => {
-    refresh();
+    void refresh();
     (async () => {
-      setAppVersion(await getVersion());
+      if (!cachedAppVersion && isTauri()) {
+        cachedAppVersion = await getVersion().catch(() => "");
+      }
+      if (cachedAppVersion) setAppVersion(cachedAppVersion);
       const dismissed = await Tutorials.isFinished("amdCpuWarning");
       setIsAmdWarningDismissed(dismissed);
       if (!dismissed) {
@@ -141,8 +180,6 @@ export default function WelcomeWindow({ tabId }: { tabId: string }) {
         }
       }
     })();
-
-    randomizeSlogan();
 
     const abortController = import.meta.env.LR_API_BASE_URL ? new AbortController() : null;
     if (import.meta.env.LR_API_BASE_URL && abortController) {
@@ -169,7 +206,7 @@ export default function WelcomeWindow({ tabId }: { tabId: string }) {
     return () => {
       abortController?.abort();
       // 点击外部 / Escape 等路径关闭时也要清掉标记，避免下次 open 误判
-      welcomeTabIds.delete(tabId);
+      if (tabId) welcomeTabIds.delete(tabId);
     };
   }, [tabId]);
 
@@ -185,13 +222,21 @@ export default function WelcomeWindow({ tabId }: { tabId: string }) {
   };
 
   async function refresh() {
-    setIsLoading(true);
     await RecentFileManager.sortTimeRecentFiles();
-    setRecentFiles(await RecentFileManager.getRecentFiles());
-    setIsLoading(false);
+    const files = await RecentFileManager.getRecentFiles();
+    setRecentFiles((prev) => {
+      if (
+        prev.length === files.length &&
+        prev.every((item, idx) => item.uri.toString() === files[idx]?.uri.toString() && item.time === files[idx]?.time)
+      ) {
+        return prev;
+      }
+      return files;
+    });
   }
 
   async function closeSelf() {
+    if (!tabId) return;
     await TabWorkspace.close(tabId);
     welcomeTabIds.delete(tabId);
   }
@@ -218,19 +263,21 @@ export default function WelcomeWindow({ tabId }: { tabId: string }) {
   }
 
   return (
-    <div className="flex h-full w-full overflow-auto p-4">
+    <div data-pg-welcome-view="" className="flex h-full w-full overflow-auto p-4">
       <div className="m-auto flex w-full max-w-3xl flex-col gap-6 sm:gap-8">
         <div className="flex flex-col sm:gap-2">
           <div className="flex items-center gap-2">
             <span className="text-2xl sm:text-3xl">{t("title")}</span>
-            <a
-              href="https://graphif.dev/docs/app/misc/history"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="border-card-foreground/30 hover:border-primary/90 hidden cursor-pointer border-2 opacity-50 sm:inline sm:rounded-lg sm:px-2 sm:py-1 md:text-lg"
-            >
-              {appVersion}
-            </a>
+            {appVersion && (
+              <a
+                href="https://graphif.dev/docs/app/misc/history"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="border-card-foreground/30 hover:border-primary/90 hidden cursor-pointer border-2 opacity-50 sm:inline sm:rounded-lg sm:px-2 sm:py-1 md:text-lg"
+              >
+                {appVersion}
+              </a>
+            )}
           </div>
           <div
             className="relative hidden text-xs opacity-50 sm:block"

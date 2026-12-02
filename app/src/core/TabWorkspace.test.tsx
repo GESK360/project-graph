@@ -343,4 +343,33 @@ describe("TabWorkspace", () => {
     expect(store.get(tabGroupRootAtom)).toBeNull();
     expect(store.get(activeTabAtom)).toBeUndefined();
   });
+
+  it("keeps new docked tabs out of the workspace sidebar group when no main group exists", async () => {
+    const sidebar = TabWorkspace.open(new TestTab({}));
+    dockWorkspacePanel(sidebar.id);
+
+    const editor = TabWorkspace.open(new TestTab({}));
+    const rootAfterOpen = store.get(tabGroupRootAtom);
+    expect(findTabGroupByTabId(rootAfterOpen, sidebar.id)?.tabIds).toEqual([sidebar.id]);
+    expect(findTabGroupByTabId(rootAfterOpen, editor.id)?.id).not.toBe(FIXED_SIDE_GROUP_IDS.workspace);
+
+    await TabWorkspace.close(editor.id, { animate: false });
+    expect(store.get(activeResourceTabAtom)).toBeUndefined();
+
+    const synced = new TestTab({});
+    store.set(tabsAtom, [...store.get(tabsAtom), synced]);
+    TabWorkspace.synchronizeGroups();
+    const rootAfterSync = store.get(tabGroupRootAtom);
+    expect(findTabGroupByTabId(rootAfterSync, sidebar.id)?.tabIds).toEqual([sidebar.id]);
+    expect(findTabGroupByTabId(rootAfterSync, synced.id)?.id).not.toBe(FIXED_SIDE_GROUP_IDS.workspace);
+
+    const floating = new TestTab({});
+    floating.layout = "floating";
+    TabWorkspace.open(floating);
+    await TabWorkspace.close(synced.id, { animate: false });
+    expect(TabWorkspace.dock(floating.id)).toBe(true);
+    const rootAfterDock = store.get(tabGroupRootAtom);
+    expect(findTabGroupByTabId(rootAfterDock, sidebar.id)?.tabIds).toEqual([sidebar.id]);
+    expect(findTabGroupByTabId(rootAfterDock, floating.id)?.id).not.toBe(FIXED_SIDE_GROUP_IDS.workspace);
+  });
 });

@@ -17,6 +17,7 @@ import { TabWorkspace } from "@/core/TabWorkspace";
 import {
   activeResourceTabAtom,
   activeTabAtom,
+  appStartupReadyAtom,
   type AuthUser,
   currentUserAtom,
   isAuthLoadingAtom,
@@ -225,6 +226,7 @@ async function setupStandbyWindowLifecycle() {
     }
 
     void reopenWorkspacePanel();
+    store.set(appStartupReadyAtom, true);
     const pendingWindowEvents = await invoke<PendingWindowEvents>("activate_window_routing");
     await consumePendingWindowEvents(pendingWindowEvents);
   });
@@ -367,11 +369,11 @@ async function reopenWorkspacePanel() {
   WorkspaceWindow.open();
 }
 
-/** 无外部文件时创建空草稿（仅首次启动主窗口创建工作空间临时草稿，副窗口使用内存草稿） */
+/** 无外部文件时创建空草稿（仅首次启动主窗口按设置创建或复用工作空间临时草稿，副窗口使用内存草稿） */
 async function ensureStartupDraftAndWelcome(isMainWindow: boolean) {
   if (store.get(tabsAtom).length > 0) return;
   if (isMainWindow) {
-    await onNewDraft({ pinFirst: true, silent: true });
+    await onNewDraft({ pinFirst: true, silent: true, respectSchedule: true });
     if (Settings.showWelcomeOnStartup) {
       WelcomeWindow.open();
     }
@@ -425,6 +427,7 @@ async function bootstrap() {
       });
     }
     AutoSaveOnSwitch.install();
+    store.set(appStartupReadyAtom, false);
     await renderApp(isCliMode, isCliDesktopAcceptance, isStandbyBoot && !isCliMode && !isCliDesktopAcceptance);
     appRendered = true;
     if (isCliDesktopAcceptance) {
@@ -441,16 +444,20 @@ async function bootstrap() {
       return;
     }
 
-    await loadStartFile(isMainWindow);
-    if (!isCliMode) {
-      await ensureStartupDraftAndWelcome(isMainWindow);
-      await reopenWorkspacePanel();
-      // 主窗口空闲后在后台静默预热 1 个隐藏窗口，使后续「新窗口」点击耗时 < 20ms
-      if (isMainWindow && !isWeb && isDesktop && isTauri()) {
-        setTimeout(() => {
-          void invoke("ensure_standby_window").catch(() => {});
-        }, 1200);
+    try {
+      await loadStartFile(isMainWindow);
+      if (!isCliMode) {
+        await ensureStartupDraftAndWelcome(isMainWindow);
+        await reopenWorkspacePanel();
+        // 主窗口空闲后在后台静默预热 1 个隐藏窗口，使后续「新窗口」点击耗时 < 20ms
+        if (isMainWindow && !isWeb && isDesktop && isTauri()) {
+          setTimeout(() => {
+            void invoke("ensure_standby_window").catch(() => {});
+          }, 1200);
+        }
       }
+    } finally {
+      store.set(appStartupReadyAtom, true);
     }
     if (isCliMode) {
       try {

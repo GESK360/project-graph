@@ -339,8 +339,11 @@ export const categories = {
     workspace: [
       "activeWorkspaceRoot",
       "workspaceTempDraftFolder",
+      "workspaceTempDraftCreateSchedule",
       "workspaceTempDraftNamePrefix",
       "workspaceTempDraftDateFormat",
+      "workspaceTempDraftShowPeriodRange",
+      "workspaceTempDraftCompactRange",
       "autoSaveOnSwitch",
       "workspaceVersionHistory",
       "workspaceTreeOpacity",

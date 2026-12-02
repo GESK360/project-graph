@@ -1031,6 +1031,16 @@ settings:
     description: |
       Relative folder inside the workspace where startup temporary drafts are stored.
       Moving or renaming this folder in the file tree updates this setting automatically.
+  workspaceTempDraftCreateSchedule:
+    title: Temporary Draft Creation Schedule
+    description: |
+      Control when startup temporary drafts are created:
+      create on every launch, or reuse an existing .prg file created within the current day, week, or month in the draft folder.
+    options:
+      everyLaunch: On every launch
+      daily: Daily (once per day)
+      weekly: Weekly (once per week)
+      monthly: Monthly (once per month)
   workspaceTempDraftNamePrefix:
     title: Temporary Draft Name Prefix / Template
     description: |
@@ -1039,6 +1049,14 @@ settings:
     title: Temporary Draft Date Format
     description: |
       Date format appended to temporary draft names. Supports YYYY, YY, MM, M, DD, D, HH, mm, ss (leave empty to omit date).
+  workspaceTempDraftShowPeriodRange:
+    title: Show Duration Range for Weekly / Monthly
+    description: |
+      When the schedule is set to Weekly or Monthly, append the period's start-to-end date range to new draft names (e.g. yyyy-12 01-31).
+  workspaceTempDraftCompactRange:
+    title: Compact Duration Range
+    description: |
+      Abbreviate shared year/month in period ranges (e.g. 2026-12 7-13) while keeping cross-month or cross-year prefixes (e.g. 2026-12-28 - 2027-1-3). Turn off for full start and end dates.
   clearHistoryWhenManualSave:
     title: Clear History When Manually Saving
     description: |

@@ -801,7 +801,9 @@ export default function WorkspaceWindow() {
       },
       dragOver: (target: WorkspaceDropTarget | null) => {
         // dragover 每秒触发几十次，同一落点不要重复 setState
-        const key = target ? `${target.type}:${"path" in target ? target.path : ""}` : "";
+        const key = target
+          ? `${target.type}:${"path" in target ? target.path : ""}:${"depth" in target && target.depth !== undefined ? target.depth : ""}`
+          : "";
         if (dragOverKeyRef.current === key) return;
         dragOverKeyRef.current = key;
         setDropTarget(target);

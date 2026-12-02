@@ -1206,12 +1206,27 @@ settings:
   workspaceTempDraftFolder:
     title: Folder Penyimpanan Draf Sementara
     description: Folder relatif di ruang kerja untuk menyimpan draf sementara saat mulai. Diperbarui otomatis saat folder dipindah atau diganti namanya di pohon file.
+  workspaceTempDraftCreateSchedule:
+    title: Jadwal Pembuatan Draf Sementara
+    description: |
+      Atur kapan draf sementara saat mulai dibuat: buat setiap kali aplikasi dibuka, atau buka ulang file .prg yang sudah dibuat pada hari, minggu, atau bulan berjalan di folder draf.
+    options:
+      everyLaunch: Buat setiap kali dibuka
+      daily: Harian (sekali sehari)
+      weekly: Mingguan (sekali seminggu)
+      monthly: Bulanan (sekali sebulan)
   workspaceTempDraftNamePrefix:
     title: Awalan / Templat Nama Draf Sementara
     description: Awalan nama bawaan draf sementara baru. Mendukung placeholder {date} (ditambahkan di akhir jika tidak ditulis).
   workspaceTempDraftDateFormat:
     title: Format Tanggal Draf Sementara
     description: Format tanggal pada nama draf sementara. Mendukung YYYY, YY, MM, M, DD, D, HH, mm, ss (kosongkan untuk tanpa tanggal).
+  workspaceTempDraftShowPeriodRange:
+    title: Tandai Rentang Durasi untuk Mingguan / Bulanan
+    description: Saat jadwal diatur ke Mingguan atau Bulanan, sertakan rentang tanggal periode pada nama halaman baru (mis. yyyy-12 01-31).
+  workspaceTempDraftCompactRange:
+    title: Tampilan Ringkas Rentang Durasi
+    description: Singkat tahun/bulan yang sama pada rentang periode (mis. 2026-12 7-13) sambil mempertahankan tahun atau bulan lintas batas (mis. 2026-12-28 - 2027-1-3). Matikan untuk menampilkan tanggal lengkap.
   clearHistoryWhenManualSave:
     title: Bersihkan Riwayat Otomatis Saat Simpan Manual dengan Pintasan
     description: |

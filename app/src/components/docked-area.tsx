@@ -1,22 +1,31 @@
 import { ProjectTabs } from "@/ProjectTabs";
 import { Project, ProjectState } from "@/core/Project";
-import { Tab } from "@/core/Tab";
-import { FIXED_SIDE_GROUP_IDS, TabGroupNode } from "@/core/TabGroup";
+import { isResourceTab, Tab } from "@/core/Tab";
+import {
+  attachMainGroupToRoot,
+  createTabGroup,
+  FIXED_SIDE_GROUP_IDS,
+  hasMainTabGroup,
+  TabGroupNode,
+} from "@/core/TabGroup";
 import { TabWorkspace } from "@/core/TabWorkspace";
 import {
   activeDockedTabAtom,
   activeResourceTabAtom,
   activeTabAtom,
+  appStartupReadyAtom,
   stageTableOpenAtom,
   store,
   tabDropTargetAtom,
   tabGroupRootAtom,
   tabsAtom,
+  workspaceReopeningAtom,
 } from "@/state";
+import WelcomeWindow from "@/sub/WelcomeWindow";
 import { cn } from "@/utils/cn";
 import { useAtom, useAtomValue } from "jotai";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import StageTablePanel from "./stage-table-panel";
 import { Button } from "./ui/button";
@@ -31,6 +40,9 @@ const STAGE_TABLE_WIDTH_KEY = "stage-table:sidebar-width";
 const DEFAULT_STAGE_TABLE_WIDTH = 480;
 const MIN_STAGE_TABLE_WIDTH = 320;
 const MAX_STAGE_TABLE_WIDTH = 960;
+
+const EMPTY_MAIN_GROUP_ID = "pg-empty-main-welcome";
+const EMPTY_MAIN_SPLIT_ID = "pg-empty-main-split";
 
 function clampWorkspaceWidth(width: number) {
   return Math.max(MIN_WORKSPACE_WIDTH, Math.min(MAX_WORKSPACE_WIDTH, Math.round(width)));
@@ -229,6 +241,8 @@ export default function DockedArea({
   const tabs = useAtomValue(tabsAtom);
   const activeResourceTab = useAtomValue(activeResourceTabAtom);
   const activeDockedTab = useAtomValue(activeDockedTabAtom);
+  const startupReady = useAtomValue(appStartupReadyAtom);
+  const workspaceReopening = useAtomValue(workspaceReopeningAtom);
   const [stageTableOpen, setStageTableOpen] = useAtom(stageTableOpenAtom);
   const containerRef = useRef<HTMLDivElement>(null);
   const stageTableDragRef = useRef<{ id: number; startX: number; width: number; hostWidth: number } | null>(null);
@@ -241,9 +255,17 @@ export default function DockedArea({
     return Number.isFinite(saved) && saved > 0 ? clampStageTableWidth(saved) : DEFAULT_STAGE_TABLE_WIDTH;
   });
 
-  const activeProject = activeResourceTab instanceof Project ? activeResourceTab : undefined;
+  const activeProject =
+    activeResourceTab instanceof Project && !activeResourceTab.closing ? activeResourceTab : undefined;
   const isWorkspaceTableFocused = Boolean(activeDockedTab && "isWorkspaceTableTab" in activeDockedTab);
   const showStageTable = Boolean(activeProject && stageTableOpen && !isClassroomMode && !isWorkspaceTableFocused);
+  const hasMainGroup = hasMainTabGroup(root);
+  const hasOpenPageTab = tabs.some((tab) => !tab.closing && (isResourceTab(tab) || "isWorkspaceTableTab" in tab));
+  const displayRoot = useMemo(
+    () =>
+      hasMainGroup ? root : attachMainGroupToRoot(root, createTabGroup([], EMPTY_MAIN_GROUP_ID), EMPTY_MAIN_SPLIT_ID),
+    [hasMainGroup, root],
+  );
 
   useEffect(() => {
     localStorage.setItem(WORKSPACE_WIDTH_KEY, String(workspaceWidth));
@@ -280,9 +302,12 @@ export default function DockedArea({
 
   const renderNode = (node: TabGroupNode, atWindowTop = true): React.ReactNode => {
     if (node.type === "split") {
+      const hasWorkspaceChild =
+        node.direction === "horizontal" &&
+        node.children.some((child) => child.type === "group" && child.id === FIXED_SIDE_GROUP_IDS.workspace);
       return (
         <SplitView
-          key={node.id}
+          key={hasWorkspaceChild ? "pg-split-workspace" : node.id}
           node={node}
           workspaceWidth={workspaceWidth}
           resizeWorkspace={(width) => setWorkspaceWidth(clampWorkspaceWidth(width))}
@@ -290,6 +315,26 @@ export default function DockedArea({
             renderNode(child, atWindowTop && (node.direction === "horizontal" || child === node.children[0]))
           }
         />
+      );
+    }
+    if (node.id === EMPTY_MAIN_GROUP_ID) {
+      return (
+        <section
+          key={node.id}
+          data-pg-empty-main-area=""
+          className="bg-background relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
+        >
+          {atWindowTop && (
+            <div
+              aria-hidden="true"
+              className="h-[var(--pg-titlebar-band-h)] shrink-0 cursor-grab active:cursor-grabbing"
+              onMouseDown={onTitleBarMouseDown}
+            />
+          )}
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            {startupReady && !workspaceReopening && !hasOpenPageTab && <WelcomeWindow />}
+          </div>
+        </section>
       );
     }
     const groupTabs = node.tabIds.flatMap((id) => {
@@ -382,7 +427,7 @@ export default function DockedArea({
   return (
     <div ref={containerRef} className="absolute inset-0 flex min-h-0 min-w-0 flex-row overflow-hidden">
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-        {root && renderNode(root)}
+        {displayRoot && renderNode(displayRoot)}
         {activeProject && !isClassroomMode && !isWorkspaceTableFocused && (
           <Tooltip>
             <TooltipTrigger asChild>

@@ -42,6 +42,9 @@ export const activeResourceTabAtom = atom(
   (_get, set, tab: ResourceTab | undefined) => set(lastActiveResourceTabAtom, tab),
 );
 
+export const appStartupReadyAtom = atom(true);
+export const workspaceReopeningAtom = atom(false);
+
 export const isClassroomModeAtom = atom(false);
 export const stageTableOpenAtom = atom(false);
 // export const isPrivacyModeAtom = atom(false);

@@ -4,7 +4,14 @@ import { DocClient } from "@/core/sqlite/DocClient";
 import { onOpenFile, waitForOpeningFiles } from "@/core/service/GlobalMenu";
 import { TabWorkspace } from "@/core/TabWorkspace";
 import { findTabGroupByTabId } from "@/core/TabGroup";
-import { activeResourceTabAtom, activeTabAtom, store, tabGroupRootAtom, tabsAtom } from "@/state";
+import {
+  activeResourceTabAtom,
+  activeTabAtom,
+  store,
+  tabGroupRootAtom,
+  tabsAtom,
+  workspaceReopeningAtom,
+} from "@/state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { URI } from "vscode-uri";
 import { WorkspaceManager, WorkspacePaths } from "./WorkspaceManager";
@@ -14,6 +21,11 @@ const deletingEntries = new Map<string, Promise<void>>();
 const pendingPeerReopens = new Map<string, string[]>();
 let reopeningProjects = 0;
 let crossWindowListenersInstalled = false;
+
+function setReopeningProjects(count: number) {
+  reopeningProjects = Math.max(0, count);
+  store.set(workspaceReopeningAtom, reopeningProjects > 0);
+}
 
 interface WorkspaceCoordRequest {
   requestId: string;
@@ -48,7 +60,7 @@ export async function installWorkspaceCrossWindowListeners(): Promise<void> {
         const nested = reopening.map((project) => relativePart(source, project.uri.fsPath));
         if (nested.length > 0) {
           pendingPeerReopens.set(source, nested);
-          reopeningProjects += 1;
+          setReopeningProjects(reopeningProjects + 1);
         }
         await Promise.all(reopening.map((project) => saveIfNeeded(project)));
         await Promise.all(opened.map((project) => TabWorkspace.close(project.id, { animate: false })));
@@ -57,7 +69,7 @@ export async function installWorkspaceCrossWindowListeners(): Promise<void> {
         const nested = reopening.map((project) => relativePart(source, project.uri.fsPath));
         if (nested.length > 0) {
           pendingPeerReopens.set(source, nested);
-          reopeningProjects += 1;
+          setReopeningProjects(reopeningProjects + 1);
         }
         await Promise.all(opened.map((project) => TabWorkspace.close(project.id)));
       }
@@ -80,7 +92,7 @@ export async function installWorkspaceCrossWindowListeners(): Promise<void> {
           await openWorkspacePage(part ? WorkspacePaths.join(target, part) : target);
         }
       } finally {
-        reopeningProjects = Math.max(0, reopeningProjects - 1);
+        setReopeningProjects(reopeningProjects - 1);
       }
     } else if (msg.type === "path-change-aborted") {
       const source = WorkspacePaths.normalize(msg.sourcePath);
@@ -92,12 +104,12 @@ export async function installWorkspaceCrossWindowListeners(): Promise<void> {
           await openWorkspacePage(part ? WorkspacePaths.join(source, part) : source);
         }
       } finally {
-        reopeningProjects = Math.max(0, reopeningProjects - 1);
+        setReopeningProjects(reopeningProjects - 1);
       }
     } else if (msg.type === "path-deleted") {
       const source = WorkspacePaths.normalize(msg.sourcePath);
       if (pendingPeerReopens.delete(source)) {
-        reopeningProjects = Math.max(0, reopeningProjects - 1);
+        setReopeningProjects(reopeningProjects - 1);
       }
     } else if (msg.type === "reload-page") {
       const opened = findOpenProject(msg.path);
@@ -208,7 +220,7 @@ async function withPathChange(path: string, change: (source: string) => Promise<
       index: group ? group.tabIds.indexOf(project.id) : -1,
     };
   });
-  if (reopening.length) reopeningProjects += 1;
+  if (reopening.length) setReopeningProjects(reopeningProjects + 1);
   let peerCoordinationStarted = false;
   try {
     if (crossWindowListenersInstalled && isTauri()) {
@@ -262,7 +274,7 @@ async function withPathChange(path: string, change: (source: string) => Promise<
     }
     throw error;
   } finally {
-    if (reopening.length) reopeningProjects -= 1;
+    if (reopening.length) setReopeningProjects(reopeningProjects - 1);
   }
 }
 

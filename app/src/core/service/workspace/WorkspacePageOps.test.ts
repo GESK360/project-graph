@@ -76,6 +76,7 @@ vi.mock("@/state", async () => {
     tabGroupRootAtom: atom(null),
     activeTabAtom: atom(undefined),
     activeResourceTabAtom: atom(undefined),
+    workspaceReopeningAtom: atom(false),
     store: createStore(),
   };
 });
@@ -398,5 +399,91 @@ it("protects temp draft folder from deletion and syncs Settings.workspaceTempDra
   } finally {
     Settings.activeWorkspaceRoot = previousRoot;
     Settings.workspaceTempDraftFolder = previousFolder;
+  }
+});
+
+it("reuses or creates startup temp drafts based on schedule and file birthtime", async () => {
+  const root = "c:/workspace";
+  const tempDir = `${root}/临时草稿`;
+  const previous = {
+    root: Settings.activeWorkspaceRoot,
+    folder: Settings.workspaceTempDraftFolder,
+    schedule: Settings.workspaceTempDraftCreateSchedule,
+    prefix: Settings.workspaceTempDraftNamePrefix,
+    dateFormat: Settings.workspaceTempDraftDateFormat,
+    showRange: Settings.workspaceTempDraftShowPeriodRange,
+    compactRange: Settings.workspaceTempDraftCompactRange,
+  };
+  Settings.activeWorkspaceRoot = root;
+  Settings.workspaceTempDraftFolder = "临时草稿";
+  Settings.workspaceTempDraftNamePrefix = "临时草稿";
+  Settings.workspaceTempDraftDateFormat = "YYYY-M-D";
+  Settings.workspaceTempDraftShowPeriodRange = true;
+  Settings.workspaceTempDraftCompactRange = true;
+
+  const dec8 = new Date(2026, 11, 8, 12, 0, 0);
+  const olderInWeek = `${tempDir}/old.prg`;
+  const newerInWeek = `${tempDir}/newer.prg`;
+  const createSpy = vi.spyOn(WorkspaceManager, "createTempDraftPage").mockResolvedValue(`${tempDir}/created.prg`);
+  vi.mocked(exists).mockResolvedValue(true);
+  vi.mocked(readDir).mockResolvedValue([
+    { name: "old.prg", isDirectory: false, isFile: true, isSymlink: false },
+    { name: "newer.prg", isDirectory: false, isFile: true, isSymlink: false },
+    { name: "nov.prg", isDirectory: false, isFile: true, isSymlink: false },
+    { name: "subdir", isDirectory: true, isFile: false, isSymlink: false },
+  ]);
+  vi.mocked(stat).mockImplementation(async (p) => {
+    const s = String(p);
+    if (s === olderInWeek)
+      return { birthtime: new Date(2026, 11, 7, 9, 0, 0), mtime: new Date(2026, 11, 7, 9, 0, 0) } as any;
+    if (s === newerInWeek)
+      return { birthtime: new Date(2026, 11, 8, 8, 0, 0), mtime: new Date(2026, 11, 8, 8, 0, 0) } as any;
+    return { birthtime: new Date(2026, 10, 29, 10, 0, 0), mtime: new Date(2026, 10, 29, 10, 0, 0) } as any;
+  });
+
+  try {
+    Settings.workspaceTempDraftCreateSchedule = "everyLaunch";
+    await expect(WorkspaceManager.resolveOrCreateStartupTempDraftPage(dec8)).resolves.toEqual({
+      path: `${tempDir}/created.prg`,
+      created: true,
+    });
+    expect(createSpy).toHaveBeenCalledTimes(1);
+
+    Settings.workspaceTempDraftCreateSchedule = "weekly";
+    await expect(WorkspaceManager.resolveOrCreateStartupTempDraftPage(dec8)).resolves.toEqual({
+      path: newerInWeek,
+      created: false,
+    });
+    expect(createSpy).toHaveBeenCalledTimes(1);
+
+    Settings.workspaceTempDraftCreateSchedule = "daily";
+    await expect(WorkspaceManager.resolveOrCreateStartupTempDraftPage(dec8)).resolves.toEqual({
+      path: newerInWeek,
+      created: false,
+    });
+
+    const dec9 = new Date(2026, 11, 9, 12, 0, 0);
+    await expect(WorkspaceManager.resolveOrCreateStartupTempDraftPage(dec9)).resolves.toEqual({
+      path: `${tempDir}/created.prg`,
+      created: true,
+    });
+    expect(createSpy).toHaveBeenCalledTimes(2);
+
+    Settings.workspaceTempDraftCreateSchedule = "monthly";
+    vi.mocked(readDir).mockResolvedValue([{ name: "nov.prg", isDirectory: false, isFile: true, isSymlink: false }]);
+    await expect(WorkspaceManager.resolveOrCreateStartupTempDraftPage(dec8)).resolves.toEqual({
+      path: `${tempDir}/created.prg`,
+      created: true,
+    });
+    expect(createSpy).toHaveBeenCalledTimes(3);
+  } finally {
+    createSpy.mockRestore();
+    Settings.activeWorkspaceRoot = previous.root;
+    Settings.workspaceTempDraftFolder = previous.folder;
+    Settings.workspaceTempDraftCreateSchedule = previous.schedule;
+    Settings.workspaceTempDraftNamePrefix = previous.prefix;
+    Settings.workspaceTempDraftDateFormat = previous.dateFormat;
+    Settings.workspaceTempDraftShowPeriodRange = previous.showRange;
+    Settings.workspaceTempDraftCompactRange = previous.compactRange;
   }
 });

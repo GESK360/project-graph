@@ -22,6 +22,32 @@ export function isFixedSideGroupId(id: string): boolean {
   return id in FIXED_GROUP_LAYOUT;
 }
 
+export function hasMainTabGroup(root: TabGroupNode | null): boolean {
+  return getTabGroups(root).some((group) => !isFixedSideGroupId(group.id));
+}
+
+/** 将主编辑组按现有固定侧栏位置拆回合理位置（workspace/left 在左，right 在右） */
+export function attachMainGroupToRoot(root: TabGroupNode | null, mainGroup: TabGroup, splitId?: string): TabGroupNode {
+  if (!root) return mainGroup;
+  const rightGroup = findTabGroup(root, FIXED_SIDE_GROUP_IDS.right);
+  if (rightGroup) {
+    const ratio = FIXED_GROUP_LAYOUT[FIXED_SIDE_GROUP_IDS.right].ratio;
+    return splitTabGroup(root, rightGroup.id, mainGroup, "left", splitId, [100 - ratio, ratio]) ?? mainGroup;
+  }
+  const leftSideId = findTabGroup(root, FIXED_SIDE_GROUP_IDS.left)
+    ? FIXED_SIDE_GROUP_IDS.left
+    : findTabGroup(root, FIXED_SIDE_GROUP_IDS.workspace)
+      ? FIXED_SIDE_GROUP_IDS.workspace
+      : undefined;
+  if (leftSideId) {
+    const ratio = FIXED_GROUP_LAYOUT[leftSideId].ratio;
+    return splitTabGroup(root, leftSideId, mainGroup, "right", splitId, [ratio, 100 - ratio]) ?? mainGroup;
+  }
+  const firstGroup = getTabGroups(root)[0];
+  if (!firstGroup) return mainGroup;
+  return splitTabGroup(root, firstGroup.id, mainGroup, "right", splitId) ?? mainGroup;
+}
+
 export interface TabGroup {
   id: string;
   type: "group";

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createTabGroup, FIXED_SIDE_GROUP_IDS, removeTabFromGroups, splitTabGroup } from "@/core/TabGroup";
-import { store, tabGroupRootAtom } from "@/state";
+import { store, tabGroupRootAtom, tabsAtom } from "@/state";
 import { Provider } from "jotai";
 import React from "react";
 import { createPortal } from "react-dom";
@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("@/core/Project", () => ({ Project: class {}, ProjectState: {} }));
 vi.mock("@/core/Tab", () => ({ isResourceTab: () => false }));
 vi.mock("@/core/TabWorkspace", () => ({ TabWorkspace: {} }));
+vi.mock("@/sub/WelcomeWindow", () => ({ default: () => <div data-pg-welcome-view="" /> }));
 vi.mock("@/utils/platform", () => ({ isMac: false }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@/ProjectTabs", () => ({
@@ -171,4 +172,34 @@ it("keeps the dragged workspace width at different window sizes and restores it 
   );
   await React.act(async () => store.set(tabGroupRootAtom, tree));
   expect(workspace()!.parentElement!.style.flex).toBe("0 0 340px");
+});
+
+it("keeps the workspace sidebar pinned at its width and renders WelcomeWindow without remounting sidebar", async () => {
+  const id = FIXED_SIDE_GROUP_IDS.workspace;
+  const fullTree = splitTabGroup(createTabGroup(["canvas"], "main"), "main", createTabGroup(["tree"], id), "left");
+  const sidebarOnlyTree = removeTabFromGroups(fullTree, "canvas").root;
+  store.set(tabGroupRootAtom, fullTree);
+  groupRects[id] = new DOMRect(0, 0, 260, 600);
+  groupRects.main = new DOMRect(260, 0, 740, 600);
+  await render();
+
+  const workspaceBefore = container.querySelector<HTMLElement>(`[data-pg-tab-group-id="${id}"]`)!;
+
+  await React.act(async () => store.set(tabGroupRootAtom, sidebarOnlyTree));
+  const workspaceAfter = container.querySelector<HTMLElement>(`[data-pg-tab-group-id="${id}"]`)!;
+  const welcomeBefore = container.querySelector("[data-pg-welcome-view]");
+  expect(workspaceAfter).toBe(workspaceBefore);
+  expect(workspaceAfter.parentElement!.style.flex).toBe("0 0 260px");
+  expect(container.querySelector("[data-pg-empty-main-area]")).not.toBeNull();
+  expect(welcomeBefore).not.toBeNull();
+
+  // 后续 tabsAtom 变化（如动画结束移除关闭 tab）时，欢迎页与工作空间侧栏都不应重建
+  await React.act(async () => store.set(tabsAtom, []));
+  expect(container.querySelector("[data-pg-welcome-view]")).toBe(welcomeBefore);
+  expect(container.querySelector<HTMLElement>(`[data-pg-tab-group-id="${id}"]`)).toBe(workspaceBefore);
+
+  await React.act(async () => store.set(tabGroupRootAtom, fullTree));
+  expect(container.querySelector("[data-pg-empty-main-area]")).toBeNull();
+  expect(container.querySelector("[data-pg-welcome-view]")).toBeNull();
+  expect(container.querySelector<HTMLElement>(`[data-pg-tab-group-id="${id}"]`)).toBe(workspaceBefore);
 });

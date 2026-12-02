@@ -150,8 +150,13 @@ export const settingsSchema = z.object({
   workspaceRoots: z.array(z.string()).default([]),
   activeWorkspaceRoot: z.string().default(""),
   workspaceTempDraftFolder: z.string().default("临时草稿"),
+  workspaceTempDraftCreateSchedule: z
+    .union([z.literal("everyLaunch"), z.literal("daily"), z.literal("weekly"), z.literal("monthly")])
+    .default("everyLaunch"),
   workspaceTempDraftNamePrefix: z.string().default("临时草稿"),
   workspaceTempDraftDateFormat: z.string().default("YYYY-MM-DD"),
+  workspaceTempDraftShowPeriodRange: z.boolean().default(true),
+  workspaceTempDraftCompactRange: z.boolean().default(true),
   workspaceVersionHistory: z.boolean().default(true),
   workspaceTreeOpacity: z.number().min(0).max(1).default(1),
   workspaceRenameOnDoubleClick: z.boolean().default(true),

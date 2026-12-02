@@ -46,8 +46,8 @@ export type WorkspaceDirNode = Extract<WorkspaceNode, { kind: "dir" }>;
 /** drop = 放进该目录（目录行中段）；before/after = 排到该行前/后；root = 排到根末尾 */
 export type WorkspaceDropTarget =
   | { type: "drop"; path: string }
-  | { type: "before"; path: string; dirPath: string; beforeFileName?: string }
-  | { type: "after"; path: string; dirPath: string; beforeFileName?: string }
+  | { type: "before"; path: string; dirPath: string; beforeFileName?: string; depth?: number }
+  | { type: "after"; path: string; dirPath: string; beforeFileName?: string; depth?: number }
   | { type: "root" };
 
 export interface WorkspaceRowClick {
@@ -172,18 +172,46 @@ function isCutPath(clipboard: WorkspaceClipboard | null, path: string) {
   return clipboard?.mode === "cut" && clipboard.paths.some((item) => isSameWorkspacePath(item, path));
 }
 
-/** 落点指示：目录行中段整行高亮表示"放进去"，上下段画边线表示"排到前/后" */
+/** 落点指示：目录行中段整行高亮表示"放进去" */
 function rowDropClass(dropTarget: WorkspaceDropTarget | null, path: string) {
   if (!dropTarget) return undefined;
   if (dropTarget.type === "drop" && isSameWorkspacePath(dropTarget.path, path)) {
     return "bg-accent/60 ring-primary ring-1 ring-inset";
   }
-  if ((dropTarget.type === "before" || dropTarget.type === "after") && isSameWorkspacePath(dropTarget.path, path)) {
-    return dropTarget.type === "before"
-      ? "relative before:bg-primary before:absolute before:inset-x-0 before:top-0 before:h-0.5"
-      : "relative after:bg-primary after:absolute after:inset-x-0 after:bottom-0 after:h-0.5";
-  }
   return undefined;
+}
+
+/** 根据目标层级缩进渲染绿色落点预览线，提示即将落入的目录层级 */
+function DropIndicatorLine({
+  dropTarget,
+  rowPath,
+  depth,
+}: {
+  dropTarget: WorkspaceDropTarget | null;
+  rowPath: string;
+  depth: number;
+}) {
+  if (
+    !dropTarget ||
+    (dropTarget.type !== "before" && dropTarget.type !== "after") ||
+    !isSameWorkspacePath(dropTarget.path, rowPath)
+  ) {
+    return null;
+  }
+  const targetDepth = dropTarget.depth ?? depth;
+  const left = 4 + targetDepth * INDENT;
+  return (
+    <span
+      aria-hidden="true"
+      data-pg-workspace-drop-line={dropTarget.type}
+      data-pg-workspace-drop-depth={targetDepth}
+      className={cn(
+        "bg-primary before:bg-primary pointer-events-none absolute right-0 z-10 h-0.5 rounded-full before:absolute before:top-1/2 before:-left-1 before:size-1.5 before:-translate-y-1/2 before:rounded-full",
+        dropTarget.type === "before" ? "top-0" : "bottom-0",
+      )}
+      style={{ left }}
+    />
+  );
 }
 
 /**
@@ -202,7 +230,13 @@ function dropTargetAtPoint(x: number, y: number, rows: WorkspaceFlatRow[]): Work
     return { type: "drop", path: row.node.path };
   }
   if (ratio < 0.5) {
-    return { type: "before", path: row.node.path, dirPath: row.dirPath, beforeFileName: fileNameOf(row.node) };
+    return {
+      type: "before",
+      path: row.node.path,
+      dirPath: row.dirPath,
+      beforeFileName: fileNameOf(row.node),
+      depth: row.depth,
+    };
   }
   const next = row.siblings[row.indexInSiblings + 1];
   return {
@@ -210,6 +244,7 @@ function dropTargetAtPoint(x: number, y: number, rows: WorkspaceFlatRow[]): Work
     path: row.node.path,
     dirPath: row.dirPath,
     beforeFileName: next ? fileNameOf(next) : undefined,
+    depth: row.depth,
   };
 }
 
@@ -631,6 +666,7 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
           }}
         >
           <IndentGuides depth={row.depth} />
+          <DropIndicatorLine dropTarget={state.dropTarget} rowPath={node.path} depth={row.depth} />
           <FolderToggleIcon
             collapsed={collapsed}
             iconRef={folderIconRef}
@@ -732,6 +768,7 @@ function PageRow({ row, actions, drag, ...state }: TreeState & RowProps) {
           }}
         >
           <IndentGuides depth={row.depth} />
+          <DropIndicatorLine dropTarget={state.dropTarget} rowPath={node.path} depth={row.depth} />
           <FileText className={cn("size-3.5 shrink-0", isActive ? "text-foreground" : "text-muted-foreground")} />
           <span className="truncate">{node.name}</span>
           {childrenDir && (

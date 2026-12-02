@@ -11,12 +11,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Project, ProjectState } from "@/core/Project";
 import { isResourceTab, setOsWindowMoving, Tab } from "@/core/Tab";
 import { TabWorkspace } from "@/core/TabWorkspace";
-import { GlobalMenu, onNewDraft, onNewWindow } from "@/core/service/GlobalMenu";
+import { GlobalMenu, onNewWindow } from "@/core/service/GlobalMenu";
 import { flushSettingsLoadErrors, Settings } from "@/core/service/Settings";
 import { Telemetry } from "@/core/service/Telemetry";
 import { Themes } from "@/core/service/Themes";
 import { globalShortcutManager } from "@/core/service/controlService/shortcutKeysEngine/GlobalShortcutManager";
-import { isReopeningWorkspaceProject } from "@/core/service/workspace/WorkspacePageOps";
 import {
   activeResourceTabAtom,
   activeTabAtom,
@@ -28,7 +27,6 @@ import {
   store,
   tabsAtom,
 } from "@/state";
-import WelcomeWindow from "@/sub/WelcomeWindow";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -274,22 +272,6 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
       );
     }
   }, [tabs, tabLimitEnabled, tabLimit, tabLimitIncludesPinned]);
-
-  // 关掉最后一个 Project 后：再创建空草稿并弹出欢迎窗（启动时无 Project 由 main 处理，这里只响应 true→false）
-  const previousHadProjectRef = useRef(tabs.some((tab) => tab instanceof Project && !tab.closing));
-  useEffect(() => {
-    const hasOpenProject = tabs.some((tab) => tab instanceof Project && !tab.closing);
-    const previousHadProject = previousHadProjectRef.current;
-    previousHadProjectRef.current = hasOpenProject;
-    if (previousHadProject && !hasOpenProject && !isReopeningWorkspaceProject() && !isWindowClosingRef.current) {
-      void (async () => {
-        await onNewDraft({ inMemoryOnly: true, silent: true });
-        if (Settings.showWelcomeOnStartup) {
-          WelcomeWindow.open();
-        }
-      })();
-    }
-  }, [tabs]);
 
   useEffect(() => {
     let unlisten1: () => void;
@@ -647,7 +629,9 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
             onClick={() => getCurrentWindow().close()}
           ></div>
         )}
-        {activeResourceTab instanceof Project ? <DropWindowCover project={activeResourceTab} /> : null}
+        {activeResourceTab instanceof Project && !activeResourceTab.closing ? (
+          <DropWindowCover project={activeResourceTab} />
+        ) : null}
 
         <CommandPalette zoomStyle={zoomStyle} />
         <GlobalImageLightbox />

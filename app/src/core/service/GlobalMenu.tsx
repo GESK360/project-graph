@@ -111,9 +111,12 @@ export async function onNewDraft(options?: {
   pinFirst?: boolean;
   inMemoryOnly?: boolean;
   silent?: boolean;
+  respectSchedule?: boolean;
 }): Promise<Project> {
   if (!options?.inMemoryOnly && isTauri() && WorkspaceManager.root && (await exists(WorkspaceManager.root))) {
-    const path = await WorkspaceManager.createTempDraftPage();
+    const path = options?.respectSchedule
+      ? (await WorkspaceManager.resolveOrCreateStartupTempDraftPage()).path
+      : await WorkspaceManager.createTempDraftPage();
     const opened = await onOpenFile(URI.file(path), "新建临时草稿", { silent: options?.silent });
     if (opened) {
       if (options?.pinFirst) {

@@ -1242,6 +1242,16 @@ settings:
     description: |
       啟動時自動新建的臨時草稿在工作空間內的相對存儲目錄。
       在文件樹中移動或重命名該文件夾時，此設置會自動同步更新。
+  workspaceTempDraftCreateSchedule:
+    title: 臨時草稿新建時機
+    description: |
+      控制啟動 Flux Graph 時何時新建臨時草稿：
+      每次打開均新建，或按日 / 按周 / 按月檢查草稿文件夾內是否已有該週期內創建的 .prg 文件（有則直接打開，無則新建）。
+    options:
+      everyLaunch: 每次打開時新建
+      daily: 按日（每天新建一次）
+      weekly: 按周（每週新建一次）
+      monthly: 按月（每月新建一次）
   workspaceTempDraftNamePrefix:
     title: 臨時草稿名稱前綴 / 模板
     description: |
@@ -1250,6 +1260,14 @@ settings:
     title: 臨時草稿日期格式
     description: |
       拼接到臨時草稿名稱中的日期格式，支持 YYYY、YY、MM、M、DD、D、HH、mm、ss（留空則不追加日期）。
+  workspaceTempDraftShowPeriodRange:
+    title: 按周 / 按月標註持續時間
+    description: |
+      當臨時草稿新建時機設為“按周”或“按月”時，在新建頁面名稱中標註該週期的起止日期範圍（如 yyyy-12 01-31）。
+  workspaceTempDraftCompactRange:
+    title: 持續時間簡略顯示
+    description: |
+      開啟後同一月份只保留前綴年月與起止日（如 2026-12 7-13），跨月或跨年時自動補全跨度的年或月（如 2026-12-28 - 2027-1-3）；關閉則始終顯示完整起止日期。
   clearHistoryWhenManualSave:
     title: 使用快捷鍵手動保存時，自動清空歷史記錄
     description: |

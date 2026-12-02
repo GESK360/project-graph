@@ -14,6 +14,7 @@ import { Rectangle } from "@graphif/shapes";
 import { startTransition } from "react";
 import { ComponentTab, ComponentTabOptions, isResourceTab, Tab } from "./Tab";
 import {
+  attachMainGroupToRoot,
   createTabGroup,
   findTabGroup,
   findTabGroupByTabId,
@@ -28,6 +29,7 @@ import {
   updateTabSplitSizes,
   type FixedSideEdge,
   type TabDropEdge,
+  type TabGroup,
   type TabGroupNode,
 } from "./TabGroup";
 
@@ -38,14 +40,19 @@ function maxZIndex() {
   return store.get(tabsAtom).reduce((maximum, tab) => Math.max(maximum, tab.zIndex), 0);
 }
 
+/** 查找可用的主编辑组（永不回退到固定侧栏组，避免新标签挤进文件树/侧栏） */
+function findMainGroup(root: TabGroupNode | null): TabGroup | undefined {
+  const activeGroupId = store.get(activeGroupIdAtom) ?? "";
+  if (activeGroupId && !isFixedSideGroupId(activeGroupId)) {
+    const active = findTabGroup(root, activeGroupId);
+    if (active) return active;
+  }
+  return getTabGroups(root).find((group) => !isFixedSideGroupId(group.id));
+}
+
 /** Prefer the main editor group over fixed side panels when creating a new side split. */
 function preferMainGroup(root: TabGroupNode | null) {
-  const groups = getTabGroups(root);
-  return (
-    groups.find((group) => !isFixedSideGroupId(group.id)) ??
-    groups.find((group) => group.id === store.get(activeGroupIdAtom)) ??
-    groups[0]
-  );
+  return findMainGroup(root) ?? getTabGroups(root)[0];
 }
 
 /**
@@ -187,15 +194,10 @@ export namespace TabWorkspace {
     const knownIds = new Set(getTabGroups(root).flatMap((group) => group.tabIds));
     const missing = dockedTabs.filter((tab) => !knownIds.has(tab.id));
     if (missing.length === 0) return;
-    // 和 open() 保持同一套选取规则：固定侧组不能成为新标签的落点，否则文件树会被工程顶掉
-    const activeGroupId = store.get(activeGroupIdAtom) ?? "";
-    const target =
-      (isFixedSideGroupId(activeGroupId) ? preferMainGroup(root) : findTabGroup(root, activeGroupId)) ??
-      preferMainGroup(root) ??
-      getTabGroups(root)[0];
+    const target = findMainGroup(root);
     if (!target) {
       const group = createTabGroup(missing.map((tab) => tab.id));
-      store.set(tabGroupRootAtom, group);
+      store.set(tabGroupRootAtom, attachMainGroupToRoot(root, group));
       store.set(activeGroupIdAtom, group.id);
       return;
     }
@@ -211,11 +213,7 @@ export namespace TabWorkspace {
       dockToSideGroup(tab.id, splitEdge);
     } else if (tab.layout === "docked") {
       const root = store.get(tabGroupRootAtom);
-      // 当前激活的是固定侧组时，新工程应该进主编辑组；否则工程会替换掉侧栏里的面板
-      const activeGroupId = store.get(activeGroupIdAtom) ?? "";
-      const target =
-        (isFixedSideGroupId(activeGroupId) ? preferMainGroup(root) : findTabGroup(root, activeGroupId)) ??
-        getTabGroups(root)[0];
+      const target = findMainGroup(root);
       if (target) {
         store.set(
           tabGroupRootAtom,
@@ -225,7 +223,7 @@ export namespace TabWorkspace {
         );
       } else {
         const group = createTabGroup([tab.id]);
-        store.set(tabGroupRootAtom, group);
+        store.set(tabGroupRootAtom, attachMainGroupToRoot(root, group));
         store.set(activeGroupIdAtom, group.id);
       }
     }
@@ -302,14 +300,13 @@ export namespace TabWorkspace {
     removeFromGroup(id);
     tab.layout = "docked";
     let root = store.get(tabGroupRootAtom);
-    const activeGroupId = store.get(activeGroupIdAtom) ?? "";
-    const targetGroupId = groupId ?? (isFixedSideGroupId(activeGroupId) ? "" : activeGroupId);
-    const target = findTabGroup(root, targetGroupId) ?? preferMainGroup(root);
+    const explicitTarget = groupId && !isFixedSideGroupId(groupId) ? findTabGroup(root, groupId) : undefined;
+    const target = explicitTarget ?? findMainGroup(root);
     if (target) {
       root = insertTabIntoGroup(root, target.id, id, index);
     } else {
       const group = createTabGroup([id]);
-      root = group;
+      root = attachMainGroupToRoot(root, group);
       store.set(activeGroupIdAtom, group.id);
     }
     store.set(tabGroupRootAtom, root);
@@ -397,6 +394,17 @@ export namespace TabWorkspace {
         if (next) focus(next.id);
       }
     }
+    if (store.get(activeResourceTabAtom) === tab) {
+      const remainingResources = store
+        .get(tabsAtom)
+        .filter(isResourceTab)
+        .filter((candidate) => !candidate.closing);
+      const nextResource = remainingResources.reduce<(typeof remainingResources)[number] | undefined>(
+        (highest, candidate) => (!highest || candidate.zIndex > highest.zIndex ? candidate : highest),
+        undefined,
+      );
+      store.set(activeResourceTabAtom, nextResource);
+    }
     store.set(tabsAtom, [...store.get(tabsAtom)]);
 
     const removeTab = () => {
@@ -409,10 +417,17 @@ export namespace TabWorkspace {
             undefined,
           );
           store.set(activeTabAtom, next);
-          if (next && isResourceTab(next)) store.set(activeResourceTabAtom, next);
         }
-        const docked = firstAvailableDockedTab();
-        if (docked) store.set(activeDockedTabAtom, docked);
+        const currentResource = store.get(activeResourceTabAtom);
+        if (currentResource === tab) {
+          const resourceCandidates = remaining.filter(isResourceTab);
+          const nextResource = resourceCandidates.reduce<(typeof resourceCandidates)[number] | undefined>(
+            (highest, candidate) => (!highest || candidate.zIndex > highest.zIndex ? candidate : highest),
+            undefined,
+          );
+          store.set(activeResourceTabAtom, nextResource);
+        }
+        store.set(activeDockedTabAtom, firstAvailableDockedTab());
       });
     };
     const whenReady = (duration: number) =>

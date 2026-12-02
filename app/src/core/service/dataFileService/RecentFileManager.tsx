@@ -9,6 +9,7 @@ import { URI } from "vscode-uri";
  */
 export namespace RecentFileManager {
   let store: Store;
+  let cachedRecentFiles: RecentFile[] = [];
 
   export type RecentFile = {
     uri: URI;
@@ -18,8 +19,15 @@ export namespace RecentFileManager {
     time: number;
   };
 
+  export function getCachedRecentFiles(): RecentFile[] {
+    return [...cachedRecentFiles];
+  }
+
   export async function init() {
     store = await createStore("recent-files2.json");
+    const files = await getRecentFiles();
+    files.sort((a, b) => b.time - a.time);
+    cachedRecentFiles = files;
   }
 
   /**
@@ -35,6 +43,7 @@ export namespace RecentFileManager {
     }
 
     existingFiles.push(file); // 添加新文件
+    cachedRecentFiles = [...existingFiles].sort((a, b) => b.time - a.time);
 
     await store.set(
       "recentFiles",
@@ -67,6 +76,7 @@ export namespace RecentFileManager {
       "recentFiles",
       existingFiles.map((f) => ({ ...f, uri: f.uri.toString() })),
     ); // 更新存储
+    cachedRecentFiles = [...existingFiles].sort((a, b) => b.time - a.time);
     await store.save();
   }
 
@@ -79,6 +89,7 @@ export namespace RecentFileManager {
     const existingIndex = existingFiles.findIndex((f) => f.uri.toString() === uri.toString());
     if (existingIndex >= 0) {
       existingFiles.splice(existingIndex, 1); // 删除已有记录
+      cachedRecentFiles = [...existingFiles].sort((a, b) => b.time - a.time);
       await store.set(
         "recentFiles",
         existingFiles.map((f) => ({ ...f, uri: f.uri.toString() })),
@@ -93,6 +104,7 @@ export namespace RecentFileManager {
    * 清空所有历史记录
    */
   export async function clearAllRecentFiles() {
+    cachedRecentFiles = [];
     await store.set("recentFiles", []); // 清空列表
     await store.save();
   }
@@ -103,10 +115,12 @@ export namespace RecentFileManager {
   export async function getRecentFiles(): Promise<RecentFile[]> {
     const data = ((await store.get("recentFiles")) as any[]) || [];
     // 恢复为Uri对象
-    return data.map((f) => ({
+    const files = data.map((f) => ({
       ...f,
       uri: typeof f.uri === "string" ? URI.parse(f.uri) : f.uri,
     }));
+    cachedRecentFiles = [...files].sort((a, b) => b.time - a.time);
+    return files;
   }
 
   /**
@@ -135,6 +149,7 @@ export namespace RecentFileManager {
       }
     }
     if (isFileLost) {
+      cachedRecentFiles = [...recentFilesValid].sort((a, b) => b.time - a.time);
       await store.set(
         "recentFiles",
         recentFilesValid.map((f) => ({ ...f, uri: f.uri.toString() })),
@@ -149,6 +164,7 @@ export namespace RecentFileManager {
     const recentFiles = await getRecentFiles();
     // 新的在前面
     recentFiles.sort((a, b) => b.time - a.time);
+    cachedRecentFiles = [...recentFiles];
     await store.set(
       "recentFiles",
       recentFiles.map((f) => ({ ...f, uri: f.uri.toString() })),
@@ -160,6 +176,7 @@ export namespace RecentFileManager {
    * 清空最近打开的文件列表，用户手动清除
    */
   export async function clearRecentFiles() {
+    cachedRecentFiles = [];
     await store.set("recentFiles", []); // 清空列表
     await store.save();
   }
