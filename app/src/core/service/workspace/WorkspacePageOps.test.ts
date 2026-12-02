@@ -47,7 +47,9 @@ vi.mock("@/core/Project", () => ({
 }));
 vi.mock("@/core/Tab", () => ({ isResourceTab: () => true }));
 vi.mock("@/core/TabFactory", () => ({ TabFactory: { create: vi.fn() } }));
-vi.mock("@/core/TabWorkspace", () => ({ TabWorkspace: { close: vi.fn(), focus: vi.fn() } }));
+vi.mock("@/core/TabWorkspace", () => ({
+  TabWorkspace: { close: vi.fn(), focus: vi.fn(), pinFirst: vi.fn(), moveTab: vi.fn() },
+}));
 vi.mock("@/core/service/Settings", () => ({ Settings: {} }));
 vi.mock("@/core/service/Telemetry", () => ({ Telemetry: { event: vi.fn() } }));
 vi.mock("@/core/service/FeatureFlags", () => ({ FeatureFlags: {} }));
@@ -71,6 +73,7 @@ vi.mock("@/state", async () => {
   const { atom, createStore } = await import("jotai");
   return {
     tabsAtom: atom([]),
+    tabGroupRootAtom: atom(null),
     activeTabAtom: atom(undefined),
     activeResourceTabAtom: atom(undefined),
     store: createStore(),
@@ -361,5 +364,39 @@ it("inserts newly created pages and folders right after the anchor page or at th
   } finally {
     Settings.activeWorkspaceRoot = previousRoot;
     Settings.workspaceSortMode = previousSortMode;
+  }
+});
+
+it("protects temp draft folder from deletion and syncs Settings.workspaceTempDraftFolder on rename and move", async () => {
+  const previousRoot = Settings.activeWorkspaceRoot;
+  const previousFolder = Settings.workspaceTempDraftFolder;
+  const root = "c:/workspace";
+  Settings.activeWorkspaceRoot = root;
+  Settings.workspaceTempDraftFolder = "临时草稿";
+
+  vi.mocked(stat).mockResolvedValue({ isDirectory: true } as any);
+  vi.mocked(exists).mockResolvedValue(false);
+  vi.mocked(readDir).mockResolvedValue([]);
+  vi.mocked(rename).mockResolvedValue(undefined);
+
+  try {
+    await expect(WorkspaceManager.deleteFolder(`${root}/临时草稿`)).rejects.toThrow(
+      /临时草稿文件夹不可删除|cannotDeleteTempDraftFolder/,
+    );
+
+    const renamed = await WorkspaceManager.renameFolder(`${root}/临时草稿`, "日常草稿");
+    expect(renamed).toBe(`${root}/日常草稿`);
+    expect(Settings.workspaceTempDraftFolder).toBe("日常草稿");
+
+    const moved = await WorkspaceManager.moveNode(`${root}/日常草稿`, `${root}/归档`);
+    expect(moved).toBe(`${root}/归档/日常草稿`);
+    expect(Settings.workspaceTempDraftFolder).toBe("归档/日常草稿");
+
+    await expect(WorkspaceManager.deleteFolder(`${root}/归档`)).rejects.toThrow(
+      /临时草稿文件夹不可删除|cannotDeleteTempDraftFolder/,
+    );
+  } finally {
+    Settings.activeWorkspaceRoot = previousRoot;
+    Settings.workspaceTempDraftFolder = previousFolder;
   }
 });

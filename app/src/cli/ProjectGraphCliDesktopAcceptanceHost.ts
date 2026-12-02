@@ -50,7 +50,7 @@ export async function runProjectGraphCliDesktopAcceptanceHost(): Promise<void> {
     );
     unsavedProject.projectState = ProjectState.Unsaved;
 
-    const savedDraft = await onNewDraft();
+    const savedDraft = await onNewDraft({ inMemoryOnly: true });
     savedDraft.stageManager.add(
       new TextNode(savedDraft, {
         uuid: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -60,7 +60,7 @@ export async function runProjectGraphCliDesktopAcceptanceHost(): Promise<void> {
     );
     await savedDraft.saveAs(URI.file(manifest.savedDraftProjectPath), { includeThumbnail: false });
 
-    const foreground = await onNewDraft();
+    const foreground = await onNewDraft({ inMemoryOnly: true });
     await renderSettled();
     const focusTarget = document.createElement("input");
     focusTarget.id = "cli-desktop-acceptance-focus";

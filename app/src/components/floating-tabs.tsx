@@ -17,9 +17,11 @@ import React from "react";
 export default function FloatingTabs({
   zoomStyle,
   onTabClose,
+  onTabCloseMany,
 }: {
   zoomStyle?: React.CSSProperties;
   onTabClose: (tab: Tab) => void | boolean | Promise<void | boolean>;
+  onTabCloseMany?: (tabs: Tab[]) => void | Promise<void>;
 }) {
   const floatingTabs = useAtomValue(tabsAtom).filter((tab) => tab.layout === "floating");
   const activeTab = useAtomValue(activeTabAtom);
@@ -110,7 +112,7 @@ export default function FloatingTabs({
                 tab.titleBarOverlay && "pointer-events-none absolute top-0 right-0 z-100 w-max",
               )}
             >
-              <TabContextMenu tab={tab} onClose={onTabClose}>
+              <TabContextMenu tab={tab} onClose={onTabClose} onCloseMany={onTabCloseMany}>
                 <div
                   className="hover:bg-sidebar-accent hover:outline-sidebar-ring flex min-w-0 flex-1 cursor-grab items-center gap-2 rounded-sm px-1 transition-all hover:outline hover:outline-dashed active:cursor-grabbing"
                   data-pg-drag-region={tab.titleBarOverlay ? undefined : ""}

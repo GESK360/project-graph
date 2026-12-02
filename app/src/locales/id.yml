@@ -759,6 +759,9 @@ settings:
     title: Tampilkan Thumbnail di File Terbaru
     description: |
       Mengontrol apakah menampilkan thumbnail proyek di panel "File Terbaru".
+  showWelcomeOnStartup:
+    title: Tampilkan Panel Selamat Datang saat Mulai
+    description: Tampilkan panel selamat datang saat mulai atau setelah menutup proyek terakhir (jika nonaktif, langsung membuka draf sementara baru).
   showFileOpenSuccessToast:
     title: Notifikasi pembukaan file
     description: Tampilkan progres, waktu pemuatan, jumlah objek kanvas, dan jumlah lampiran saat membuka file.
@@ -771,6 +774,22 @@ settings:
   tabLimitIncludesPinned:
     title: Hitung tab yang disematkan
     description: Sertakan tab yang disematkan dalam batas. Tab yang disematkan tetap terbuka.
+  tabWidthMode:
+    title: Mode Lebar Tab
+    description: "Mengatur perilaku lebar tab atas: sesuaikan isi, batas lebar maksimum, atau lebar tetap."
+    options:
+      auto: Sesuaikan isi
+      maxWidth: Batas lebar maksimum
+      fixed: Lebar tetap
+  tabMaxWidth:
+    title: Batas Lebar Tab (px)
+    description: Lebar piksel maksimum satu tab pada mode Batas Lebar Maksimum.
+  tabFixedWidth:
+    title: Lebar Tetap Tab (px)
+    description: Lebar piksel seragam untuk setiap tab pada mode Lebar Tetap.
+  tabMinWidth:
+    title: Lebar Minimum Tab (px)
+    description: Lebar piksel minimum satu tab pada mode Sesuaikan Isi atau Batas Lebar Maksimum.
   showMinimap:
     title: Tampilkan Peta Mini
     description: |
@@ -1184,6 +1203,15 @@ settings:
   workspaceShowCreatePageToast:
     title: Notifikasi Halaman Baru
     description: Tampilkan notifikasi berhasil setelah membuat halaman di pohon file ruang kerja.
+  workspaceTempDraftFolder:
+    title: Folder Penyimpanan Draf Sementara
+    description: Folder relatif di ruang kerja untuk menyimpan draf sementara saat mulai. Diperbarui otomatis saat folder dipindah atau diganti namanya di pohon file.
+  workspaceTempDraftNamePrefix:
+    title: Awalan / Templat Nama Draf Sementara
+    description: Awalan nama bawaan draf sementara baru. Mendukung placeholder {date} (ditambahkan di akhir jika tidak ditulis).
+  workspaceTempDraftDateFormat:
+    title: Format Tanggal Draf Sementara
+    description: Format tanggal pada nama draf sementara. Mendukung YYYY, YY, MM, M, DD, D, HH, mm, ss (kosongkan untuk tanpa tanggal).
   clearHistoryWhenManualSave:
     title: Bersihkan Riwayat Otomatis Saat Simpan Manual dengan Pintasan
     description: |
@@ -3222,6 +3250,9 @@ workspace:
   v3CheckpointSaved: WAL digabungkan dan snapshot tersimpan
   openGlobalTable: Tabel Multidimensi Ruang Kerja
   openGlobalSpacedRepetition: Pengulangan Berjarak Global
+  collapseAllFolders: Ciutkan semua folder
+  expandAllFolders: Bentangkan semua folder
+  cannotDeleteTempDraftFolder: Folder draf sementara tidak dapat dihapus (Anda dapat memindahkan atau mengganti namanya)
   upgradeV3:
     title: Cadangkan & Tingkatkan ke .prg v3.0.0
     description: Ditemukan {{count}} file proyek v2.x lama (total {{size}}) di ruang kerja ini. Peningkatan ke SQLite v3.0.0 menghadirkan pembukaan instan dan penyimpanan otomatis waktu nyata.

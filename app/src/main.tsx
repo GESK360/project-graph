@@ -208,6 +208,9 @@ async function setupStandbyWindowLifecycle() {
         if (isExists) {
           const opened = await onOpenFile(URI.file(payload.filePath), "新窗口打开");
           if (opened) {
+            if (opened !== standbyDraft && !standbyDraft.closing) {
+              await TabWorkspace.close(standbyDraft.id, { animate: false });
+            }
             void closeEmptyDrafts(opened);
           }
         } else {
@@ -364,12 +367,16 @@ async function reopenWorkspacePanel() {
   WorkspaceWindow.open();
 }
 
-/** 无外部文件时创建空草稿（主窗口弹欢迎窗，新开副窗口保持干净草稿） */
+/** 无外部文件时创建空草稿（仅首次启动主窗口创建工作空间临时草稿，副窗口使用内存草稿） */
 async function ensureStartupDraftAndWelcome(isMainWindow: boolean) {
   if (store.get(tabsAtom).length > 0) return;
-  await onNewDraft();
   if (isMainWindow) {
-    WelcomeWindow.open();
+    await onNewDraft({ pinFirst: true, silent: true });
+    if (Settings.showWelcomeOnStartup) {
+      WelcomeWindow.open();
+    }
+  } else {
+    await onNewDraft({ inMemoryOnly: true, silent: true });
   }
 }
 

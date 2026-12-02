@@ -47,6 +47,7 @@ import { getTabGroups } from "@/core/TabGroup";
 import { dockWorkspacePanel, TabWorkspace } from "@/core/TabWorkspace";
 import { createSubWindow } from "@/core/subWindowOpen";
 import { activeResourceTabAtom, store, tabGroupRootAtom, tabsAtom } from "@/state";
+import { cn } from "@/utils/cn";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -55,6 +56,7 @@ import i18next from "i18next";
 import { useAtom, useStore } from "jotai";
 import {
   ArrowUpDown,
+  ChevronDown,
   Copy,
   FilePlus,
   FolderOpen,
@@ -333,17 +335,34 @@ export default function WorkspaceWindow() {
   }, [editing, rows]);
 
   // 折叠目录里的节点也要能判断出类型（删除/落点校验会用到），所以按整棵树收集而不是可见行
-  const kindByPath = useMemo(() => {
+  const { kindByPath, allDirPaths } = useMemo(() => {
     const map = new Map<string, "dir" | "page">();
+    const dirs: string[] = [];
     const walk = (list: WorkspaceNode[]) => {
       for (const node of list) {
         map.set(node.path, node.kind);
-        if (node.kind === "dir") walk(node.children);
+        if (node.kind === "dir") {
+          dirs.push(node.path);
+          walk(node.children);
+        }
       }
     };
     walk(tree);
-    return map;
+    return { kindByPath: map, allDirPaths: dirs };
   }, [tree]);
+
+  const allDirsCollapsed = allDirPaths.length > 0 && allDirPaths.every((dirPath) => collapsedDirs.has(dirPath));
+
+  const toggleAllFolders = useCallback(() => {
+    if (!root || allDirPaths.length === 0) return;
+    if (allDirsCollapsed) {
+      setCollapsedDirs(new Set());
+      writeCollapsedDirs(root, []);
+    } else {
+      setCollapsedDirs(new Set(allDirPaths));
+      writeCollapsedDirs(root, allDirPaths);
+    }
+  }, [allDirPaths, allDirsCollapsed, root]);
 
   // 外部切换标签页时同步树选中态；树内点击/多选/重命名/移动已自行维护选中集，不能被异步切页覆盖
   useEffect(() => {
@@ -575,6 +594,10 @@ export default function WorkspaceWindow() {
   const confirmDelete = useCallback(
     async (node: WorkspaceNode) => {
       const paths = targetPathsFor(node.path);
+      if (paths.some((path) => WorkspaceManager.isProtectedTempDraftDir(path))) {
+        toast.warning(t("cannotDeleteTempDraftFolder"));
+        return;
+      }
       if (paths.length > 1) {
         const confirmed = await Dialog.confirm(t("deleteManyTitle"), t("deleteManyBody", { count: paths.length }), {
           destructive: true,
@@ -889,27 +912,15 @@ export default function WorkspaceWindow() {
               size="icon"
               variant="ghost"
               className="size-6"
-              data-workspace-open-global-table
-              onClick={() => openWorkspaceTableTab()}
+              data-workspace-toggle-all-folders
+              disabled={allDirPaths.length === 0}
+              aria-label={allDirsCollapsed ? t("expandAllFolders") : t("collapseAllFolders")}
+              onClick={toggleAllFolders}
             >
-              <Table2 className="size-3.5" />
+              <ChevronDown className={cn("size-3.5 transition-transform", allDirsCollapsed && "-rotate-90")} />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>{t("openGlobalTable")}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6"
-              data-workspace-open-global-sr
-              onClick={() => openWorkspaceTableTab({ initialViewType: "spaced_repetition" })}
-            >
-              <Repeat className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t("openGlobalSpacedRepetition")}</TooltipContent>
+          <TooltipContent>{allDirsCollapsed ? t("expandAllFolders") : t("collapseAllFolders")}</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -934,14 +945,6 @@ export default function WorkspaceWindow() {
             </Button>
           </TooltipTrigger>
           <TooltipContent>{t("newPage")}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="icon" variant="ghost" className="size-6" onClick={() => shellOpen(root)}>
-              <SquareArrowOutUpRight className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t("revealInExplorer")}</TooltipContent>
         </Tooltip>
       </div>
 
@@ -998,6 +1001,10 @@ export default function WorkspaceWindow() {
                 className="text-destructive hover:text-destructive size-6"
                 aria-label={t("delete")}
                 onClick={() => {
+                  if (selectedList.some((path) => WorkspaceManager.isProtectedTempDraftDir(path))) {
+                    toast.warning(t("cannotDeleteTempDraftFolder"));
+                    return;
+                  }
                   Dialog.confirm(t("deleteManyTitle"), t("deleteManyBody", { count: selectedPaths.size }), {
                     destructive: true,
                   })
@@ -1030,8 +1037,54 @@ export default function WorkspaceWindow() {
           renameOnDoubleClick={renameOnDoubleClick}
           focusRequest={focusRequest}
           finishEdit={finishEdit}
+          isProtectedDir={(path) => WorkspaceManager.isProtectedTempDraftDir(path)}
           actions={actions}
         />
+      </div>
+
+      <div data-pg-workspace-footer className="flex shrink-0 items-center gap-1 border-t px-2 py-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-6"
+              data-workspace-open-global-table
+              onClick={() => openWorkspaceTableTab()}
+            >
+              <Table2 className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t("openGlobalTable")}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-6"
+              data-workspace-open-global-sr
+              onClick={() => openWorkspaceTableTab({ initialViewType: "spaced_repetition" })}
+            >
+              <Repeat className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t("openGlobalSpacedRepetition")}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="ml-auto size-6"
+              data-workspace-reveal-in-explorer
+              onClick={() => shellOpen(root)}
+            >
+              <SquareArrowOutUpRight className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t("revealInExplorer")}</TooltipContent>
+        </Tooltip>
       </div>
 
       <WorkspaceMoveCopyDialog

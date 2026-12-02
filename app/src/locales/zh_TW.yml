@@ -779,6 +779,9 @@ settings:
     description: |
       控制“最近打開的文件”面板中是否顯示工程文件縮略圖。
       關閉後可減少界面干擾。
+  showWelcomeOnStartup:
+    title: 啟動時顯示歡迎面板
+    description: 打開應用或關閉最後一個工程後顯示歡迎面板（關閉時將直接進入新建的臨時草稿）。
   showFileOpenSuccessToast:
     title: 打開文件提示
     description: 顯示打開文件的進度，以及打開成功後的耗時、舞臺對象和附件數量。
@@ -791,6 +794,22 @@ settings:
   tabLimitIncludesPinned:
     title: 計入固定標籤頁
     description: 將固定標籤頁計入上限。固定標籤頁仍會被保留。
+  tabWidthMode:
+    title: 標籤頁寬度模式
+    description: 控制頂部標籤頁的寬度行為：自適應、限制最大寬度或固定寬度。
+    options:
+      auto: 自適應內容
+      maxWidth: 限制最大寬度
+      fixed: 固定寬度
+  tabMaxWidth:
+    title: 標籤頁寬度上限 (px)
+    description: 寬度模式為“限制最大寬度”時，單個標籤頁的最大像素寬度。
+  tabFixedWidth:
+    title: 標籤頁固定寬度 (px)
+    description: 寬度模式為“固定寬度”時，所有標籤頁統一的像素寬度。
+  tabMinWidth:
+    title: 標籤頁最小寬度 (px)
+    description: 自適應或限制最大寬度模式下，單個標籤頁的最小像素寬度。
   showMinimap:
     title: 顯示小地圖
     description: |
@@ -1218,6 +1237,19 @@ settings:
     description: |
       工作空間文件樹使用的根目錄
       一般通過“文件 → 打開工作空間”設置，也可手動填寫絕對路徑
+  workspaceTempDraftFolder:
+    title: 臨時草稿儲存文件夾
+    description: |
+      啟動時自動新建的臨時草稿在工作空間內的相對存儲目錄。
+      在文件樹中移動或重命名該文件夾時，此設置會自動同步更新。
+  workspaceTempDraftNamePrefix:
+    title: 臨時草稿名稱前綴 / 模板
+    description: |
+      新建臨時草稿的默認名稱前綴，支持使用 {date} 作為日期佔位符（不寫則直接拼接在末尾）。
+  workspaceTempDraftDateFormat:
+    title: 臨時草稿日期格式
+    description: |
+      拼接到臨時草稿名稱中的日期格式，支持 YYYY、YY、MM、M、DD、D、HH、mm、ss（留空則不追加日期）。
   clearHistoryWhenManualSave:
     title: 使用快捷鍵手動保存時，自動清空歷史記錄
     description: |
@@ -3444,6 +3476,9 @@ workspace:
   v3CheckpointSaved: 已同步合併並保存歷史快照
   openGlobalTable: 工作空間多維表格
   openGlobalSpacedRepetition: 全局間隔重複
+  collapseAllFolders: 摺疊所有文件夾
+  expandAllFolders: 展開所有文件夾
+  cannotDeleteTempDraftFolder: 臨時草稿文件夾不可刪除（可移動或重命名）
   upgradeV3:
     title: 一鍵備份並升級到 .prg v3.0.0
     description: 檢測到工作空間內有 {{count}} 箇舊版 v2.x 工程文件（共 {{size}}）。升級到 SQLite v3.0.0 後可顯著提升大圖打開速度並支持實時自動落盤。

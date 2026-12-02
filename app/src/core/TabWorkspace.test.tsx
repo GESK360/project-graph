@@ -295,4 +295,52 @@ describe("TabWorkspace", () => {
     await expect(closeResult).resolves.toBe(cleanupError);
     expect(store.get(tabsAtom)).not.toContain(tab);
   });
+
+  it("pins a tab at index 0 and keeps subsequent opened tabs after it", () => {
+    const first = TabWorkspace.open(new TestTab({}));
+    const second = TabWorkspace.open(new TestTab({}));
+    TabWorkspace.pinFirst(second.id);
+
+    const group = findTabGroupByTabId(store.get(tabGroupRootAtom), second.id);
+    expect(second.pinned).toBe(true);
+    expect(group?.tabIds).toEqual([second.id, first.id]);
+
+    const third = TabWorkspace.open(new TestTab({}));
+    const updatedGroup = findTabGroupByTabId(store.get(tabGroupRootAtom), second.id);
+    expect(updatedGroup?.tabIds).toEqual([second.id, first.id, third.id]);
+  });
+
+  it("closes multiple tabs simultaneously via closeMany without per-tab animation delay", async () => {
+    const t1 = TabWorkspace.open(new TestTab({}));
+    const t2 = TabWorkspace.open(new TestTab({}));
+    const t3 = TabWorkspace.open(new TestTab({}));
+    const t4 = TabWorkspace.open(new TestTab({}));
+    const d1 = vi.spyOn(t1, "dispose").mockResolvedValue();
+    const d2 = vi.spyOn(t2, "dispose").mockResolvedValue();
+    const d4 = vi.spyOn(t4, "dispose").mockResolvedValue();
+
+    await TabWorkspace.closeMany([t1.id, t2.id, t4.id], { animate: false });
+
+    expect(d1).toHaveBeenCalledOnce();
+    expect(d2).toHaveBeenCalledOnce();
+    expect(d4).toHaveBeenCalledOnce();
+    expect(store.get(tabsAtom)).toEqual([t3]);
+    expect(findTabGroupByTabId(store.get(tabGroupRootAtom), t3.id)?.tabIds).toEqual([t3.id]);
+    expect(store.get(activeTabAtom)).toBe(t3);
+  });
+
+  it("clears all tabs and groups immediately when closeMany closes every tab", async () => {
+    const t1 = TabWorkspace.open(new TestTab({}));
+    const t2 = TabWorkspace.open(new TestTab({}));
+    const d1 = vi.spyOn(t1, "dispose").mockResolvedValue();
+    const d2 = vi.spyOn(t2, "dispose").mockResolvedValue();
+
+    await TabWorkspace.closeMany([t1.id, t2.id], { animate: false });
+
+    expect(d1).toHaveBeenCalledOnce();
+    expect(d2).toHaveBeenCalledOnce();
+    expect(store.get(tabsAtom)).toEqual([]);
+    expect(store.get(tabGroupRootAtom)).toBeNull();
+    expect(store.get(activeTabAtom)).toBeUndefined();
+  });
 });

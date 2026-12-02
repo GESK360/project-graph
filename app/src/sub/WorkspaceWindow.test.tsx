@@ -33,7 +33,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock("i18next", () => ({ default: { t: (key: string) => key } }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: vi.fn() }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock("@/components/ui/dialog", () => ({ Dialog: { confirm: vi.fn(async () => true) } }));
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: unknown }) => children,
@@ -112,6 +112,7 @@ vi.mock("@/core/service/workspace/WorkspaceManager", async (importOriginal) => {
         return rootDir;
       },
       clipboard: null,
+      isProtectedTempDraftDir: vi.fn((path: string) => path === `${rootDir}/临时草稿`),
       ensureWatching: vi.fn(async () => undefined),
       readTree: vi.fn(async () => stateRef.treeNodes),
       suggestNewName: vi.fn(async (_dir: string, _kind: WorkspaceNode["kind"], baseName: string) => baseName),
@@ -319,11 +320,11 @@ it("commits the newly created page atomically with the refreshed tree and respec
   );
   await vi.waitFor(() => expect(rowButton(pageB.path)).toBeTruthy());
 
-  // 顶部工具栏有 7 个图标按钮（含全局多维表格与全局间隔重复），第 6 个（下标 5）是新建页面
+  // 顶部工具栏有 5 个图标按钮（排序、折叠/展开全部、刷新、新建文件夹、新建页面），第 5 个（下标 4）是新建页面
   const toolbarButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).filter(
     (button) => !button.hasAttribute("data-pg-workspace-row"),
   );
-  const newPageButton = toolbarButtons[5]!;
+  const newPageButton = toolbarButtons[4]!;
   await act(async () => {
     newPageButton.click();
   });
@@ -440,4 +441,88 @@ it("renders icon-only batch action buttons with tooltips and lights up only disp
   expect(deleteBtn.textContent).toBe("");
   const tooltips = Array.from(container.querySelectorAll("[data-mock-tooltip]")).map((el) => el.textContent);
   expect(tooltips).toEqual(expect.arrayContaining(["moveMany", "copyMany", "delete"]));
+});
+
+it("places global table, global spaced repetition, and reveal-in-explorer in footer and toggles all folders cleanly", async () => {
+  const nestedDir: WorkspaceNode = {
+    kind: "dir",
+    name: "子目录",
+    path: `${rootDir}/时间草稿/子目录`,
+    children: [{ kind: "page", name: "子页", path: `${rootDir}/时间草稿/子目录/子页.prg` }],
+  };
+  const protectedDraftDir: WorkspaceNode = {
+    kind: "dir",
+    name: "临时草稿",
+    path: `${rootDir}/临时草稿`,
+    children: [],
+  };
+  stateRef.treeNodes = [
+    pageA,
+    { kind: "dir", name: "时间草稿", path: `${rootDir}/时间草稿`, children: [nestedDir] },
+    protectedDraftDir,
+  ];
+
+  await act(async () =>
+    root.render(
+      <Provider store={store}>
+        <WorkspaceWindow />
+      </Provider>,
+    ),
+  );
+  await vi.waitFor(() => expect(rowButton(`${rootDir}/时间草稿/子目录/子页.prg`)).toBeTruthy());
+
+  // 全局多维表格、全局间隔重复与在文件资源管理器中打开位于底部栏
+  const footer = container.querySelector("[data-pg-workspace-footer]")!;
+  expect(footer).toBeTruthy();
+  expect(footer.querySelector("[data-workspace-open-global-table]")).toBeTruthy();
+  expect(footer.querySelector("[data-workspace-open-global-sr]")).toBeTruthy();
+  expect(footer.querySelector("[data-workspace-reveal-in-explorer]")).toBeTruthy();
+
+  // 点击全部折叠/展开按钮，折叠后变为向右旋转，再次点击恢复全部展开且不影响单个文件夹切换
+  const toggleAllBtn = container.querySelector<HTMLButtonElement>("[data-workspace-toggle-all-folders]")!;
+  expect(toggleAllBtn).toBeTruthy();
+  expect(toggleAllBtn.querySelector("svg")?.classList.contains("-rotate-90")).toBe(false);
+
+  await act(async () => {
+    toggleAllBtn.click();
+  });
+  expect(toggleAllBtn.querySelector("svg")?.classList.contains("-rotate-90")).toBe(true);
+  expect(() => rowButton(`${rootDir}/时间草稿/子目录/子页.prg`)).toThrow();
+
+  await act(async () => {
+    toggleAllBtn.click();
+  });
+  expect(toggleAllBtn.querySelector("svg")?.classList.contains("-rotate-90")).toBe(false);
+  expect(rowButton(`${rootDir}/时间草稿/子目录/子页.prg`)).toBeTruthy();
+
+  // 单个文件夹正常折叠与展开不受影响（拉开点击间隔避免触发双击重命名）
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    await act(async () => {
+      rowButton(`${rootDir}/时间草稿`).dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    });
+    expect(() => rowButton(`${rootDir}/时间草稿/子目录/子页.prg`)).toThrow();
+    nowSpy.mockReturnValue(2000);
+    await act(async () => {
+      rowButton(`${rootDir}/时间草稿`).dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    });
+    expect(rowButton(`${rootDir}/时间草稿/子目录/子页.prg`)).toBeTruthy();
+  } finally {
+    nowSpy.mockRestore();
+  }
+
+  // 选中受保护的临时草稿目录后尝试批量删除，应弹窗警告而不删除
+  const { toast } = await import("sonner");
+  const { deleteWorkspaceFolder } = await import("@/core/service/workspace/WorkspacePageOps");
+  await act(async () => {
+    rowButton(pageA.path).dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    rowButton(protectedDraftDir.path).dispatchEvent(
+      new MouseEvent("click", { detail: 1, ctrlKey: true, bubbles: true }),
+    );
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('button[aria-label="delete"]')!.click();
+  });
+  expect(toast.warning).toHaveBeenCalledWith("cannotDeleteTempDraftFolder");
+  expect(deleteWorkspaceFolder).not.toHaveBeenCalled();
 });

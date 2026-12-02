@@ -214,11 +214,13 @@ function DropPreview({ groupId }: { groupId: string }) {
 export default function DockedArea({
   onTabClick,
   onTabClose,
+  onTabCloseMany,
   onTitleBarMouseDown,
   isClassroomMode,
 }: {
   onTabClick: (tab: Tab) => void;
   onTabClose: (tab: Tab) => void | boolean | Promise<void | boolean>;
+  onTabCloseMany?: (tabs: Tab[]) => void | Promise<void>;
   onTitleBarMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
   isClassroomMode: boolean;
 }) {
@@ -354,6 +356,7 @@ export default function DockedArea({
                   activeTab={activeTab}
                   onTabClick={onTabClick}
                   onTabClose={onTabClose}
+                  onTabCloseMany={onTabCloseMany}
                   isClassroomMode={isClassroomMode}
                 />
               </div>

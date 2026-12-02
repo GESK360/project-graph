@@ -101,6 +101,8 @@ interface TreeState {
   dropTarget: WorkspaceDropTarget | null;
   /** 手动排序模式（Settings.workspaceSortMode === "custom"）；关掉时拖拽与上移/下移全部禁用 */
   manualOrder: boolean;
+  /** 判断目录是否受保护（不可删除，但可移动/重命名） */
+  isProtectedDir?: (path: string) => boolean;
   actions: WorkspaceTreeActions;
 }
 
@@ -571,6 +573,10 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
   const collapsed = state.collapsedDirs.has(node.path);
   const isSelected = state.selectedPaths.has(node.path);
   const batch = isBatchSelection(state.selectedPaths, node.path);
+  const isProtected = state.isProtectedDir?.(node.path) ?? false;
+  const deleteDisabled = batch
+    ? [...state.selectedPaths].some((selectedPath) => state.isProtectedDir?.(selectedPath))
+    : isProtected;
   const folderIconRef = useRef<SVGSVGElement>(null);
   const lastNameClickAtRef = useRef<number | null>(null);
   return (
@@ -640,7 +646,7 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
           <Pencil />
           {t("rename")}
         </ContextMenuItem>
-        <ContextMenuItem variant="destructive" onSelect={() => actions.deleteNode(node)}>
+        <ContextMenuItem variant="destructive" disabled={deleteDisabled} onSelect={() => actions.deleteNode(node)}>
           <Trash2 />
           {t("delete")}
         </ContextMenuItem>

@@ -135,6 +135,19 @@ export namespace TabWorkspace {
     store.set(tabsAtom, [...store.get(tabsAtom)]);
   }
 
+  export function pinFirst(id: string) {
+    const tab = get(id);
+    if (!tab || tab.closing || tab.layout !== "docked") return;
+    tab.pinned = true;
+    synchronizeGroups();
+    const root = store.get(tabGroupRootAtom);
+    const group = findTabGroupByTabId(root, id);
+    if (group && group.tabIds[0] !== id) {
+      store.set(tabGroupRootAtom, insertTabIntoGroup(root, group.id, id, 0));
+    }
+    store.set(tabsAtom, [...store.get(tabsAtom)]);
+  }
+
   export function canCloseInBulk(tab: Tab) {
     return tab.closable && !tab.pinned && !tab.closing;
   }
@@ -414,6 +427,124 @@ export namespace TabWorkspace {
       await closeTask;
     } finally {
       closeTasks.delete(id);
+    }
+  }
+
+  export async function closeMany(ids: string[], { animate = false } = {}) {
+    const uniqueIds = [...new Set(ids)];
+    const inFlight: Promise<void>[] = [];
+    const targets: Tab[] = [];
+
+    for (const id of uniqueIds) {
+      const existing = closeTasks.get(id);
+      if (existing) {
+        inFlight.push(existing);
+        continue;
+      }
+      const tab = get(id);
+      if (tab && !tab.closing) {
+        targets.push(tab);
+      }
+    }
+
+    if (targets.length === 0) {
+      await Promise.all(inFlight);
+      return;
+    }
+
+    const closingSet = new Set(targets);
+    const activeTab = store.get(activeTabAtom);
+    let nextActiveDockedId: string | undefined;
+
+    for (const tab of targets) {
+      const listener = outsideListeners.get(tab.id);
+      if (listener) {
+        document.removeEventListener("pointerdown", listener);
+        outsideListeners.delete(tab.id);
+      }
+      tab.closing = true;
+    }
+
+    let root = store.get(tabGroupRootAtom);
+    let rootChanged = false;
+    for (const tab of targets) {
+      if (tab.layout !== "docked") continue;
+      const result = removeTabFromGroups(root, tab.id);
+      if (result.root !== root) {
+        root = result.root;
+        rootChanged = true;
+      }
+      if (activeTab && closingSet.has(activeTab) && result.nextActiveTabId) {
+        const candidate = get(result.nextActiveTabId);
+        if (candidate && !candidate.closing) {
+          nextActiveDockedId = candidate.id;
+        }
+      }
+    }
+
+    if (rootChanged) {
+      store.set(tabGroupRootAtom, root);
+      const groups = getTabGroups(root);
+      if (!groups.some((group) => group.id === store.get(activeGroupIdAtom))) {
+        store.set(activeGroupIdAtom, groups[0]?.id);
+      }
+    }
+
+    if (activeTab && closingSet.has(activeTab)) {
+      const next = (nextActiveDockedId && get(nextActiveDockedId)) ?? firstAvailableDockedTab();
+      if (next && !next.closing) focus(next.id);
+    }
+
+    store.set(tabsAtom, [...store.get(tabsAtom)]);
+
+    const removeTabs = () => {
+      const remaining = store.get(tabsAtom).filter((candidate) => !closingSet.has(candidate));
+      store.set(tabsAtom, remaining);
+      const currentActive = store.get(activeTabAtom);
+      if (currentActive && closingSet.has(currentActive)) {
+        const next = remaining.reduce<Tab | undefined>(
+          (highest, candidate) => (!highest || candidate.zIndex > highest.zIndex ? candidate : highest),
+          undefined,
+        );
+        store.set(activeTabAtom, next);
+      }
+      const currentResource = store.get(activeResourceTabAtom);
+      if (currentResource && closingSet.has(currentResource)) {
+        const resourceCandidates = remaining.filter(isResourceTab);
+        const nextResource = resourceCandidates.reduce<(typeof resourceCandidates)[number] | undefined>(
+          (highest, candidate) => (!highest || candidate.zIndex > highest.zIndex ? candidate : highest),
+          undefined,
+        );
+        store.set(activeResourceTabAtom, nextResource);
+      }
+      store.set(activeDockedTabAtom, firstAvailableDockedTab());
+    };
+
+    const whenReady = (duration: number) =>
+      animate ? new Promise<void>((resolve) => setTimeout(resolve, duration)) : Promise.resolve();
+
+    const batchTask = (async () => {
+      if (!animate) {
+        removeTabs();
+      }
+      const disposeTask = whenReady(450).then(() => Promise.allSettled(targets.map((tab) => tab.dispose())));
+      const removeTask = animate ? whenReady(500).then(() => startTransition(removeTabs)) : Promise.resolve();
+      const [disposeResults] = await Promise.all([disposeTask, removeTask]);
+      const firstRejected = disposeResults.find((res): res is PromiseRejectedResult => res.status === "rejected");
+      if (firstRejected) throw firstRejected.reason;
+    })();
+
+    for (const tab of targets) {
+      closeTasks.set(tab.id, batchTask);
+    }
+    try {
+      await Promise.all([...inFlight, batchTask]);
+    } finally {
+      for (const tab of targets) {
+        if (closeTasks.get(tab.id) === batchTask) {
+          closeTasks.delete(tab.id);
+        }
+      }
     }
   }
 

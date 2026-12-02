@@ -39,6 +39,7 @@ import { LocalDocumentSync } from "./dataFileService/LocalDocumentSync";
 import { FeatureFlags } from "./FeatureFlags";
 import { Settings } from "./Settings";
 import { Telemetry } from "./Telemetry";
+import { WorkspaceManager } from "./workspace/WorkspaceManager";
 
 import GlobalMenuContent from "@/components/global-menu-content";
 import CollaborationWindow from "@/sub/CollaborationWindow";
@@ -82,21 +83,56 @@ export async function onNewWindow(options?: {
     toast.error("多窗口功能仅支持桌面端");
     return undefined;
   }
+  let targetFilePath = options?.filePath ?? null;
+  if (!targetFilePath && !options?.deepLinkUrl) {
+    const active = store.get(activeTabAtom);
+    const resource = store.get(activeResourceTabAtom);
+    const currentProject =
+      active instanceof Project && !active.closing
+        ? active
+        : resource instanceof Project && !resource.closing
+          ? resource
+          : undefined;
+    if (currentProject && currentProject.uri.scheme === "file") {
+      if (currentProject.isSqliteV3) {
+        await currentProject.flushV3Persist();
+      }
+      targetFilePath = currentProject.uri.fsPath;
+    }
+  }
   return await invoke<string>("create_new_window", {
-    filePath: options?.filePath ?? null,
+    filePath: targetFilePath,
     deepLinkUrl: options?.deepLinkUrl ?? null,
     workspaceRoot: options?.workspaceRoot ?? null,
   });
 }
 
-export async function onNewDraft() {
+export async function onNewDraft(options?: {
+  pinFirst?: boolean;
+  inMemoryOnly?: boolean;
+  silent?: boolean;
+}): Promise<Project> {
+  if (!options?.inMemoryOnly && isTauri() && WorkspaceManager.root && (await exists(WorkspaceManager.root))) {
+    const path = await WorkspaceManager.createTempDraftPage();
+    const opened = await onOpenFile(URI.file(path), "新建临时草稿", { silent: options?.silent });
+    if (opened) {
+      if (options?.pinFirst) {
+        TabWorkspace.pinFirst(opened.id);
+      }
+      return opened;
+    }
+  }
   const project = Project.newDraft();
   loadAllServicesBeforeInit(project);
   await project.init();
   loadAllServicesAfterInit(project);
   store.set(tabsAtom, [...store.get(tabsAtom), project]);
+  TabWorkspace.synchronizeGroups();
   store.set(activeTabAtom, project);
   store.set(activeResourceTabAtom, project);
+  if (options?.pinFirst) {
+    TabWorkspace.pinFirst(project.id);
+  }
   return project;
 }
 
@@ -216,7 +252,11 @@ function focusExistingTab(tab: Project | Extension) {
   toast.success(i18next.t("projectOwnership.alreadyOpen"));
 }
 
-export async function onOpenFile(uri?: URI, source: string = "unknown"): Promise<Project | undefined> {
+export async function onOpenFile(
+  uri?: URI,
+  source: string = "unknown",
+  options?: { silent?: boolean },
+): Promise<Project | undefined> {
   if (!uri) {
     const path = await open({
       directory: false,
@@ -231,7 +271,7 @@ export async function onOpenFile(uri?: URI, source: string = "unknown"): Promise
   const pending = openingFiles.get(key);
   if (pending) return pending.task;
 
-  const task = openFile(uri, source);
+  const task = openFile(uri, source, options);
   openingFiles.set(key, { uri, task });
   try {
     return await task;
@@ -246,7 +286,7 @@ export async function waitForOpeningFiles(matches: (uri: URI) => boolean): Promi
   await Promise.allSettled(pending.map(({ task }) => task));
 }
 
-async function openFile(uri: URI, source: string): Promise<Project | undefined> {
+async function openFile(uri: URI, source: string, options?: { silent?: boolean }): Promise<Project | undefined> {
   const matchesUri = (tab: unknown): tab is Project | Extension =>
     (tab instanceof Project || tab instanceof Extension) && tab.uri.toString() === uri.toString();
   const closingTab = store.get(tabsAtom).find((tab) => tab.closing && matchesUri(tab));
@@ -314,7 +354,7 @@ async function openFile(uri: URI, source: string): Promise<Project | undefined> 
   // 延迟 120ms 才展示“正在打开文件...”加载提示，避免 <20ms 秒开文件时多触发一次 Toast DOM 重排
   let openToast: string | number | undefined;
   let loadingToastTimer: ReturnType<typeof setTimeout> | undefined;
-  if (Settings.showFileOpenSuccessToast) {
+  if (Settings.showFileOpenSuccessToast && !options?.silent) {
     loadingToastTimer = setTimeout(() => {
       openToast = toast.loading("正在打开文件...");
     }, 120);
@@ -366,7 +406,7 @@ async function openFile(uri: URI, source: string): Promise<Project | undefined> 
         if (!existing) throw new ProjectOwnershipError("PROJECT_BUSY");
         if (existing.closing) {
           await TabWorkspace.close(existing.id);
-          return await openFile(uri, source);
+          return await openFile(uri, source, options);
         }
         focusExistingTab(existing);
         return existing;
@@ -410,7 +450,7 @@ async function openFile(uri: URI, source: string): Promise<Project | undefined> 
         if (!existing) throw new ProjectOwnershipError("PROJECT_BUSY");
         if (existing.closing) {
           await TabWorkspace.close(existing.id);
-          return await openFile(uri, source);
+          return await openFile(uri, source, options);
         }
         focusExistingTab(existing);
         return existing;
@@ -477,7 +517,7 @@ async function openFile(uri: URI, source: string): Promise<Project | undefined> 
     store.set(activeResourceTabAtom, tab);
   }
   const project = tab instanceof Project ? tab : undefined;
-  if (Settings.showFileOpenSuccessToast) {
+  if (Settings.showFileOpenSuccessToast && !options?.silent) {
     toast.success(
       `耗时 ${readFileTime.toFixed(1)}ms${project ? `，共 ${project.stage.length} 个舞台对象，${project.totalAttachmentCount} 个附件` : ""}`,
       { id: openToast },

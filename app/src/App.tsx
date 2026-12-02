@@ -25,6 +25,7 @@ import {
   isClickThroughEnabledAtom,
   isWindowAlwaysOnTopAtom,
   isWindowMaxsizedAtom,
+  store,
   tabsAtom,
 } from "@/state";
 import WelcomeWindow from "@/sub/WelcomeWindow";
@@ -65,6 +66,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
   const [tabLimitIncludesPinned] = Settings.use("tabLimitIncludesPinned");
 
   const contextMenuTriggerRef = useRef<HTMLDivElement>(null);
+  const isWindowClosingRef = useRef(false);
 
   const handleTitleBarMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
     if ((event.target as Element).closest('[role="tablist"]')) return;
@@ -279,10 +281,12 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
     const hasOpenProject = tabs.some((tab) => tab instanceof Project && !tab.closing);
     const previousHadProject = previousHadProjectRef.current;
     previousHadProjectRef.current = hasOpenProject;
-    if (previousHadProject && !hasOpenProject && !isReopeningWorkspaceProject()) {
+    if (previousHadProject && !hasOpenProject && !isReopeningWorkspaceProject() && !isWindowClosingRef.current) {
       void (async () => {
-        await onNewDraft();
-        WelcomeWindow.open();
+        await onNewDraft({ inMemoryOnly: true, silent: true });
+        if (Settings.showWelcomeOnStartup) {
+          WelcomeWindow.open();
+        }
       })();
     }
   }, [tabs]);
@@ -295,21 +299,26 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
     getCurrentWindow()
       .onCloseRequested(async (e) => {
         e.preventDefault();
+        if (isWindowClosingRef.current) return;
+
+        const currentTabs = store.get(tabsAtom).filter((tab) => !tab.closing);
 
         // 检查是否有仅由本窗口独占持有的未保存项目（v3 SQLite 文件已实时自动落盘，不再阻塞关闭；草稿与协作保留提示）
-        const unsavedCandidates = tabs.filter(
+        const unsavedCandidates = currentTabs.filter(
           (tab): tab is Project =>
             tab instanceof Project &&
             !(tab.isSqliteV3 && !tab.isDraft) &&
             (tab.projectState === ProjectState.Unsaved || tab.projectState === ProjectState.Stashed),
         );
-        const unsavedTabs: Project[] = [];
-        for (const candidate of unsavedCandidates) {
-          const holderCount = await candidate.getOwnershipHolderCount();
-          if (holderCount <= 1) {
-            unsavedTabs.push(candidate);
-          }
-        }
+        const holderCounts = await Promise.all(
+          unsavedCandidates.map(async (candidate) => ({
+            candidate,
+            holderCount: await candidate.getOwnershipHolderCount(),
+          })),
+        );
+        const unsavedTabs = holderCounts
+          .filter(({ holderCount }) => holderCount <= 1)
+          .map(({ candidate }) => candidate);
 
         if (unsavedTabs.length > 0) {
           // 弹出警告对话框
@@ -329,15 +338,19 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
           // 用户选择继续关闭，执行原有关闭流程
         }
 
+        isWindowClosingRef.current = true;
         try {
-          for (const tab of tabs) {
-            console.log("尝试关闭", tab);
-            if (!(await closeTab(tab))) {
-              Telemetry.event("关闭应用提示是否保存文件选择了取消");
-              return;
-            }
-          }
+          await Promise.allSettled(
+            currentTabs
+              .filter((tab): tab is Project => tab instanceof Project && tab.isSqliteV3 && !tab.isDraft)
+              .map((tab) => tab.flushV3Persist()),
+          );
+          await TabWorkspace.closeMany(
+            currentTabs.map((tab) => tab.id),
+            { animate: false },
+          );
         } catch {
+          isWindowClosingRef.current = false;
           Telemetry.event("关闭应用提示是否保存文件选择了取消");
           return;
         }
@@ -409,11 +422,71 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
     return true;
   };
 
+  const closeTabsBatch = async (targets: Tab[]) => {
+    const eligible = targets.filter((tab) => !tab.closing && TabWorkspace.canCloseInBulk(tab));
+    if (eligible.length === 0) return;
+
+    const needsCheck = eligible.filter(
+      (tab): tab is Project =>
+        tab instanceof Project &&
+        !(tab.isSqliteV3 && !tab.isDraft) &&
+        (tab.projectState === ProjectState.Unsaved || tab.projectState === ProjectState.Stashed),
+    );
+    const holderMap = new Map<string, number>();
+    await Promise.all(
+      needsCheck.map(async (project) => {
+        holderMap.set(project.id, await project.getOwnershipHolderCount());
+      }),
+    );
+
+    const hasStashed = needsCheck.some(
+      (project) => project.projectState === ProjectState.Stashed && (holderMap.get(project.id) ?? 1) <= 1,
+    );
+    if (hasStashed) {
+      toast("文件还没有保存，但已经暂存，在“最近打开的文件”中可恢复文件");
+    }
+
+    const toClose: Tab[] = [];
+    for (const tab of eligible) {
+      if (
+        tab instanceof Project &&
+        !(tab.isSqliteV3 && !tab.isDraft) &&
+        tab.projectState === ProjectState.Unsaved &&
+        (holderMap.get(tab.id) ?? 1) <= 1
+      ) {
+        setActiveTab(tab);
+        const response = await Dialog.buttons("是否保存更改？", decodeURI(tab.uri.toString()), [
+          { id: "cancel", label: "取消", variant: "ghost" },
+          { id: "discard", label: "不保存", variant: "destructive" },
+          { id: "save", label: "保存" },
+        ]);
+        if (response === "save") {
+          await tab.save();
+        } else if (response === "cancel") {
+          break;
+        }
+      }
+      toClose.push(tab);
+    }
+
+    if (toClose.length === 0) return;
+    await Promise.all(
+      toClose
+        .filter((tab): tab is Project => tab instanceof Project && tab.isSqliteV3 && !tab.isDraft)
+        .map((tab) => tab.flushV3Persist()),
+    );
+    await TabWorkspace.closeMany(
+      toClose.map((tab) => tab.id),
+      { animate: false },
+    );
+  };
+
   const handleTabClick = useCallback((tab: Tab) => {
     TabWorkspace.focus(tab.id);
   }, []);
 
   const handleTabClose = useCallback((tab: Tab) => closeTab(tab), [closeTab]);
+  const handleTabCloseMany = useCallback((targets: Tab[]) => closeTabsBatch(targets), [closeTabsBatch]);
 
   const zoomStyle = uiScalePercent !== 100 ? ({ zoom: `${uiScalePercent / 100}` } as React.CSSProperties) : undefined;
 
@@ -474,6 +547,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
         <DockedArea
           onTabClick={handleTabClick}
           onTabClose={handleTabClose}
+          onTabCloseMany={handleTabCloseMany}
           onTitleBarMouseDown={handleTitleBarMouseDown}
           isClassroomMode={isClassroomMode}
         />
@@ -563,7 +637,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
         </div>
 
         {/* NOT zoomed - 使用固定/全屏定位的组件，缩放会破坏它们的坐标计算 */}
-        <FloatingTabs zoomStyle={zoomStyle} onTabClose={closeTab} />
+        <FloatingTabs zoomStyle={zoomStyle} onTabClose={closeTab} onTabCloseMany={handleTabCloseMany} />
         <PieMenu />
 
         {/* 右上角关闭的触发角 */}

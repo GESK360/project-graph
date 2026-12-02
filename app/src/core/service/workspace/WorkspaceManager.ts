@@ -4,6 +4,7 @@ import { DocClient } from "@/core/sqlite/DocClient";
 import { WorkspaceClient } from "@/core/sqlite/WorkspaceClient";
 import { Settings } from "@/core/service/Settings";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { buildTempDraftName, isSameOrInsideWorkspacePath, resolveWorkspaceRelativeFolder } from "./WorkspaceTempDraft";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   copyFile,
@@ -198,8 +199,53 @@ export class WorkspaceManagerClass {
     return WorkspacePaths.baseName(await this.uniqueTitlePath(dir, this.sanitizeFolderName(name)));
   }
 
+  /** 解析当前工作空间内受保护的临时草稿目录路径；未打开工作空间时返回 undefined */
+  getTempDraftFolderPath(): string | undefined {
+    const root = this.root;
+    if (!root) return undefined;
+    const rel = resolveWorkspaceRelativeFolder(root, Settings.workspaceTempDraftFolder);
+    return WorkspacePaths.join(root, rel);
+  }
+
+  /** 判断某目录是否为临时草稿目录本身或其祖先目录（不可删除，可移动/重命名） */
+  isProtectedTempDraftDir(path: string): boolean {
+    const tempDir = this.getTempDraftFolderPath();
+    if (!tempDir) return false;
+    return isSameOrInsideWorkspacePath(tempDir, path);
+  }
+
+  /** 在临时草稿目录新建空临时草稿页面，返回实际保存的 .prg 路径 */
+  async createTempDraftPage(now: Date = new Date()): Promise<string> {
+    const tempDir = this.getTempDraftFolderPath();
+    if (!tempDir) this.requireRoot();
+    await mkdir(tempDir!, { recursive: true });
+    const name = buildTempDraftName(Settings.workspaceTempDraftNamePrefix, Settings.workspaceTempDraftDateFormat, now);
+    return await this.createPage(tempDir!, name, undefined, { empty: true });
+  }
+
+  private syncTempDraftFolderAfterFolderPathChange(source: string, target: string): void {
+    const root = this.root;
+    if (!root) return;
+    const currentTempDir = this.getTempDraftFolderPath();
+    if (!currentTempDir) return;
+    const normSource = WorkspacePaths.normalize(source);
+    const normTarget = WorkspacePaths.normalize(target);
+    if (!isSameOrInsideWorkspacePath(currentTempDir, normSource)) return;
+    const suffix = currentTempDir.slice(normSource.length);
+    const nextTempDir = WorkspacePaths.normalize(normTarget + suffix);
+    const nextRel = this.relativeTo(root, nextTempDir);
+    if (nextRel && nextRel !== Settings.workspaceTempDraftFolder) {
+      Settings.workspaceTempDraftFolder = nextRel;
+    }
+  }
+
   /** 新建空 .prg，返回实际保存的路径 */
-  async createPage(dirPath: string, name: string, placement?: WorkspaceCreatePlacement): Promise<string> {
+  async createPage(
+    dirPath: string,
+    name: string,
+    placement?: WorkspaceCreatePlacement,
+    options?: { empty?: boolean },
+  ): Promise<string> {
     this.requireRoot();
     const dir = WorkspacePaths.normalize(dirPath);
     const baseName = this.sanitizeName(name);
@@ -211,7 +257,9 @@ export class WorkspaceManagerClass {
     try {
       await project.init();
       loadAllServicesAfterInit(project);
-      project.stageManager.add(new TextNode(project, { text: WorkspacePaths.nameOf(target) }));
+      if (!options?.empty) {
+        project.stageManager.add(new TextNode(project, { text: WorkspacePaths.nameOf(target) }));
+      }
       await project.save({ includeThumbnail: false });
     } finally {
       await project.dispose();
@@ -317,6 +365,7 @@ export class WorkspaceManagerClass {
     if (WorkspaceClient.isAvailable()) {
       await WorkspaceClient.notifyPathRenamed(source, target, true).catch(() => {});
     }
+    this.syncTempDraftFolderAfterFolderPathChange(source, target);
     await this.updateOrderAfterRename(source, target);
     await this.pruneOrder([parent]);
     this.emit("change");
@@ -330,6 +379,13 @@ export class WorkspaceManagerClass {
     // 删掉根目录（或根的上级）等于把整个工作空间端掉，直接拒绝
     if (WorkspacePaths.isInside(root, target)) {
       throw new Error(i18next.t("workspace.invalidName", { defaultValue: target }));
+    }
+    if (this.isProtectedTempDraftDir(target)) {
+      const msg =
+        i18next.t("workspace.cannotDeleteTempDraftFolder", {
+          defaultValue: "临时草稿文件夹不可删除（可移动或重命名）",
+        }) || "临时草稿文件夹不可删除（可移动或重命名）";
+      throw new Error(msg);
     }
     await DocClient.releaseUnderPrefix(target);
     await remove(target, { recursive: true });
@@ -366,6 +422,7 @@ export class WorkspaceManagerClass {
       if (WorkspaceClient.isAvailable()) {
         await WorkspaceClient.notifyPathRenamed(source, target, true).catch(() => {});
       }
+      this.syncTempDraftFolderAfterFolderPathChange(source, target);
     } else {
       target = await this.uniquePath(dir, WorkspacePaths.nameOf(source));
       await this.movePageFile(source, target);

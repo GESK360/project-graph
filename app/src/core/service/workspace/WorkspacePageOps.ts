@@ -3,7 +3,8 @@ import { Project, ProjectState } from "@/core/Project";
 import { DocClient } from "@/core/sqlite/DocClient";
 import { onOpenFile, waitForOpeningFiles } from "@/core/service/GlobalMenu";
 import { TabWorkspace } from "@/core/TabWorkspace";
-import { activeResourceTabAtom, activeTabAtom, store, tabsAtom } from "@/state";
+import { findTabGroupByTabId } from "@/core/TabGroup";
+import { activeResourceTabAtom, activeTabAtom, store, tabGroupRootAtom, tabsAtom } from "@/state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { URI } from "vscode-uri";
 import { WorkspaceManager, WorkspacePaths } from "./WorkspaceManager";
@@ -198,7 +199,15 @@ async function withPathChange(path: string, change: (source: string) => Promise<
   const source = WorkspacePaths.normalize(path);
   const opened = findOpenProjectsUnder(source, true);
   const reopening = opened.filter((project) => !project.closing);
-  const nested = reopening.map((project) => relativePart(source, project.uri.fsPath));
+  const groupRoot = store.get(tabGroupRootAtom);
+  const reopeningMeta = reopening.map((project) => {
+    const group = findTabGroupByTabId(groupRoot, project.id);
+    return {
+      part: relativePart(source, project.uri.fsPath),
+      pinned: project.pinned,
+      index: group ? group.tabIds.indexOf(project.id) : -1,
+    };
+  });
   if (reopening.length) reopeningProjects += 1;
   let peerCoordinationStarted = false;
   try {
@@ -216,8 +225,28 @@ async function withPathChange(path: string, change: (source: string) => Promise<
     }
     await DocClient.releaseUnderPrefix(source);
     const newPath = await change(source);
-    for (const part of nested) {
-      await openWorkspacePage(part ? WorkspacePaths.join(newPath, part) : newPath);
+    for (const meta of reopeningMeta) {
+      const reopenPath = meta.part ? WorkspacePaths.join(newPath, meta.part) : newPath;
+      await openWorkspacePage(reopenPath);
+      const reopened = findOpenProject(reopenPath);
+      if (reopened) {
+        if (meta.index === 0 && meta.pinned) {
+          TabWorkspace.pinFirst(reopened.id);
+        } else {
+          if (meta.pinned) {
+            reopened.pinned = true;
+          }
+          if (meta.index >= 0) {
+            const currentGroup = findTabGroupByTabId(store.get(tabGroupRootAtom), reopened.id);
+            if (currentGroup && currentGroup.tabIds.indexOf(reopened.id) !== meta.index) {
+              TabWorkspace.moveTab(reopened.id, { groupId: currentGroup.id, index: meta.index });
+            }
+          }
+          if (meta.pinned) {
+            store.set(tabsAtom, [...store.get(tabsAtom)]);
+          }
+        }
+      }
     }
     if (peerCoordinationStarted) {
       await invoke("broadcast_workspace_event", {

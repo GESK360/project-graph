@@ -718,6 +718,9 @@ settings:
     title: Show Thumbnails in Recent Files
     description: |
       Controls whether to display project thumbnails in the "Recent Files" panel.
+  showWelcomeOnStartup:
+    title: Show Welcome Panel on Startup
+    description: Show the welcome panel on startup or after closing the last project (when disabled, opens directly into a new temporary draft).
   showFileOpenSuccessToast:
     title: File opening notifications
     description: Show loading progress and report load time, canvas objects, and attachments after a file opens.
@@ -730,6 +733,22 @@ settings:
   tabLimitIncludesPinned:
     title: Count pinned tabs
     description: Include pinned tabs in the limit. Pinned tabs stay open.
+  tabWidthMode:
+    title: Tab Width Mode
+    description: "Control how top tabs are sized: fit content, cap by max width, or use fixed width."
+    options:
+      auto: Fit content
+      maxWidth: Max width limit
+      fixed: Fixed width
+  tabMaxWidth:
+    title: Tab Max Width (px)
+    description: Maximum pixel width of a single tab when using Max Width Limit mode.
+  tabFixedWidth:
+    title: Tab Fixed Width (px)
+    description: Uniform pixel width of each tab when using Fixed Width mode.
+  tabMinWidth:
+    title: Tab Min Width (px)
+    description: Minimum pixel width of a single tab in Fit Content or Max Width Limit mode.
   showMinimap:
     title: Show Minimap
     description: |
@@ -1007,6 +1026,19 @@ settings:
     description: |
       Root folder used by the workspace file tree.
       Usually set via File → Open Workspace; an absolute path can also be typed here.
+  workspaceTempDraftFolder:
+    title: Temporary Draft Storage Folder
+    description: |
+      Relative folder inside the workspace where startup temporary drafts are stored.
+      Moving or renaming this folder in the file tree updates this setting automatically.
+  workspaceTempDraftNamePrefix:
+    title: Temporary Draft Name Prefix / Template
+    description: |
+      Default name prefix for new temporary drafts. Supports {date} placeholder (appended at the end if omitted).
+  workspaceTempDraftDateFormat:
+    title: Temporary Draft Date Format
+    description: |
+      Date format appended to temporary draft names. Supports YYYY, YY, MM, M, DD, D, HH, mm, ss (leave empty to omit date).
   clearHistoryWhenManualSave:
     title: Clear History When Manually Saving
     description: |
@@ -3267,6 +3299,9 @@ workspace:
   v3CheckpointSaved: WAL merged and snapshot saved
   openGlobalTable: Workspace Multi-View Table
   openGlobalSpacedRepetition: Global Spaced Repetition
+  collapseAllFolders: Collapse all folders
+  expandAllFolders: Expand all folders
+  cannotDeleteTempDraftFolder: The temporary draft folder cannot be deleted (you can move or rename it)
   upgradeV3:
     title: Backup & Upgrade to .prg v3.0.0
     description: Found {{count}} legacy v2.x project files ({{size}} total) in this workspace. Upgrading to SQLite v3.0.0 enables instant loading and real-time auto-persist.

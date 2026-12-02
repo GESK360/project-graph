@@ -100,6 +100,13 @@ export function SettingField({ settingKey, extra = <></> }: { settingKey: keyof 
   const showPin = QuickSettingsManager.isValidQuickSetting(settingKey as string);
 
   React.useEffect(() => {
+    if (typeof Settings.watch !== "function") return;
+    return Settings.watch(settingKey, (nextValue) => {
+      setValue((current: any) => (_.isEqual(current, nextValue) ? current : nextValue));
+    });
+  }, [settingKey]);
+
+  React.useEffect(() => {
     if (value !== Settings[settingKey]) {
       // @ts-expect-error 不知道为什么Settings[settingKey]可能是never
       Settings[settingKey] = value;

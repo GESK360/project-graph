@@ -36,17 +36,32 @@ export default function TabContextMenu({
   tab,
   children,
   onClose,
+  onCloseMany,
 }: {
   tab: Tab;
   children: React.ReactElement;
   onClose?: (tab: Tab) => void | boolean | Promise<void | boolean>;
+  onCloseMany?: (tabs: Tab[]) => void | Promise<void>;
 }) {
   const { t } = useTranslation("tabMenu");
   const close = (target: Tab) => (onClose ? onClose(target) : TabWorkspace.close(target.id));
   const closeTabs = async (direction: (typeof bulkCloseActions)[number]["direction"]) => {
-    for (const target of TabWorkspace.getTabsToClose(tab.id, direction)) {
-      if (TabWorkspace.canCloseInBulk(target) && (await close(target)) === false) break;
+    const targets = TabWorkspace.getTabsToClose(tab.id, direction).filter((target) =>
+      TabWorkspace.canCloseInBulk(target),
+    );
+    if (targets.length === 0) return;
+    if (onCloseMany) {
+      await onCloseMany(targets);
+      return;
     }
+    if (onClose) {
+      await Promise.all(targets.map((target) => onClose(target)));
+      return;
+    }
+    await TabWorkspace.closeMany(
+      targets.map((target) => target.id),
+      { animate: false },
+    );
   };
   return (
     <ContextMenu>
