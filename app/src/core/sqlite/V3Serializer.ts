@@ -106,6 +106,42 @@ import { computeColumnCanonicalKey, decodeV3CellValue } from "./V3CellCodec";
 
 export { computeColumnCanonicalKey, decodeV3CellValue };
 
+export function encodePenStrokeSegments(segments: PenStrokeSegment[]): number[] {
+  const out: number[] = new Array(segments.length * 3);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const base = i * 3;
+    out[base] = Number.isFinite(seg.location.x) ? Math.round(seg.location.x * 100) / 100 : 0;
+    out[base + 1] = Number.isFinite(seg.location.y) ? Math.round(seg.location.y * 100) / 100 : 0;
+    out[base + 2] = Number.isFinite(seg.pressure) ? Math.round(seg.pressure * 1000) / 1000 : 0.5;
+  }
+  return out;
+}
+
+export function decodePenStrokeSegments(raw: unknown): PenStrokeSegment[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  if (typeof raw[0] === "number") {
+    const out: PenStrokeSegment[] = [];
+    for (let i = 0; i + 1 < raw.length; i += 3) {
+      const x = Number(raw[i]) || 0;
+      const y = Number(raw[i + 1]) || 0;
+      const pRaw = raw[i + 2];
+      const pressure = typeof pRaw === "number" && Number.isFinite(pRaw) ? pRaw : 0.5;
+      out.push(new PenStrokeSegment(new Vector(x, y), pressure));
+    }
+    return out;
+  }
+  return raw
+    .filter((s): s is { x: number; y: number; pressure?: number } => Boolean(s && typeof s === "object"))
+    .map(
+      (s) =>
+        new PenStrokeSegment(
+          new Vector(Number(s.x) || 0, Number(s.y) || 0),
+          typeof s.pressure === "number" ? s.pressure : 0.5,
+        ),
+    );
+}
+
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw || raw === "{}" || raw === "[]") return fallback;
   try {
@@ -130,16 +166,7 @@ function getEntityGeometryRect(entity: Entity): { x: number; y: number; w: numbe
     if (entity.segments.length === 0) {
       return { x: 0, y: 0, w: 0, h: 0 };
     }
-    let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const seg of entity.segments) {
-      minX = Math.min(minX, seg.location.x);
-      minY = Math.min(minY, seg.location.y);
-      maxX = Math.max(maxX, seg.location.x);
-      maxY = Math.max(maxY, seg.location.y);
-    }
+    const [minX, minY, maxX, maxY] = entity.getBoundsTuple();
     return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
   }
   const rect = entity.collisionBox.getRectangle();
@@ -379,11 +406,7 @@ export function serializeEntityToV3Record(
     props = {
       color: encodeColor(entity.color),
       width: entity.width,
-      segments: entity.segments.map((s) => ({
-        x: s.location.x,
-        y: s.location.y,
-        pressure: s.pressure,
-      })),
+      segments: encodePenStrokeSegments(entity.segments),
     };
   } else {
     return null;
@@ -695,16 +718,7 @@ export function instantiateEntityFromV3Record(
       });
       break;
     case "pen_stroke": {
-      const rawSegments = Array.isArray(props.segments) ? props.segments : [];
-      const segments = rawSegments
-        .filter((s): s is { x: number; y: number; pressure?: number } => Boolean(s && typeof s === "object"))
-        .map(
-          (s) =>
-            new PenStrokeSegment(
-              new Vector(Number(s.x) || 0, Number(s.y) || 0),
-              typeof s.pressure === "number" ? s.pressure : 0.5,
-            ),
-        );
+      const segments = decodePenStrokeSegments(props.segments);
       entity = new PenStroke(project, {
         uuid: rec.uuid,
         segments,
@@ -997,11 +1011,7 @@ export function serializeProjectToV3Payload(source: ProjectDataSourceLike): V3Im
       props = {
         color: encodeColor(entity.color),
         width: entity.width,
-        segments: entity.segments.map((s) => ({
-          x: s.location.x,
-          y: s.location.y,
-          pressure: s.pressure,
-        })),
+        segments: encodePenStrokeSegments(entity.segments),
       };
     } else {
       return;
@@ -1438,16 +1448,7 @@ function instantiateEntityFromHydration(
         needsSectionAdjust: false,
       };
     case "pen_stroke": {
-      const rawSegments = Array.isArray(props.segments) ? props.segments : [];
-      const segments = rawSegments
-        .filter((s): s is { x: number; y: number; pressure?: number } => Boolean(s && typeof s === "object"))
-        .map(
-          (s) =>
-            new PenStrokeSegment(
-              new Vector(Number(s.x) || 0, Number(s.y) || 0),
-              typeof s.pressure === "number" ? s.pressure : 0.5,
-            ),
-        );
+      const segments = decodePenStrokeSegments(props.segments);
       return {
         entity: new PenStroke(project, {
           uuid,

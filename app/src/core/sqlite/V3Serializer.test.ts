@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { Color, Vector } from "@graphif/data-structures";
-import { Rectangle } from "@graphif/shapes";
+import { Line, Rectangle } from "@graphif/shapes";
 
 vi.mock("@/core/Project", () => ({
   Project: class Project {},
@@ -44,10 +44,13 @@ import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import type { PrgTableData } from "@/types/table";
 import {
   computeColumnCanonicalKey,
+  decodePenStrokeSegments,
+  encodePenStrokeSegments,
   extractPlainTextFromDetails,
   hydrateV3OpenResult,
   serializeProjectToV3Payload,
 } from "./V3Serializer";
+import { applyDocChangeSet } from "./V3PatchApplier";
 import type { V3DocumentOpenResult, V3PackedDocumentOpenResult } from "./DocClient";
 import { StageManager } from "@/core/stage/stageManager/StageManager";
 
@@ -386,5 +389,92 @@ describe("V3Serializer", () => {
     expect(bounds.height).toBeGreaterThan(0);
     // 独立单跑实测 ~21ms；留足并行测试 CPU 竞争余量防止偶发抖动
     expect(tHydrate + tIndex).toBeLessThan(350);
+  });
+
+  it("encodes PenStroke segments compactly while decoding legacy object arrays and fixing V3PatchApplier collisionBox", () => {
+    const segs = [
+      new PenStrokeSegment(new Vector(12.3456, -7.8912), 0.65432),
+      new PenStrokeSegment(new Vector(100.123, 50.987), 0.91234),
+    ];
+    const encoded = encodePenStrokeSegments(segs);
+    expect(encoded).toEqual([12.35, -7.89, 0.654, 100.12, 50.99, 0.912]);
+    const decodedCompact = decodePenStrokeSegments(encoded);
+    expect(decodedCompact).toHaveLength(2);
+    expect(decodedCompact[0].location.x).toBe(12.35);
+    expect(decodedCompact[0].pressure).toBe(0.654);
+
+    // 兼容旧版 [{ x, y, pressure }] 格式
+    const decodedLegacy = decodePenStrokeSegments([
+      { x: 1, y: 2, pressure: 0.4 },
+      { x: 30, y: 40, pressure: 0.8 },
+    ]);
+    expect(decodedLegacy).toHaveLength(2);
+    expect(decodedLegacy[1].location.x).toBe(30);
+    expect(decodedLegacy[1].pressure).toBe(0.8);
+
+    // 验证 V3PatchApplier 更新 PenStroke 后 collisionBox 保持 Line[]（而非退化为 Rectangle）
+    const project = makeStubProject();
+    project.stageManager = new StageManager(project);
+    const stroke = new PenStroke(project, {
+      uuid: "pen-patch-1",
+      segments: [new PenStrokeSegment(new Vector(0, 0), 1), new PenStrokeSegment(new Vector(10, 0), 1)],
+      color: new Color(255, 0, 0, 1),
+      width: 5,
+    });
+    project.stage = [stroke];
+    project.stageManager.rebuildAllIndexes();
+
+    applyDocChangeSet(
+      project,
+      {
+        docId: "doc-v3-roundtrip",
+        canonicalPath: "/tmp/board.prg",
+        revision: 2,
+        originWindow: "main",
+        source: "command",
+        dirtyEntities: [
+          {
+            uuid: "pen-patch-1",
+            kind: "pen_stroke",
+            parentSectionUuid: null,
+            text: "",
+            detailsJson: "[]",
+            detailsPlain: "",
+            x: 20,
+            y: 30,
+            w: 40,
+            h: 50,
+            propsJson: JSON.stringify({
+              color: [0, 255, 0, 1],
+              width: 8,
+              segments: [20, 30, 0.5, 60, 80, 1.0],
+            }),
+            createdAt: 100,
+            updatedAt: 200,
+            isRow: false,
+            sortOrder: 0,
+          },
+        ],
+        deletedEntityUuids: [],
+        dirtyEdges: [],
+        deletedEdgeUuids: [],
+        dirtyAssociations: [],
+        deletedAssociationUuids: [],
+        dirtyCells: [],
+        deletedCells: [],
+        schemaChanged: false,
+        metadataChanged: false,
+        canUndo: true,
+        canRedo: false,
+        undoCursor: 1,
+      },
+      { notifyTable: false },
+    );
+
+    expect(stroke.width).toBe(8);
+    expect(stroke.segments).toHaveLength(2);
+    expect(stroke.segments[1].location.x).toBe(60);
+    expect(stroke.collisionBox.shapes).toHaveLength(1);
+    expect(stroke.collisionBox.shapes[0]).toBeInstanceOf(Line);
   });
 });

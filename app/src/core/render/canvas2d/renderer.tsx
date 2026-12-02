@@ -111,7 +111,7 @@ export class Renderer {
    */
   private syncViewportImageBitmaps(viewRectangle: Rectangle) {
     const cache = this.project.imageBitmapCache;
-    if (!cache) return;
+    if (!cache || !this.project.stageManager.hasImageNodes()) return;
     const bufferedRect = new Rectangle(
       new Vector(viewRectangle.left - viewRectangle.width, viewRectangle.top - viewRectangle.height),
       new Vector(viewRectangle.width * 3, viewRectangle.height * 3),

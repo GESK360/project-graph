@@ -1,12 +1,15 @@
 import { Settings } from "@/core/service/Settings";
 import { ControllerClass } from "@/core/service/controlService/controller/ControllerClass";
+import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Vector } from "@graphif/data-structures";
+import { Line, Rectangle } from "@graphif/shapes";
 
 /**
  * 所有和笔迹控制特定的逻辑都在这里
  */
 export class ControllerPenStrokeControlClass extends ControllerClass {
   public isAdjusting = false;
+  private hoveredPenStrokes: PenStroke[] = [];
   /**
    * Alt键右键按下时的位置
    */
@@ -32,16 +35,34 @@ export class ControllerPenStrokeControlClass extends ControllerClass {
     }
   };
 
+  private clearHoveredPenStrokes() {
+    for (const stroke of this.hoveredPenStrokes) {
+      stroke.isMouseHover = false;
+    }
+    this.hoveredPenStrokes.length = 0;
+  }
+
   public mousemove: (event: MouseEvent) => void = (event) => {
     if (Settings.mouseLeftMode === "selectAndMove") {
-      // 检查鼠标是否悬浮在笔迹上
+      // 检查鼠标是否悬浮在笔迹上（优先走 RBush R-Tree 候选集，避免全图扫描）
+      this.clearHoveredPenStrokes();
       const location = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
-      for (const node of this.project.stageManager.getPenStrokes()) {
-        node.isMouseHover = false;
-        if (node.collisionBox.isContainsPoint(location)) {
+      const tol = Line.pointHitTolerance;
+      const candidates =
+        typeof this.project.stageManager.queryEntitiesInRect === "function"
+          ? this.project.stageManager.queryEntitiesInRect(
+              new Rectangle(new Vector(location.x - tol, location.y - tol), new Vector(tol * 2, tol * 2)),
+              { preserveOrder: false },
+            )
+          : this.project.stageManager.getPenStrokes();
+      for (const node of candidates) {
+        if (node instanceof PenStroke && node.collisionBox.isContainsPoint(location)) {
           node.isMouseHover = true;
+          this.hoveredPenStrokes.push(node);
         }
       }
+    } else if (this.hoveredPenStrokes.length > 0) {
+      this.clearHoveredPenStrokes();
     }
     if (Settings.mouseLeftMode === "draw") {
       if (this.project.controller.pressingKeySet.has("alt") && this.project.controller.isMouseDown[2]) {
@@ -50,6 +71,11 @@ export class ControllerPenStrokeControlClass extends ControllerClass {
       }
     }
   };
+
+  public mouseMoveOutWindowForcedShutdown(outsideLocation: Vector) {
+    super.mouseMoveOutWindowForcedShutdown(outsideLocation);
+    this.clearHoveredPenStrokes();
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   public mouseup: (event: MouseEvent) => void = (_event) => {

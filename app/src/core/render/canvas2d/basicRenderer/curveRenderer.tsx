@@ -1,8 +1,14 @@
 import { Project, service } from "@/core/Project";
 import { buildVariableWidthStrokeOutline } from "@/core/service/controlService/controller/concrete/handwritingGeometry";
-import { PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
+import { PenStroke, PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
 import { Color, Vector } from "@graphif/data-structures";
 import { CubicBezierCurve, SymmetryCurve } from "@graphif/shapes";
+
+export type PenStrokeBatchRenderState = {
+  fillStyle: string;
+  strokeStyle: string;
+  lineWidth: number;
+};
 
 /**
  * 关于各种曲线和直线的渲染
@@ -121,6 +127,61 @@ export class CurveRenderer {
     }
     ctx.closePath();
     ctx.fill();
+  }
+
+  /**
+   * 在已施加世界→视图仿射变换且已设置 round cap/join 的 Canvas 上下文中直接绘制缓存好的世界空间 Path2D。
+   */
+  renderPenStrokeInWorldSpace(
+    penStroke: PenStroke,
+    colorCss: string,
+    scale: number,
+    batchState?: PenStrokeBatchRenderState,
+  ): boolean {
+    const cache = penStroke.getRenderCache();
+    if (!cache) return false;
+    const ctx = this.project.canvas.ctx;
+    const safeScale = Math.max(scale, 0.000001);
+    const width = penStroke.width ?? 5;
+    const hasOffset = cache.offsetX !== 0 || cache.offsetY !== 0;
+    if (hasOffset) {
+      ctx.translate(cache.offsetX, cache.offsetY);
+    }
+
+    if (safeScale <= 0.065 || (cache.isVariableWidth && cache.maxPressure * width * safeScale < 0.9)) {
+      const worldLineWidth = Math.max(0.5 / safeScale, cache.avgPressure * width);
+      if (!batchState || batchState.strokeStyle !== colorCss) {
+        ctx.strokeStyle = colorCss;
+        if (batchState) batchState.strokeStyle = colorCss;
+      }
+      if (!batchState || batchState.lineWidth !== worldLineWidth) {
+        ctx.lineWidth = worldLineWidth;
+        if (batchState) batchState.lineWidth = worldLineWidth;
+      }
+      ctx.stroke(cache.lodPath);
+    } else if (!cache.isVariableWidth) {
+      const worldLineWidth = Math.max(0.5 / safeScale, cache.minPressure * width);
+      if (!batchState || batchState.strokeStyle !== colorCss) {
+        ctx.strokeStyle = colorCss;
+        if (batchState) batchState.strokeStyle = colorCss;
+      }
+      if (!batchState || batchState.lineWidth !== worldLineWidth) {
+        ctx.lineWidth = worldLineWidth;
+        if (batchState) batchState.lineWidth = worldLineWidth;
+      }
+      ctx.stroke(cache.mainPath);
+    } else {
+      if (!batchState || batchState.fillStyle !== colorCss) {
+        ctx.fillStyle = colorCss;
+        if (batchState) batchState.fillStyle = colorCss;
+      }
+      ctx.fill(cache.mainPath);
+    }
+
+    if (hasOffset) {
+      ctx.translate(-cache.offsetX, -cache.offsetY);
+    }
+    return true;
   }
 
   /**

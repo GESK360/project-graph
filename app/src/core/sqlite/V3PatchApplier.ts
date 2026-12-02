@@ -11,7 +11,7 @@ import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
-import { PenStroke, PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
+import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
@@ -23,6 +23,7 @@ import { Rectangle } from "@graphif/shapes";
 import type { Value } from "platejs";
 import type { DocChangeSet, V3EntityRecord } from "./DocClient";
 import {
+  decodePenStrokeSegments,
   decodeV3CellValue,
   hydrateTableColumnsFromV3,
   hydrateTableViewsFromV3,
@@ -181,17 +182,7 @@ function patchExistingEntityInPlace(
   } else if (existing instanceof PenStroke) {
     existing.color = decodeColor(props.color);
     existing.width = typeof props.width === "number" ? props.width : 5;
-    const rawSegments = Array.isArray(props.segments) ? props.segments : [];
-    existing.segments = rawSegments
-      .filter((s): s is { x: number; y: number; pressure?: number } => Boolean(s && typeof s === "object"))
-      .map(
-        (s) =>
-          new PenStrokeSegment(
-            new Vector(Number(s.x) || 0, Number(s.y) || 0),
-            typeof s.pressure === "number" ? s.pressure : 0.5,
-          ),
-      );
-    existing.collisionBox = new CollisionBox([rect]);
+    existing.replaceSegments(decodePenStrokeSegments(props.segments), { notify: false });
   }
 
   return { props, topologyChanged };

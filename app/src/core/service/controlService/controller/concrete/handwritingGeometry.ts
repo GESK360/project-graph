@@ -586,6 +586,87 @@ export function buildVariableWidthStrokeOutline(
   return outline;
 }
 
+/**
+ * 迭代式 Ramer-Douglas-Peucker 笔迹抽稀，在空间容差与压感容差内移除冗余采样点。
+ */
+export function simplifyPenStrokePoints(
+  points: PressurePoint[],
+  toleranceWorld: number,
+  pressureTolerance = 0.035,
+): PressurePoint[] {
+  if (points.length <= 2 || !Number.isFinite(toleranceWorld) || toleranceWorld <= 0) {
+    return points.map((p) => ({ x: p.x, y: p.y, pressure: p.pressure }));
+  }
+
+  const len = points.length;
+  const keep = new Uint8Array(len);
+  keep[0] = 1;
+  keep[len - 1] = 1;
+
+  const tolSq = toleranceWorld * toleranceWorld;
+  const pTol = Number.isFinite(pressureTolerance) && pressureTolerance > 0 ? pressureTolerance : 0.035;
+  const stack: Array<[number, number]> = [[0, len - 1]];
+
+  while (stack.length > 0) {
+    const [startIdx, endIdx] = stack.pop()!;
+    if (endIdx - startIdx <= 1) continue;
+
+    const start = points[startIdx];
+    const end = points[endIdx];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lenSq = dx * dx + dy * dy;
+    const dp = end.pressure - start.pressure;
+
+    let maxDistSq = -1;
+    let distSplitIdx = -1;
+    let maxPressureDiff = -1;
+    let pressureSplitIdx = -1;
+
+    for (let i = startIdx + 1; i < endIdx; i++) {
+      const pt = points[i];
+      let t = 0;
+      let distSq: number;
+      if (lenSq === 0) {
+        const pdx = pt.x - start.x;
+        const pdy = pt.y - start.y;
+        distSq = pdx * pdx + pdy * pdy;
+      } else {
+        t = Math.max(0, Math.min(1, ((pt.x - start.x) * dx + (pt.y - start.y) * dy) / lenSq));
+        const projX = start.x + t * dx;
+        const projY = start.y + t * dy;
+        const ex = pt.x - projX;
+        const ey = pt.y - projY;
+        distSq = ex * ex + ey * ey;
+      }
+      if (distSq > maxDistSq) {
+        maxDistSq = distSq;
+        distSplitIdx = i;
+      }
+      const pressureDiff = Math.abs(pt.pressure - (start.pressure + dp * t));
+      if (pressureDiff > maxPressureDiff) {
+        maxPressureDiff = pressureDiff;
+        pressureSplitIdx = i;
+      }
+    }
+
+    const splitIdx = maxDistSq > tolSq ? distSplitIdx : maxPressureDiff > pTol ? pressureSplitIdx : -1;
+    if (splitIdx !== -1) {
+      keep[splitIdx] = 1;
+      stack.push([startIdx, splitIdx], [splitIdx, endIdx]);
+    }
+  }
+
+  const result: PressurePoint[] = [];
+  for (let i = 0; i < len; i++) {
+    if (keep[i]) {
+      const pt = points[i];
+      result.push({ x: pt.x, y: pt.y, pressure: pt.pressure });
+    }
+  }
+  return result;
+}
+
 export function splitStrokeByEraser(
   stroke: PressurePoint[],
   eraserStart: HandwritingPoint,
@@ -600,14 +681,35 @@ export function splitStrokeByEraser(
   let erased = false;
   let current: PressurePoint[] = [];
   const segments: PressurePoint[][] = [];
+  const pushPointIfDistinct = (pt: PressurePoint) => {
+    const prev = current.at(-1);
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.0001) {
+      current.push({ x: pt.x, y: pt.y, pressure: pt.pressure });
+    }
+  };
   const finishSegment = () => {
-    if (current.length >= 2) segments.push(current);
+    if (current.length >= 2) {
+      const simplified =
+        erased && current.length > 4 ? simplifyPenStrokePoints(current, 0.35 / safeScale, 0.03) : current;
+      segments.push(simplified);
+    }
     current = [];
   };
 
   for (let segmentIndex = 1; segmentIndex < stroke.length; segmentIndex++) {
     const start = stroke[segmentIndex - 1];
     const end = stroke[segmentIndex];
+    const maxSegRadius = eraserRadius + (Math.max(start.pressure, end.pressure) * strokeWidth) / (2 * safeScale);
+
+    // 未命中整段直接跳过重采样，避免把未擦到的笔迹膨胀成高密点集
+    if (!sweptEraserHitsStrokeSegment(eraserStart, eraserEnd, start, end, maxSegRadius, shape)) {
+      if (current.length === 0) {
+        pushPointIfDistinct(start);
+      }
+      pushPointIfDistinct(end);
+      continue;
+    }
+
     const distance = Math.hypot(end.x - start.x, end.y - start.y);
     const sampleCount = Math.max(1, Math.min(4096, Math.ceil((distance * safeScale) / 2)));
     for (let sampleIndex = segmentIndex === 1 ? 0 : 1; sampleIndex <= sampleCount; sampleIndex++) {
@@ -621,11 +723,8 @@ export function splitStrokeByEraser(
       if (sweptEraserHitsStrokeSegment(eraserStart, eraserEnd, sample, sample, radius, shape)) {
         erased = true;
         finishSegment();
-      } else if (
-        current.length === 0 ||
-        Math.hypot(sample.x - current.at(-1)!.x, sample.y - current.at(-1)!.y) > 0.0001
-      ) {
-        current.push(sample);
+      } else {
+        pushPointIfDistinct(sample);
       }
     }
   }

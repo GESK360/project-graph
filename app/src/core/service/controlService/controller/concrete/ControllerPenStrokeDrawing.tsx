@@ -11,10 +11,12 @@ import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { CursorNameEnum } from "@/types/cursors";
 import { isMac } from "@/utils/platform";
 import { Color, mixColors, Vector } from "@graphif/data-structures";
+import { Rectangle } from "@graphif/shapes";
 import { getPointerSamples } from "../ControllerInput";
 import {
   eraserScreenDiameterToWorldRadius,
   getPenStrokeLength,
+  simplifyPenStrokePoints,
   splitStrokeByEraser,
   StrokePressureTracker,
   sweptEraserHitsStrokeSegment,
@@ -40,6 +42,7 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
   private activeEraser: HandwritingEraser | undefined;
   private lastEraserLocation: Vector | null = null;
   private erasedWhileUsingEraser = false;
+  private needsEraserSectionSync = false;
   private pressureTracker: StrokePressureTracker | null = null;
   private hidCursorDuringStroke = false;
 
@@ -69,6 +72,7 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
     this.activeStrokeColor = activePen ? Color.fromCss(activePen.color) : this.getCurrentStrokeColor();
     this.lastEraserLocation = null;
     this.erasedWhileUsingEraser = false;
+    this.needsEraserSectionSync = false;
     if (this.activeEraser) {
       const eraserLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
       this.lastEraserLocation = eraserLocation;
@@ -139,6 +143,9 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
   public mouseup = (event: MouseEvent) => {
     if (!this._isUsing || event.button !== 0) return;
     if (this.activeEraser) {
+      if (this.needsEraserSectionSync) {
+        this.project.stageManager.updateReferences?.({ skipIndexRebuild: true });
+      }
       if (this.erasedWhileUsingEraser) this.project.historyManager.recordStep();
       this.releaseMouseAndClear();
       return;
@@ -231,18 +238,24 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
         color: this.activeStrokeColor.clone(),
         width: this.activeStrokeWidth,
       });
-      this.project.stageManager.add(stroke);
+      this.project.stageManager.add(stroke, true);
       this.tryAttachStrokeToSection(stroke, new Vector(startX, startY), new Vector(endX, endY));
     } else {
-      // 普通笔迹
+      // 普通笔迹：抬手时做轻量 RDP 抽稀，保留拐点与压感变化
+      const scale = Math.max(this.project.camera.currentScale, 0.000001);
+      const simplified = simplifyPenStrokePoints(
+        this.currentSegments.map((seg) => ({ x: seg.location.x, y: seg.location.y, pressure: seg.pressure })),
+        0.45 / scale,
+        0.035,
+      ).map((pt) => new PenStrokeSegment(new Vector(pt.x, pt.y), pt.pressure));
       const stroke = new PenStroke(this.project, {
-        segments: this.currentSegments,
+        segments: simplified.length >= 2 ? simplified : this.currentSegments,
         color: this.activeStrokeColor.clone(),
         width: this.activeStrokeWidth,
       });
-      this.project.stageManager.add(stroke);
-      const startPt = this.currentSegments[0].location;
-      const endPt = this.currentSegments[this.currentSegments.length - 1].location;
+      this.project.stageManager.add(stroke, true);
+      const startPt = stroke.segments[0].location;
+      const endPt = stroke.segments[stroke.segments.length - 1].location;
       this.tryAttachStrokeToSection(stroke, startPt, endPt);
     }
     this.project.historyManager.recordStep();
@@ -273,6 +286,7 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
     this.currentSegments = [];
     this.lastEraserLocation = null;
     this.erasedWhileUsingEraser = false;
+    this.needsEraserSectionSync = false;
     this.activeEraser = undefined;
     this.pressureTracker = null;
     this._isUsing = false;
@@ -286,6 +300,9 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
   public mouseMoveOutWindowForcedShutdown(_outsideLocation: Vector) {
     super.mouseMoveOutWindowForcedShutdown(_outsideLocation);
     if (this._isUsing) {
+      if (this.activeEraser && this.needsEraserSectionSync) {
+        this.project.stageManager.updateReferences?.({ skipIndexRebuild: true });
+      }
       if (this.activeEraser && this.erasedWhileUsingEraser) this.project.historyManager.recordStep();
       this.releaseMouseAndClear();
     }
@@ -377,6 +394,42 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
     this.erasedWhileUsingEraser = true;
   }
 
+  private queryCandidatePenStrokes(
+    eraserStart: Vector,
+    eraserEnd: Vector,
+    eraserRadius: number,
+    scale: number,
+  ): PenStroke[] {
+    if (typeof this.project.stageManager.queryEntitiesInRect !== "function") {
+      return this.project.stageManager.getPenStrokes();
+    }
+    const maxW = Math.max(50, this.project.stageManager.getMaxPenStrokeWidth?.() ?? 50);
+    const queryPad = eraserRadius + (maxW * 2) / (2 * scale);
+    const minX = Math.min(eraserStart.x, eraserEnd.x) - queryPad;
+    const minY = Math.min(eraserStart.y, eraserEnd.y) - queryPad;
+    const maxX = Math.max(eraserStart.x, eraserEnd.x) + queryPad;
+    const maxY = Math.max(eraserStart.y, eraserEnd.y) + queryPad;
+    const candidates = this.project.stageManager.queryEntitiesInRect(
+      new Rectangle(new Vector(minX, minY), new Vector(maxX - minX, maxY - minY)),
+      { preserveOrder: false },
+    );
+    const result: PenStroke[] = [];
+    for (const entity of candidates) {
+      if (entity instanceof PenStroke) {
+        result.push(entity);
+      }
+    }
+    return result;
+  }
+
+  private getStrokeBoundsTuple(stroke: PenStroke): [number, number, number, number] {
+    if (typeof stroke.getBoundsTuple === "function") {
+      return stroke.getBoundsTuple();
+    }
+    const rect = stroke.collisionBox.getRectangle();
+    return [rect.left, rect.top, rect.right, rect.bottom];
+  }
+
   private erasePointAlong(eraserStart: Vector, eraserEnd: Vector, eraser: HandwritingEraser) {
     const scale = Math.max(this.project.camera.currentScale, 0.000001);
     const eraserRadius = eraserScreenDiameterToWorldRadius(eraser.size, scale);
@@ -384,18 +437,22 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
     const deletedStrokes: Array<{ stroke: PenStroke; section: PenStroke["parentSection"] }> = [];
     const newFragments: Array<{ stroke: PenStroke; section: PenStroke["parentSection"] }> = [];
 
-    for (const stroke of this.project.stageManager.getPenStrokes()) {
+    const candidates = this.queryCandidatePenStrokes(eraserStart, eraserEnd, eraserRadius, scale);
+    const eMinX = Math.min(eraserStart.x, eraserEnd.x);
+    const eMinY = Math.min(eraserStart.y, eraserEnd.y);
+    const eMaxX = Math.max(eraserStart.x, eraserEnd.x);
+    const eMaxY = Math.max(eraserStart.y, eraserEnd.y);
+
+    for (const stroke of candidates) {
       if (stroke.isHiddenBySectionCollapse || stroke.segments.length < 2) continue;
       const strokeWidth = stroke.width ?? 5;
-      const maxPressure = stroke.segments.reduce((max, segment) => Math.max(max, segment.pressure), 0);
+      const maxPressure =
+        typeof stroke.maxPressure === "number"
+          ? stroke.maxPressure
+          : stroke.segments.reduce((max, segment) => Math.max(max, segment.pressure), 0);
       const padding = eraserRadius + (maxPressure * strokeWidth) / (2 * scale);
-      const bounds = stroke.collisionBox.getRectangle();
-      if (
-        bounds.location.x + bounds.size.x < Math.min(eraserStart.x, eraserEnd.x) - padding ||
-        bounds.location.y + bounds.size.y < Math.min(eraserStart.y, eraserEnd.y) - padding ||
-        bounds.location.x > Math.max(eraserStart.x, eraserEnd.x) + padding ||
-        bounds.location.y > Math.max(eraserStart.y, eraserEnd.y) + padding
-      ) {
+      const [bMinX, bMinY, bMaxX, bMaxY] = this.getStrokeBoundsTuple(stroke);
+      if (bMaxX < eMinX - padding || bMaxY < eMinY - padding || bMinX > eMaxX + padding || bMinY > eMaxY + padding) {
         continue;
       }
 
@@ -437,35 +494,42 @@ export class ControllerPenStrokeDrawingClass extends ControllerClass {
 
     if (changedStrokes.length === 0) return;
     for (const { stroke, section } of deletedStrokes) {
-      if (section) this.project.sectionInOutManager.entityDropParent(stroke, false);
+      if (section) {
+        this.project.sectionInOutManager.entityDropParent(stroke, false);
+        this.needsEraserSectionSync = true;
+      }
       this.project.stageManager.delete(stroke);
     }
     for (const { stroke, section } of newFragments) {
-      if (section) this.project.sectionInOutManager.attachEntityToSection(stroke, section);
+      if (section) {
+        this.project.sectionInOutManager.attachEntityToSection(stroke, section);
+        this.needsEraserSectionSync = true;
+      }
     }
-    this.project.stageManager.updateReferences();
     this.erasedWhileUsingEraser = true;
   }
 
   private getStrokesHitByEraser(eraserStart: Vector, eraserEnd: Vector, eraser: HandwritingEraser) {
-    const strokes = this.project.stageManager.getPenStrokes();
-    if (strokes.length === 0) return [];
     const scale = Math.max(this.project.camera.currentScale, 0.000001);
     const eraserRadius = eraserScreenDiameterToWorldRadius(eraser.size, scale);
+    const strokes = this.queryCandidatePenStrokes(eraserStart, eraserEnd, eraserRadius, scale);
+    if (strokes.length === 0) return [];
     const shape = eraser.shape;
+    const eMinX = Math.min(eraserStart.x, eraserEnd.x);
+    const eMinY = Math.min(eraserStart.y, eraserEnd.y);
+    const eMaxX = Math.max(eraserStart.x, eraserEnd.x);
+    const eMaxY = Math.max(eraserStart.y, eraserEnd.y);
 
     return strokes.filter((stroke) => {
       if (stroke.isHiddenBySectionCollapse || stroke.segments.length < 2) return false;
-      const maxPressure = stroke.segments.reduce((max, segment) => Math.max(max, segment.pressure), 0);
+      const maxPressure =
+        typeof stroke.maxPressure === "number"
+          ? stroke.maxPressure
+          : stroke.segments.reduce((max, segment) => Math.max(max, segment.pressure), 0);
       const strokeWidth = stroke.width ?? 5;
       const padding = eraserRadius + (maxPressure * strokeWidth) / (2 * scale);
-      const bounds = stroke.collisionBox.getRectangle();
-      if (
-        bounds.location.x + bounds.size.x < Math.min(eraserStart.x, eraserEnd.x) - padding ||
-        bounds.location.y + bounds.size.y < Math.min(eraserStart.y, eraserEnd.y) - padding ||
-        bounds.location.x > Math.max(eraserStart.x, eraserEnd.x) + padding ||
-        bounds.location.y > Math.max(eraserStart.y, eraserEnd.y) + padding
-      ) {
+      const [bMinX, bMinY, bMaxX, bMaxY] = this.getStrokeBoundsTuple(stroke);
+      if (bMaxX < eMinX - padding || bMaxY < eMinY - padding || bMinX > eMaxX + padding || bMinY > eMaxY + padding) {
         return false;
       }
 

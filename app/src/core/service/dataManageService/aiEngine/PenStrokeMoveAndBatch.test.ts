@@ -137,4 +137,45 @@ describe("PenStroke.moveTo and batch canvas tools", () => {
     expect(secRes.sections[1].childRefs).toHaveLength(1);
     expect(project.historyManager.recordStep).toHaveBeenCalledTimes(2);
   });
+
+  it("caches bounds on move and refreshes spatial index and dirty state on replaceSegments", () => {
+    const updateSpatialIndex = vi.fn();
+    const markGeometryDirty = vi.fn();
+    const mockProject: any = {
+      stageManager: { updateSpatialIndex },
+      docCommandBus: { markGeometryDirty },
+    };
+    const stroke = new PenStroke(mockProject, {
+      segments: [
+        new PenStrokeSegment(new Vector(0, 0), 0.8),
+        new PenStrokeSegment(new Vector(40, 20), 0.8),
+        new PenStrokeSegment(new Vector(80, 60), 0.8),
+      ],
+      color: new Color(255, 0, 0, 1),
+      width: 6,
+    });
+
+    expect(stroke.getBoundsTuple()).toEqual([0, 0, 80, 60]);
+    expect(stroke.isUniformPressure).toBe(true);
+    const originalLines = [...stroke.collisionBox.shapes];
+
+    stroke.move(new Vector(15, -5));
+    expect(stroke.getBoundsTuple()).toEqual([15, -5, 95, 55]);
+    // Line instances are updated in place without reallocating collisionBox.shapes
+    expect(stroke.collisionBox.shapes[0]).toBe(originalLines[0]);
+    expect(stroke.collisionBox.getRectangle().location.x).toBe(15);
+    expect(stroke.collisionBox.getRectangle().location.y).toBe(-5);
+
+    updateSpatialIndex.mockClear();
+    markGeometryDirty.mockClear();
+    stroke.replaceSegments([
+      new PenStrokeSegment(new Vector(10, 10), 0.2),
+      new PenStrokeSegment(new Vector(50, 90), 1.0),
+    ]);
+    expect(stroke.getBoundsTuple()).toEqual([10, 10, 50, 90]);
+    expect(stroke.isUniformPressure).toBe(false);
+    expect(stroke.maxPressure).toBe(1.0);
+    expect(updateSpatialIndex).toHaveBeenCalledWith(stroke);
+    expect(markGeometryDirty).toHaveBeenCalledWith(stroke);
+  });
 });

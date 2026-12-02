@@ -23,7 +23,7 @@ import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { Direction } from "@/types/directions";
 // import { Serialized } from "@/types/node";
 import { Vector } from "@graphif/data-structures";
-import { Rectangle } from "@graphif/shapes";
+import { Line, Rectangle } from "@graphif/shapes";
 import RBush from "rbush";
 import { toast } from "sonner";
 import {
@@ -110,6 +110,9 @@ function finiteOr(v: number, fallback = 0): number {
 }
 
 function readEntityBoundsFast(entity: Entity): [number, number, number, number] {
+  if (entity instanceof PenStroke) {
+    return entity.getBoundsTuple();
+  }
   const box = entity.collisionBox;
   const shapes = box.shapes;
   if (shapes.length === 1) {
@@ -276,6 +279,7 @@ export class StageManager {
   private indexedStageRef: StageObject[] | null = null;
   private indexedStageLength = -1;
   private nextOrderSeq = 0;
+  private maxPenStrokeWidth = 5;
 
   constructor(private readonly project: Project) {}
 
@@ -309,6 +313,7 @@ export class StageManager {
     this.associationRTree.clear();
     this.associationSpatialByUuid.clear();
     this.nextOrderSeq = 0;
+    this.maxPenStrokeWidth = 5;
 
     const entitySpatialItems: EntitySpatialItem[] = [];
     const associationSpatialItems: AssociationSpatialItem[] = [];
@@ -348,8 +353,12 @@ export class StageManager {
       else if (obj instanceof ImageNode) this.imageNodesCache.push(obj);
       else if (obj instanceof ConnectPoint) this.connectPointsCache.push(obj);
       else if (obj instanceof UrlNode) this.urlNodesCache.push(obj);
-      else if (obj instanceof PenStroke) this.penStrokesCache.push(obj);
-      else if (obj instanceof SvgNode) this.svgNodesCache.push(obj);
+      else if (obj instanceof PenStroke) {
+        this.penStrokesCache.push(obj);
+        if ((obj.width ?? 5) > this.maxPenStrokeWidth) {
+          this.maxPenStrokeWidth = obj.width ?? 5;
+        }
+      } else if (obj instanceof SvgNode) this.svgNodesCache.push(obj);
       else if (obj instanceof LatexNode) this.latexNodesCache.push(obj);
     } else if (obj instanceof Association) {
       this.associationsCache.push(obj);
@@ -885,6 +894,14 @@ export class StageManager {
     this.syncIndexesIfNeeded();
     return [...this.imageNodesCache];
   }
+  hasImageNodes(): boolean {
+    this.syncIndexesIfNeeded();
+    return this.imageNodesCache.length > 0;
+  }
+  getMaxPenStrokeWidth(): number {
+    this.syncIndexesIfNeeded();
+    return this.maxPenStrokeWidth;
+  }
   getConnectPoints(): ConnectPoint[] {
     this.syncIndexesIfNeeded();
     return [...this.connectPointsCache];
@@ -946,6 +963,9 @@ export class StageManager {
       this.orderByUuid.delete(stageObject.uuid);
       this.removeFromTypedCaches(stageObject);
       if (stageObject instanceof Entity) {
+        if (stageObject.parentSection === null) {
+          this.removeFromArray(this.topLevelEntities, stageObject);
+        }
         const oldSpatial = this.entitySpatialByUuid.get(stageObject.uuid);
         if (oldSpatial) {
           this.entityRTree.remove(oldSpatial);
@@ -989,12 +1009,18 @@ export class StageManager {
   add(stageObject: StageObject, skipUpdateReferences = false) {
     this.project.stage.push(stageObject);
     this.branchCollapseState = undefined;
+    let didIncrementalIndex = false;
     if (this.indexedStageRef === this.project.stage && this.indexedStageLength === this.project.stage.length - 1) {
+      didIncrementalIndex = true;
+      const isNew = !this.byUuid.has(stageObject.uuid);
       const order = this.nextOrderSeq++;
       this.byUuid.set(stageObject.uuid, stageObject);
       this.orderByUuid.set(stageObject.uuid, order);
       this.addToTypedCaches(stageObject);
       if (stageObject instanceof Entity) {
+        if (isNew && stageObject.parentSection === null) {
+          this.topLevelEntities.push(stageObject);
+        }
         const item = makeEntitySpatialItem(stageObject, order);
         this.entitySpatialByUuid.set(stageObject.uuid, item);
         this.entityRTree.insert(item);
@@ -1010,7 +1036,7 @@ export class StageManager {
     }
     this.project?.docCommandBus?.notifyObjectAdded(stageObject);
     if (!skipUpdateReferences) {
-      this.updateReferences();
+      this.updateReferences(didIncrementalIndex ? { skipIndexRebuild: true } : undefined);
     }
   }
 
@@ -1463,16 +1489,41 @@ export class StageManager {
     sectionOnlyMode: boolean,
   ): T | null {
     if (prioritizePenStroke && !sectionOnlyMode) {
-      for (let i = entities.length - 1; i >= 0; i--) {
-        const entity = entities[i];
-        if (!(entity instanceof PenStroke)) {
-          continue;
+      if (entities === this.topLevelEntities) {
+        this.syncIndexesIfNeeded();
+        const tol = Line.pointHitTolerance;
+        const x = finiteOr(location.x);
+        const y = finiteOr(location.y);
+        const hits = this.entityRTree.search({
+          minX: x - tol,
+          minY: y - tol,
+          maxX: x + tol,
+          maxY: y + tol,
+        });
+        if (hits.length > 0) {
+          if (hits.length > 1) hits.sort((a, b) => b.order - a.order);
+          for (const item of hits) {
+            const entity = item.entity;
+            if (!(entity instanceof PenStroke) || entity.parentSection !== null || entity.isHiddenBySectionCollapse) {
+              continue;
+            }
+            if (entity.collisionBox.isContainsPoint(location)) {
+              return accept(entity) ? entity : null;
+            }
+          }
         }
-        if (entity.isHiddenBySectionCollapse) {
-          continue;
-        }
-        if (entity.collisionBox.isContainsPoint(location)) {
-          return accept(entity) ? entity : null;
+      } else {
+        for (let i = entities.length - 1; i >= 0; i--) {
+          const entity = entities[i];
+          if (!(entity instanceof PenStroke)) {
+            continue;
+          }
+          if (entity.isHiddenBySectionCollapse) {
+            continue;
+          }
+          if (entity.collisionBox.isContainsPoint(location)) {
+            return accept(entity) ? entity : null;
+          }
         }
       }
     }

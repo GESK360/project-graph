@@ -161,15 +161,82 @@ export class EntityRenderer {
       this.renderEntityTagShap(section);
     }
 
-    // 4. 渲染可视涂鸦实体
+    // 4. 渲染可视涂鸦实体（已由 RBush 视口裁剪，批量走世界空间 Path2D 缓存）
+    this.renderVisiblePenStrokes(visiblePenStrokes);
+  }
+
+  private renderVisiblePenStrokes(visiblePenStrokes: PenStroke[]) {
+    if (visiblePenStrokes.length === 0) return;
+
+    const drawable: PenStroke[] = [];
     for (const penStroke of visiblePenStrokes) {
-      if (this.project.renderer.isOverView(viewRectangle, penStroke)) {
+      if (penStroke.isHiddenBySectionCollapse || this.project.stageManager.isHiddenByBranchCollapse(penStroke)) {
         continue;
       }
       if (this.project.sectionMethods.isEntityHiddenByBigTitleSection(penStroke)) {
         continue;
       }
-      this.renderEntity(penStroke);
+      drawable.push(penStroke);
+    }
+    if (drawable.length === 0) return;
+
+    const scale = this.project.camera.currentScale;
+    const fallbackCss = this.project.stageStyleManager.currentStyle.StageObjectBorder.toString();
+
+    if (typeof Path2D !== "undefined") {
+      const ctx = this.project.canvas.ctx;
+      const renderer = this.project.renderer;
+      const cam = this.project.camera.location;
+      const shake = this.project.camera.shakeLocation;
+      const tx = renderer.w / 2 + shake.x - cam.x * scale;
+      const ty = renderer.h / 2 + shake.y - cam.y * scale;
+
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.scale(scale, scale);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const batchState = { fillStyle: "", strokeStyle: "", lineWidth: -1 };
+      for (const penStroke of drawable) {
+        this.project.curveRenderer.renderPenStrokeInWorldSpace(
+          penStroke,
+          penStroke.getColorCss(fallbackCss),
+          scale,
+          batchState,
+        );
+      }
+      ctx.restore();
+    } else {
+      for (const penStroke of drawable) {
+        this.renderPenStrokeBody(penStroke);
+      }
+    }
+
+    for (const penStroke of drawable) {
+      if (penStroke.isMouseHover) {
+        this.project.collisionBoxRenderer.render(
+          penStroke.collisionBox,
+          this.project.stageStyleManager.currentStyle.CollideBoxPreSelected,
+        );
+      }
+      if (penStroke.isSelected) {
+        this.project.collisionBoxRenderer.render(
+          penStroke.collisionBox,
+          this.project.stageStyleManager.currentStyle.CollideBoxSelected.toNewAlpha(0.5),
+        );
+      }
+      if (Array.isArray(penStroke.details) && penStroke.details.length > 0) {
+        if (scale > 0.065) {
+          this.project.entityDetailsButtonRenderer.render(penStroke);
+        }
+        this.renderEntityDetails(penStroke);
+      }
+      if (Settings.showDebug) {
+        this.renderEntityDebug(penStroke);
+      }
+      if (this.project.tagManager.hasTag(penStroke.uuid)) {
+        this.renderEntityTagShap(penStroke);
+      }
     }
   }
 
@@ -349,30 +416,35 @@ export class EntityRenderer {
     }
   }
 
-  /**
-   * 渲染涂鸦笔画
-   * TODO: 绘制时的碰撞箱应该有一个合适的宽度
-   * @param penStroke
-   */
-  private renderPenStroke(penStroke: PenStroke) {
+  private renderPenStrokeBody(penStroke: PenStroke) {
+    if (typeof Path2D !== "undefined") {
+      const ctx = this.project.canvas.ctx;
+      const renderer = this.project.renderer;
+      const scale = this.project.camera.currentScale;
+      const cam = this.project.camera.location;
+      const shake = this.project.camera.shakeLocation;
+      const tx = renderer.w / 2 + shake.x - cam.x * scale;
+      const ty = renderer.h / 2 + shake.y - cam.y * scale;
+      const fallbackCss = this.project.stageStyleManager.currentStyle.StageObjectBorder.toString();
+
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.scale(scale, scale);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const rendered = this.project.curveRenderer.renderPenStrokeInWorldSpace(
+        penStroke,
+        penStroke.getColorCss(fallbackCss),
+        scale,
+      );
+      ctx.restore();
+      if (rendered) return;
+    }
+
     let penStrokeColor = penStroke.color;
     if (penStrokeColor.a === 0) {
       penStrokeColor = this.project.stageStyleManager.currentStyle.StageObjectBorder.clone();
     }
-    // const path = penStroke.getPath();
-    // if (path.length <= 3) {
-    //   CurveRenderer.renderSolidLineMultipleWithWidth(
-    //     penStroke.getPath().map((v) => Renderer.transformWorld2View(v)),
-    //     penStrokeColor,
-    //     penStroke.getSegmentList().map((seg) => seg.width * this.project.camera.currentScale),
-    //   );
-    // } else {
-    //   CurveRenderer.renderSolidLineMultipleSmoothly(
-    //     penStroke.getPath().map((v) => Renderer.transformWorld2View(v)),
-    //     penStrokeColor,
-    //     penStroke.getSegmentList()[0].width * this.project.camera.currentScale,
-    //   );
-    // }
     this.project.curveRenderer.renderPenStroke(
       penStroke.segments.map((segment) => ({
         location: this.project.renderer.transformWorld2View(segment.location),
@@ -381,6 +453,14 @@ export class EntityRenderer {
       penStrokeColor,
       penStroke.width ?? 5,
     );
+  }
+
+  /**
+   * 渲染涂鸦笔画
+   * @param penStroke
+   */
+  private renderPenStroke(penStroke: PenStroke) {
+    this.renderPenStrokeBody(penStroke);
     if (penStroke.isMouseHover) {
       this.project.collisionBoxRenderer.render(
         penStroke.collisionBox,

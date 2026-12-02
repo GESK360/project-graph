@@ -24,9 +24,44 @@ vi.mock("i18next", () => ({ default: { t: (key: string) => key } }));
 vi.mock("@/core/Project", () => ({}));
 vi.mock("@/core/stage/stageObject/entity/PenStroke", () => ({
   PenStroke: class {
-    segments: unknown[];
-    constructor(_project: unknown, opts: { segments: unknown[] }) {
+    segments: Array<{ location: Vector; pressure: number }>;
+    color: Color;
+    width: number;
+    isHiddenBySectionCollapse = false;
+    parentSection: unknown = null;
+    collisionBox: { getRectangle: () => { location: Vector; size: Vector } };
+    constructor(
+      _project: unknown,
+      opts: { segments: Array<{ location: Vector; pressure: number }>; color?: Color; width?: number },
+    ) {
       this.segments = opts.segments;
+      this.color = opts.color ?? new Color(255, 255, 255, 1);
+      this.width = opts.width ?? 5;
+      this.collisionBox = {
+        getRectangle: () => {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const s of this.segments) {
+            minX = Math.min(minX, s.location.x);
+            minY = Math.min(minY, s.location.y);
+            maxX = Math.max(maxX, s.location.x);
+            maxY = Math.max(maxY, s.location.y);
+          }
+          return {
+            location: new Vector(minX, minY),
+            size: new Vector(Math.max(0, maxX - minX), Math.max(0, maxY - minY)),
+          };
+        },
+      };
+    }
+    replaceSegments(segments: Array<{ location: Vector; pressure: number }>) {
+      this.segments = segments;
+    }
+    getBoundsTuple(): [number, number, number, number] {
+      const rect = this.collisionBox.getRectangle();
+      return [rect.location.x, rect.location.y, rect.location.x + rect.size.x, rect.location.y + rect.size.y];
     }
   },
   PenStrokeSegment: class {
@@ -40,6 +75,7 @@ vi.mock("@/core/stage/stageObject/entity/PenStroke", () => ({
 }));
 vi.mock("@/core/stage/stageObject/entity/TextNode", () => ({ TextNode: class {} }));
 
+import { PenStroke, PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
 import { Settings } from "@/core/service/Settings";
 import { buildPenCursorCssValue, CursorNameEnum } from "@/types/cursors";
 import { Color, Vector } from "@graphif/data-structures";
@@ -281,5 +317,68 @@ describe("pen cursor and pressure drawing integration", () => {
 
     const fixedPressures = runStroke(false);
     expect(fixedPressures.every((p) => p === 1)).toBe(true);
+  });
+
+  it("uses R-Tree spatial queries for erasing and defers section updateReferences until mouseup", () => {
+    Settings.handwritingErasers = [{ id: "eraser-point", size: 20, shape: "circle", type: "point" }];
+    Settings.handwritingEraserId = "eraser-point";
+    Settings.handwritingActiveTool = "eraser";
+
+    const section = { uuid: "sec-1" };
+    const stroke = new PenStroke({} as never, {
+      segments: [new PenStrokeSegment(new Vector(0, 0), 1), new PenStrokeSegment(new Vector(100, 0), 1)],
+      color: new Color(255, 0, 0, 1),
+      width: 5,
+    });
+    (stroke as unknown as { parentSection: unknown }).parentSection = section;
+
+    const queryEntitiesInRect = vi.fn(() => [stroke]);
+    const getPenStrokes = vi.fn(() => [stroke]);
+    const updateReferences = vi.fn();
+    const attachEntityToSection = vi.fn();
+    const add = vi.fn();
+    const recordStep = vi.fn();
+
+    const project = {
+      controller: {
+        setHandwritingMode: vi.fn(),
+        resetCountdownTimer: vi.fn(),
+        setCursorName: vi.fn(),
+        pressingKeySet: new Set<string>(),
+        isMouseDown: [true, false, false],
+        camera: { isPreGrabbingWhenSpace: false },
+      },
+      camera: { currentScale: 1 },
+      renderer: { transformView2World: (v: Vector) => v.clone() },
+      stageManager: {
+        queryEntitiesInRect,
+        getMaxPenStrokeWidth: () => 5,
+        getPenStrokes,
+        add,
+        delete: vi.fn(),
+        updateReferences,
+      },
+      sectionInOutManager: {
+        attachEntityToSection,
+        entityDropParent: vi.fn(),
+      },
+      historyManager: { recordStep },
+    } as unknown as Project;
+
+    const drawing = new ControllerPenStrokeDrawingClass(project);
+    drawing.mousedown({ button: 0, clientX: 50, clientY: -20, pointerType: "mouse", timeStamp: 100 } as PointerEvent);
+    drawing.mousemove({ clientX: 50, clientY: 20, pointerType: "mouse", timeStamp: 120 } as PointerEvent);
+
+    expect(queryEntitiesInRect).toHaveBeenCalled();
+    expect(getPenStrokes).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(attachEntityToSection).toHaveBeenCalledTimes(1);
+    // 擦除过程不重建索引
+    expect(updateReferences).not.toHaveBeenCalled();
+
+    drawing.mouseup({ button: 0, clientX: 50, clientY: 20 } as MouseEvent);
+    expect(updateReferences).toHaveBeenCalledTimes(1);
+    expect(updateReferences).toHaveBeenCalledWith({ skipIndexRebuild: true });
+    expect(recordStep).toHaveBeenCalledTimes(1);
   });
 });

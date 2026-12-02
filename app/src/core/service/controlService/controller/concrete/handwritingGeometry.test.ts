@@ -5,6 +5,7 @@ import {
   getPenStrokeLength,
   mapPressureToWidthFactor,
   normalizePenPressure,
+  simplifyPenStrokePoints,
   splitStrokeByEraser,
   StrokePressureTracker,
   sweptEraserHitsStrokeSegment,
@@ -115,6 +116,52 @@ describe("point eraser splitting", () => {
     );
     expect(result.erased).toBe(false);
     expect(result.segments).toHaveLength(1);
+  });
+
+  it("does not bloat untouched multi-segment strokes when erasing one end", () => {
+    const stroke = [
+      { x: 0, y: 0, pressure: 1 },
+      { x: 500, y: 0, pressure: 1 },
+      { x: 500, y: 500, pressure: 1 },
+      { x: 1000, y: 500, pressure: 1 },
+    ];
+    const result = splitStrokeByEraser(stroke, { x: 2, y: -15 }, { x: 2, y: 15 }, 4, 5, 1, "circle");
+    expect(result.erased).toBe(true);
+    expect(result.segments).toHaveLength(1);
+    expect(result.segments[0].length).toBeLessThanOrEqual(5);
+    expect(result.segments[0].at(-1)).toEqual({ x: 1000, y: 500, pressure: 1 });
+  });
+});
+
+describe("simplifyPenStrokePoints", () => {
+  it("reduces dense collinear points while preserving corners and pressure variations", () => {
+    const denseCollinear = Array.from({ length: 101 }, (_, i) => ({
+      x: i * 2,
+      y: Math.sin(i * 0.2) * 0.05,
+      pressure: 1,
+    }));
+    const simplified = simplifyPenStrokePoints(denseCollinear, 0.5, 0.035);
+    expect(simplified.length).toBeLessThan(10);
+    expect(simplified[0]).toEqual(denseCollinear[0]);
+    expect(simplified.at(-1)).toEqual(denseCollinear.at(-1));
+
+    const cornerStroke = [
+      { x: 0, y: 0, pressure: 1 },
+      { x: 50, y: 0.1, pressure: 1 },
+      { x: 100, y: 0, pressure: 1 },
+      { x: 100, y: 80, pressure: 1 },
+    ];
+    const simplifiedCorner = simplifyPenStrokePoints(cornerStroke, 0.5, 0.035);
+    expect(simplifiedCorner).toContainEqual({ x: 100, y: 0, pressure: 1 });
+
+    const pressureChangeStroke = [
+      { x: 0, y: 0, pressure: 1.2 },
+      { x: 30, y: 0, pressure: 1.2 },
+      { x: 60, y: 0, pressure: 0.3 },
+      { x: 120, y: 0, pressure: 0.3 },
+    ];
+    const simplifiedPressure = simplifyPenStrokePoints(pressureChangeStroke, 0.5, 0.035);
+    expect(simplifiedPressure.some((pt) => pt.x === 60 && pt.pressure === 0.3)).toBe(true);
   });
 });
 
