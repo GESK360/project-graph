@@ -15,6 +15,7 @@ import { LineEffect } from "../../feedbackService/effectEngine/concrete/LineEffe
 import { RectangleRenderEffect } from "../../feedbackService/effectEngine/concrete/RectangleRenderEffect";
 import { SoundService } from "../../feedbackService/SoundService";
 import { Settings } from "../../Settings";
+import { isPersistentMindMapDragEnabled, reflowMindMapTreesForEntities } from "../controller/concrete/MindMapDrag";
 
 /**
  * 专用于Xmind式的树形结构的键盘操作引擎
@@ -244,6 +245,12 @@ export class KeyboardOnlyTreeEngine {
     // 当前节点的所有祖先 Section（直接父 + 更上层），探针碰到这些框时应忽略，
     // 避免树形节点与包含它自己的框意外连接。
     const ancestorUUIDs = new Set(this.project.sectionMethods.getFatherSectionsList(node).map((s) => s.uuid));
+    const enclosingSection =
+      node.parentSection &&
+      !node.parentSection.isCollapsed &&
+      !(this.project.sectionMethods?.isSectionBigTitleActive?.(node.parentSection) ?? false)
+        ? node.parentSection
+        : null;
 
     let nearestHit: ConnectableEntity | null = null;
     let nearestDistance = Infinity;
@@ -257,6 +264,7 @@ export class KeyboardOnlyTreeEngine {
       if (entity instanceof ImageNode && entity.isBackground) continue;
       if (entity.nearestLockedAncestorSection !== null) continue;
       if (ancestorUUIDs.has(entity.uuid)) continue;
+      if (enclosingSection && !this.project.sectionMethods.isEntityInSection(entity, enclosingSection)) continue;
       if (node instanceof Section && this.project.sectionMethods.isEntityInSection(entity, node)) continue;
       if (!entity.collisionBox.isIntersectsWithLine(line)) continue;
 
@@ -478,7 +486,11 @@ export class KeyboardOnlyTreeEngine {
 
     // 如果是在框里，则把新生长的节点也纳入到框里
     const fatherSection = rootNode.parentSection;
+    const prevSectionCenters = new Map<string, Vector>();
     if (fatherSection) {
+      for (const sec of this.project.sectionMethods?.getFatherSectionsList?.(rootNode) ?? [fatherSection]) {
+        prevSectionCenters.set(sec.uuid, sec.collisionBox.getRectangle().center);
+      }
       this.project.sectionInOutManager.goInSection([newNode], fatherSection);
     }
 
@@ -512,12 +524,13 @@ export class KeyboardOnlyTreeEngine {
     }
 
     // 重新排列树形节点
+    const shouldAutoLayout = Settings.autoLayoutWhenTreeGenerate || isPersistentMindMapDragEnabled();
     const rootNodeParents = this.project.graphMethods.getRoots(rootNode, true);
     if (rootNodeParents.length === 1) {
       const rootNodeParent = rootNodeParents[0];
       const validationResult = this.project.graphMethods.validateTreeStructure(rootNodeParent, true);
       if (validationResult.isValid) {
-        if (Settings.autoLayoutWhenTreeGenerate) {
+        if (shouldAutoLayout) {
           this.project.autoAlign.autoLayoutSelectedFastTreeMode(rootNodeParent);
         }
         // 更新选择状态
@@ -525,14 +538,17 @@ export class KeyboardOnlyTreeEngine {
         newNode.isSelected = true;
         rootNode.isSelected = false;
       } else {
-        if (Settings.autoLayoutWhenTreeGenerate) {
+        if (shouldAutoLayout) {
           showTreeValidationErrors(validationResult, "warning");
         }
       }
     } else {
-      if (Settings.autoLayoutWhenTreeGenerate) {
+      if (shouldAutoLayout) {
         toast.warning("当前结构不符合树形结构：无法确定唯一的根节点");
       }
+    }
+    if (fatherSection && isPersistentMindMapDragEnabled()) {
+      reflowMindMapTreesForEntities(this.project, [fatherSection], prevSectionCenters);
     }
 
     // 特效
@@ -630,7 +646,11 @@ export class KeyboardOnlyTreeEngine {
     this.project.stageManager.add(newNode);
     // 如果是在框里，则把新生长的节点也纳入到框里
     const fatherSection = parent.parentSection;
+    const prevSectionCenters = new Map<string, Vector>();
     if (fatherSection) {
+      for (const sec of this.project.sectionMethods?.getFatherSectionsList?.(parent) ?? [fatherSection]) {
+        prevSectionCenters.set(sec.uuid, sec.collisionBox.getRectangle().center);
+      }
       this.project.sectionInOutManager.goInSection([newNode], fatherSection);
     }
     // 连接节点
@@ -658,12 +678,13 @@ export class KeyboardOnlyTreeEngine {
       newNode.color = parent.color.clone();
     }
     // 重新排列树形节点
+    const shouldAutoLayout = Settings.autoLayoutWhenTreeGenerate || isPersistentMindMapDragEnabled();
     const rootNodeParents = this.project.graphMethods.getRoots(parent, true);
     if (rootNodeParents.length === 1) {
       const rootNodeParent = rootNodeParents[0];
       const validationResult = this.project.graphMethods.validateTreeStructure(rootNodeParent, true);
       if (validationResult.isValid) {
-        if (Settings.autoLayoutWhenTreeGenerate) {
+        if (shouldAutoLayout) {
           this.project.autoAlign.autoLayoutSelectedFastTreeMode(rootNodeParent);
         }
         // 更新选择状态
@@ -671,14 +692,17 @@ export class KeyboardOnlyTreeEngine {
         newNode.isSelected = true;
         currentSelectNode.isSelected = false;
       } else {
-        if (Settings.autoLayoutWhenTreeGenerate) {
+        if (shouldAutoLayout) {
           showTreeValidationErrors(validationResult, "warning");
         }
       }
     } else {
-      if (Settings.autoLayoutWhenTreeGenerate) {
+      if (shouldAutoLayout) {
         toast.warning("当前结构不符合树形结构：无法确定唯一的根节点");
       }
+    }
+    if (fatherSection && isPersistentMindMapDragEnabled()) {
+      reflowMindMapTreesForEntities(this.project, [fatherSection], prevSectionCenters);
     }
     this.project.effects.addEffects(this.project.edgeRenderer.getConnectedEffects(parent, newNode));
     SoundService.play.treeGenerateBroadSoundFile();

@@ -337,6 +337,23 @@ function getMindMapContact(
   return closest;
 }
 
+function isEntityInSection(entity: Entity, section: Section): boolean {
+  for (let current = entity.parentSection; current; current = current.parentSection) {
+    if (current === section) return true;
+  }
+  return false;
+}
+
+function isExpandedSectionShell(rect: Rectangle, pointer: Vector, tolerance: number) {
+  if (!rect.isPointIn(pointer)) return false;
+  const titleBarBottom = rect.top + Math.min(50, rect.size.y);
+  if (pointer.y <= titleBarBottom) return true;
+  const borderBand = Math.min(tolerance / 2, rect.size.x / 4, rect.size.y / 4);
+  return (
+    pointer.x <= rect.left + borderBand || pointer.x >= rect.right - borderBand || pointer.y >= rect.bottom - borderBand
+  );
+}
+
 function getBodyContact(ghost: Rectangle, target: Rectangle, pointer: Vector, offset: Vector) {
   if (!target.isPointIn(pointer) || !target.isCollideWith(ghost)) return;
   const delta = ghost.center.subtract(target.center);
@@ -529,6 +546,30 @@ export class MindMapDrag {
     );
   }
 
+  private getActiveContainerSection(world: Vector): Section | null {
+    const { sectionMethods, stageManager } = this.project;
+    const movedEntities = getMovedBranchEntities(this.roots);
+    for (const hit of sectionMethods.getSectionsByInnerLocation(world, movedEntities)) {
+      let candidate: Section | null = hit;
+      while (candidate) {
+        const isBigTitle = sectionMethods.isSectionBigTitleActive?.(candidate) ?? false;
+        const isCovered =
+          sectionMethods.isEntityCoveredByBigTitleSection?.(candidate) ??
+          sectionMethods.isEntityHiddenByBigTitleSection(candidate);
+        if (
+          !isBigTitle &&
+          !isCovered &&
+          !stageManager.isHiddenByBranchCollapse(candidate) &&
+          this.canEnterSection(candidate, movedEntities)
+        ) {
+          return candidate;
+        }
+        candidate = candidate.parentSection;
+      }
+    }
+    return null;
+  }
+
   private canReplaceIncomingEdges(edges: Edge[]) {
     return edges.every((edge) => !this.project.sectionMethods.isObjectBeLockedBySection(edge));
   }
@@ -575,13 +616,26 @@ export class MindMapDrag {
       return allowed;
     };
     const tolerance = 24 / this.project.camera.currentScale;
-    let direct: (MindMapContact & { priority: number; distance: number; crossDistance: number }) | undefined;
+    const activeSection = this.getActiveContainerSection(world);
+    const draggedFromInsideActiveSection =
+      activeSection !== null && this.roots.some((root) => isEntityInSection(root, activeSection));
+    const isTargetAllowedInActiveSection = (entity: ConnectableEntity, allowContainerShell = false) => {
+      if (!activeSection) return true;
+      if (entity === activeSection) return allowContainerShell && !draggedFromInsideActiveSection;
+      return isEntityInSection(entity, activeSection);
+    };
+    let direct:
+      | (MindMapContact & { priority: number; distance: number; crossDistance: number; isBody: boolean })
+      | undefined;
     let nearby: { contact: MindMapContact; distance: number; crossDistance: number } | undefined;
     const visible = new Map<ConnectableEntity, Rectangle>();
     const isVisible = (node: ConnectableEntity) =>
       !node.isHiddenBySectionCollapse &&
       !stageManager.isHiddenByBranchCollapse(node) &&
-      !this.project.sectionMethods.isEntityHiddenByBigTitleSection(node);
+      !(
+        this.project.sectionMethods.isEntityCoveredByBigTitleSection?.(node) ??
+        this.project.sectionMethods.isEntityHiddenByBigTitleSection(node)
+      );
     for (const node of stageManager.getConnectableEntity()) {
       if (isVisible(node)) visible.set(node, node.collisionBox.getRectangle());
     }
@@ -589,52 +643,65 @@ export class MindMapDrag {
       const targetSection = node instanceof Section ? node : node.parentSection;
       if (
         this.blockedTargets.has(node) ||
-        (targetSection && !this.canEnterSection(targetSection, this.blockedTargets))
+        (targetSection && !this.canEnterSection(targetSection, this.blockedTargets)) ||
+        !isTargetAllowedInActiveSection(node, true)
       ) {
         continue;
       }
       const isSection = node instanceof Section;
-      if (isSection && targetRect.isPointIn(ghost.center)) continue;
+      const isNodeLikeSection =
+        isSection && (node.isCollapsed || (this.project.sectionMethods?.isSectionBigTitleActive?.(node) ?? false));
+      const isExpandedSection = isSection && !isNodeLikeSection;
       const allowedSides = getAllowedSides(node);
-      const rawBody = isSection ? undefined : getBodyContact(ghost, targetRect, world, offset);
-      const edge = getMindMapContact(ghost, targetRect, tolerance, allowedSides);
+      const rawBody =
+        !isExpandedSection || isExpandedSectionShell(targetRect, world, tolerance)
+          ? getBodyContact(ghost, targetRect, world, offset)
+          : undefined;
+      const edge =
+        !isExpandedSection || !targetRect.isPointIn(ghost.center)
+          ? getMindMapContact(ghost, targetRect, tolerance, allowedSides)
+          : undefined;
       const resolvedSide = edge?.side ?? rawBody?.side;
       const body =
         rawBody && resolvedSide && allowedSides.has(resolvedSide) ? { ...rawBody, side: resolvedSide } : undefined;
       const contact = body ?? edge;
       if (contact) {
-        const priority = isSection ? 2 : body ? 0 : 1;
+        const priority = isExpandedSection ? 2 : body ? 0 : 1;
+        const depth = node.sectionDepth ?? 0;
+        const directDepth = direct ? (direct.node.sectionDepth ?? 0) : 0;
         if (
           !direct ||
           priority < direct.priority ||
           (priority === direct.priority &&
             (contact.distance < direct.distance ||
-              (contact.distance === direct.distance && contact.crossDistance < direct.crossDistance)))
+              (contact.distance === direct.distance &&
+                (depth > directDepth || (depth === directDepth && contact.crossDistance < direct.crossDistance)))))
         ) {
-          direct = { node, priority, ...contact };
+          direct = { node, priority, isBody: contact === body, ...contact };
         }
       }
-      if (!isSection) {
-        for (const side of allowedSides) {
-          const children = this.getSideChildren(edgesByParent.get(node), side).flatMap((child) => {
-            const rect = visible.get(child);
-            return rect ? [rect] : [];
-          });
-          const hit = getInsertionDistance(ghost, targetRect, children, side, tolerance);
-          if (
-            hit &&
-            (!nearby ||
-              hit.distance < nearby.distance ||
-              (hit.distance === nearby.distance && hit.crossDistance < nearby.crossDistance))
-          ) {
-            nearby = { contact: { node, side }, ...hit };
-          }
+      if (!isTargetAllowedInActiveSection(node, false)) continue;
+      for (const side of allowedSides) {
+        const children = this.getSideChildren(edgesByParent.get(node), side).flatMap((child) => {
+          if (!isTargetAllowedInActiveSection(child, false)) return [];
+          const rect = visible.get(child);
+          return rect ? [rect] : [];
+        });
+        const hit = getInsertionDistance(ghost, targetRect, children, side, tolerance);
+        if (
+          hit &&
+          (!nearby ||
+            hit.distance < nearby.distance ||
+            (hit.distance === nearby.distance && hit.crossDistance < nearby.crossDistance))
+        ) {
+          nearby = { contact: { node, side }, ...hit };
         }
       }
     }
     // A ghost in the gap between siblings may touch their perpendicular edges without targeting either sibling.
     const gapBetweenChildren =
-      direct?.priority === 1 &&
+      direct &&
+      !direct.isBody &&
       nearby &&
       isHorizontal(direct.side) !== isHorizontal(nearby.contact.side) &&
       this.getSideChildren(edgesByParent.get(nearby.contact.node), nearby.contact.side).includes(direct.node);

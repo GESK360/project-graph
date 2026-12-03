@@ -5,6 +5,7 @@ import { RectangleRenderEffect } from "@/core/service/feedbackService/effectEngi
 import { SoundService } from "@/core/service/feedbackService/SoundService";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
+import { Section } from "@/core/stage/stageObject/entity/Section";
 import { showTreeValidationErrors } from "@/utils/treeValidation";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -437,6 +438,15 @@ export class AutoAlign {
       showTreeValidationErrors(validationResult, "error");
       return;
     }
-    this.project.autoLayoutFastTree.autoLayoutFastTreeMode(selectedRootEntity);
+    this.project.sectionMoveDepth = (this.project.sectionMoveDepth ?? 0) + 1;
+    try {
+      this.project.autoLayoutFastTree.autoLayoutFastTreeMode(selectedRootEntity);
+    } finally {
+      this.project.sectionMoveDepth = Math.max(0, (this.project.sectionMoveDepth ?? 1) - 1);
+    }
+    const tree = this.project.graphMethods.getSuccessorSet(selectedRootEntity, true, true);
+    if (tree.some((member) => member instanceof Section || member.parentSection)) {
+      this.project.stageManager?.updateReferences?.();
+    }
   }
 }

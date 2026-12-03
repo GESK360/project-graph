@@ -4,6 +4,9 @@ import { Rectangle } from "@graphif/shapes";
 
 const { mockSettings } = vi.hoisted(() => ({
   mockSettings: {
+    viewerMode: false,
+    persistentDragToConnectMindMap: false,
+    persistentDragToConnectMindMapAligned: false,
     enableTreeGenerateConnectByProbe: false,
     treeGenerateCameraBehavior: "none" as "none" | "moveToNewNode" | "resetToTree",
     autoLayoutWhenTreeGenerate: false,
@@ -97,7 +100,7 @@ function createHarness(
       changeEdgesConnectLocation: vi.fn(),
     },
     sectionMethods: {
-      getFatherSectionsList: vi.fn(() => []),
+      getFatherSectionsList: vi.fn<(entity?: unknown) => Section[]>(() => []),
       isEntityHiddenByBigTitleSection: vi.fn(() => false),
       isEntityCoveredByBigTitleSection: vi.fn(() => false),
       isEntityInSection: vi.fn<(entity?: unknown, section?: unknown) => boolean>(() => false),
@@ -150,6 +153,9 @@ function createHarness(
 
 describe("KeyboardOnlyTreeEngine probe connect & camera behavior", () => {
   beforeEach(() => {
+    mockSettings.viewerMode = false;
+    mockSettings.persistentDragToConnectMindMap = false;
+    mockSettings.persistentDragToConnectMindMapAligned = false;
     mockSettings.enableTreeGenerateConnectByProbe = false;
     mockSettings.treeGenerateCameraBehavior = "none";
     mockSettings.autoLayoutWhenTreeGenerate = false;
@@ -229,5 +235,53 @@ describe("KeyboardOnlyTreeEngine probe connect & camera behavior", () => {
       (e: unknown, s: unknown) => e === inner && s === sec,
     );
     expect(harness3.engine.findConnectTargetByGrowthLine(sec, "right")).toBeNull();
+  });
+
+  it("isolates growth-line probe to enclosing section and triggers alignment in drag mode for Tab and \\", () => {
+    mockSettings.enableTreeGenerateConnectByProbe = true;
+    mockSettings.persistentDragToConnectMindMapAligned = true;
+    const innerParent = createTextNodeMock("inner-parent", 20, 40, 60, 40, false);
+    const innerNode = createTextNodeMock("inner-node", 120, 40, 60, 40, true);
+    const sec = Object.assign(Object.create(Section.prototype), {
+      uuid: "sec-box",
+      text: "sec-box",
+      isCollapsed: false,
+      locked: false,
+      isHiddenBySectionCollapse: false,
+      parentSection: null,
+      sizeAdjust: "auto",
+      children: [innerParent, innerNode],
+      _collisionBoxNormal: new CollisionBox([new Rectangle(new Vector(0, 0), new Vector(200, 120))]),
+    }) as Section;
+    innerParent.parentSection = sec;
+    innerNode.parentSection = sec;
+    const outsideNode = createEntity("outside-node", 230, 40, 60, 40, false);
+    const { engine, project } = createHarness(
+      [sec, innerParent, innerNode, outsideNode],
+      [{ source: innerParent, target: innerNode }],
+    );
+    Object.assign(sec, { project });
+    Object.assign(project.stageManager, {
+      getEdges: () => [],
+      getLineEdges: () => [],
+      getAssociations: () => [],
+    });
+    project.sectionMethods.getFatherSectionsList.mockImplementation((e: unknown) =>
+      (e as ConnectableEntity)?.parentSection === sec ? [sec] : [],
+    );
+    project.sectionMethods.isEntityInSection.mockImplementation(
+      (e: unknown, s: unknown) => (e as ConnectableEntity)?.parentSection === s,
+    );
+
+    // Probe from innerNode near sec's right border must ignore outsideNode
+    expect(engine.findConnectTargetByGrowthLine(innerNode, "right")).toBeNull();
+
+    // Even when autoLayoutWhenTreeGenerate is off, drag mode aligns Tab and \
+    engine.onDeepGenerateNode();
+    expect(project.autoAlign.autoLayoutSelectedFastTreeMode).toHaveBeenCalledTimes(1);
+
+    innerNode.isSelected = true;
+    engine.onBroadGenerateNode();
+    expect(project.autoAlign.autoLayoutSelectedFastTreeMode).toHaveBeenCalledTimes(2);
   });
 });

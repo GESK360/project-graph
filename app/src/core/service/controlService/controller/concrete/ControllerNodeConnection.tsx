@@ -22,6 +22,7 @@ import {
   isPersistentMindMapDragEnabled,
   mindMapPorts,
   reflowMindMapTree,
+  reflowMindMapTreesForEntities,
 } from "./MindMapDrag";
 
 /**
@@ -312,6 +313,10 @@ export class ControllerNodeConnectionClass extends ControllerClass {
       if (entity instanceof ImageNode && (entity as ImageNode).isBackground) {
         continue;
       }
+      // 从框内节点拖出连线时，不吸附到包含起点的祖先 Section 边框/标题栏
+      if (this.isAncestorSectionOfSources(entity)) {
+        continue;
+      }
       if (entity.collisionBox.isContainsPoint(worldLocation)) {
         // 找到了连接的节点，吸附上去
         this.connectToEntity = entity;
@@ -362,9 +367,27 @@ export class ControllerNodeConnectionClass extends ControllerClass {
     }
   }
 
+  private isEntityInsideSection(entity: ConnectableEntity, section: Section): boolean {
+    for (let current = entity.parentSection; current; current = current.parentSection) {
+      if (current === section) return true;
+    }
+    return false;
+  }
+
+  private isAncestorSectionOfSources(entity: ConnectableEntity): boolean {
+    return (
+      entity instanceof Section &&
+      this.connectFromEntities.length > 0 &&
+      this.connectFromEntities.every((from) => this.isEntityInsideSection(from, entity))
+    );
+  }
+
   private mouseUp(event: MouseEvent) {
     const releaseWorldLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
-    const releaseTargetEntity = this.project.stageManager.findConnectableEntityByLocation(releaseWorldLocation);
+    let releaseTargetEntity = this.project.stageManager.findConnectableEntityByLocation(releaseWorldLocation);
+    if (releaseTargetEntity && this.isAncestorSectionOfSources(releaseTargetEntity)) {
+      releaseTargetEntity = null;
+    }
 
     // 检查释放的实体是否是背景图片
     if (releaseTargetEntity instanceof ImageNode && (releaseTargetEntity as ImageNode).isBackground) {
@@ -436,10 +459,36 @@ export class ControllerNodeConnectionClass extends ControllerClass {
             )
           ]
         : null;
+      const ancestorSections: Section[] = [];
+      const prevSectionCenters = new Map<string, Vector>();
+      if (alignedParent) {
+        for (let sec = alignedParent.parentSection; sec; sec = sec.parentSection) {
+          ancestorSections.push(sec);
+          prevSectionCenters.set(sec.uuid, sec.collisionBox.getRectangle().center);
+        }
+      }
 
       this.project.controllerUtils.addTextNodeByLocation(releaseWorldLocation, true).then((uuid) => {
         const createdNode = this.project.stageManager.getTextNodeByUUID(uuid);
         if (!createdNode) return;
+
+        // 拖拽模式下从框内靠近边缘的节点向外拉出子节点时，若落点刚越过父框边缘，保持归属父框以便统一齐整
+        const parentSection = alignedParent?.parentSection ?? null;
+        if (
+          alignedParent &&
+          parentSection &&
+          !createdNode.parentSection &&
+          !parentSection.locked &&
+          parentSection.nearestLockedAncestorSection === null &&
+          !parentSection.isCollapsed &&
+          !(this.project.sectionMethods?.isSectionBigTitleActive?.(parentSection) ?? false)
+        ) {
+          const margin = 150 / Math.max(0.1, this.project.camera?.currentScale ?? 1);
+          const expandedRect = parentSection.collisionBox.getRectangle().expandFromCenter(margin);
+          if (expandedRect.isPointIn(releaseWorldLocation)) {
+            this.project.sectionInOutManager?.goInSection?.([createdNode], parentSection);
+          }
+        }
 
         const sourceRectangleRate =
           alignedPorts?.source ??
@@ -457,6 +506,9 @@ export class ControllerNodeConnectionClass extends ControllerClass {
         if (alignedParent) {
           this.project.nodeConnector.connectConnectableEntity(alignedParent, createdNode, "", targetRate, sourceRate);
           reflowMindMapTree(this.project, createdNode);
+          if (ancestorSections.length > 0) {
+            reflowMindMapTreesForEntities(this.project, ancestorSections, prevSectionCenters);
+          }
           this.project.historyManager.recordStep();
         } else {
           this.project.stageManager.connectMultipleEntities(
