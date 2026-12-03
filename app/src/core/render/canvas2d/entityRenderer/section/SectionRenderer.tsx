@@ -50,7 +50,7 @@ export class SectionRenderer {
       );
     }
     // 选中时渲染展开尺寸的虚线框
-    if (section.isSelected) {
+    if (section.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(section)) {
       const normalRect = section["_collisionBoxNormal"].getRectangle();
       this.project.shapeRenderer.renderDashedRect(
         new Rectangle(
@@ -121,8 +121,7 @@ export class SectionRenderer {
 
   renderBackgroundColor(section: Section) {
     if (Settings.sectionBackgroundFillMode === "titleOnly") {
-      // 只填充顶部标题条（不透明），标题为空时跳过
-      if (section.text === "") return;
+      // 只填充顶部标题条（不透明）
       const color = section.color.clone();
       const titleBarHeight = (Renderer.FONT_SIZE + Renderer.NODE_PADDING * 2) * this.project.camera.currentScale;
       const viewRect = new Rectangle(
@@ -277,7 +276,7 @@ export class SectionRenderer {
       );
     }
 
-    if (section.isSelected) {
+    if (section.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(section)) {
       // 在外面增加一个框，编辑标题时以虚线渲染
       this.project.collisionBoxRenderer.render(
         section.collisionBox,

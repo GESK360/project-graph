@@ -83,7 +83,7 @@ export class LatexNodeRenderer {
     }
 
     // 渲染选中框（在图片上方）
-    if (node.isSelected) {
+    if (node.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(node)) {
       this.project.collisionBoxRenderer.render(
         node.collisionBox,
         this.project.stageStyleManager.currentStyle.CollideBoxSelected,

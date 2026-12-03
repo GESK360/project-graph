@@ -412,7 +412,13 @@ stageTable:
     settings: 檢視設定
     displaySettings: 顯示設定
     backFields: 背面顯示欄位
-    frontExtraFields: 正面附加欄位
+    frontExtraFields: 正面顯示欄位
+    hiddenFields: 未顯示欄位
+    crossSideDragHint: 拖曳欄位可在正面、背面與未顯示間移動及排序
+    dropFieldHere: 拖曳欄位到此處
+    dropToHideHint: 拖曳到此處設為不顯示
+    sideFrontShort: 正面
+    sideBackShort: 背面
     resetDefault: 恢復預設
     emptyDue: 目前沒有待複習的卡片
     emptyQueue: 目前分組暫無卡片
@@ -2533,6 +2539,11 @@ keyBinds:
       舞台物件包括實體（節點和Section等獨立存在的東西）和關係（節點之間的連線）
 
       預設是delete鍵，您可以改成backspace鍵'
+  renameNode:
+    title: 重新命名節點
+    description: |
+      選取節點（文字節點、分組框、URL節點、LaTeX節點）後按下即可重新命名
+      預設快速鍵為 F2，可在設定中修改
   editEntityDetails:
     title: 編輯選取實體的詳細資訊
     description: '按下後，選取的實體的詳細資訊會被開啟編輯

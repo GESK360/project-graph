@@ -917,6 +917,7 @@ export function StageTableRecordDialog({
                           <Input
                             key={`${row.uuid}-${col.id}-${String(raw ?? "")}`}
                             type="number"
+                            min={col.protectedRole === "correctCount" || col.protectedRole === "delay" ? 0 : undefined}
                             defaultValue={typeof raw === "number" && Number.isFinite(raw) ? String(raw) : ""}
                             onBlur={(e) => {
                               const trimmed = e.target.value.trim();
@@ -926,7 +927,13 @@ export function StageTableRecordDialog({
                               }
                               const num = Number(trimmed);
                               if (Number.isFinite(num)) {
-                                updateCustomField(row.uuid, col.id, num, row.docId);
+                                const isNonNegative =
+                                  col.protectedRole === "correctCount" || col.protectedRole === "delay";
+                                const finalNum = isNonNegative ? Math.max(0, num) : num;
+                                if (finalNum !== num) {
+                                  e.currentTarget.value = String(finalNum);
+                                }
+                                updateCustomField(row.uuid, col.id, finalNum, row.docId);
                               }
                             }}
                             onKeyDown={(e) => {

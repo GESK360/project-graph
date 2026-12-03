@@ -12,7 +12,7 @@ export class UrlNodeRenderer {
   constructor(private readonly project: Project) {}
 
   render(urlNode: UrlNode): void {
-    if (urlNode.isSelected) {
+    if (urlNode.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(urlNode)) {
       // 在外面增加一个框
       this.project.collisionBoxRenderer.render(
         urlNode.collisionBox,

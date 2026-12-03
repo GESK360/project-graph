@@ -903,6 +903,9 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/ProjectTabs", () => ({
   ProjectTabs: () => <div data-pg-tab-bar />,
 }));
+vi.mock("@/sub/WelcomeWindow", () => ({
+  default: () => null,
+}));
 
 import DockedArea from "./docked-area";
 
@@ -1939,13 +1942,17 @@ describe("Docked StageTablePanel split & sliders", () => {
     });
     expect(grid().dataset.srColumnCount).toBe("1");
 
-    // 3. 验证卡片正面：文字在上、图片在下、底部从左到右三个等大无文字图标按钮（对-闭卷 / 对-开卷 / 错）
+    // 3. 验证卡片正面：文字在上、图片在下、默认展示「出处、掌握程度、知识点」、底部三个等大无文字图标按钮（对-闭卷 / 对-开卷 / 错）
     const firstCard = () => container.querySelector<HTMLElement>('[data-sr-card="sr-proj-row-0"]')!;
     expect(firstCard().dataset.srCardSide).toBe("front");
     expect(firstCard().querySelector('[data-sr-front-text="sr-proj-row-0"]')?.textContent).toContain(
       "线粒体双层膜结构",
     );
     expect(firstCard().querySelector('[data-sr-front-images="sr-proj-row-0"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_source"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_mastery"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_knowledge"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_nextInterval"]')).toBeNull();
     const answerButtons = Array.from(firstCard().querySelectorAll<HTMLButtonElement>("[data-sr-answer-btn]"));
     expect(answerButtons.map((b) => b.dataset.srAnswerBtn)).toEqual(["correct_closed", "correct_open", "wrong"]);
     // 三个按钮均为纯图标不含可见文字
@@ -2025,12 +2032,20 @@ describe("Docked StageTablePanel split & sliders", () => {
     });
     expect(projectA.stageTable.updateRowPrimaryText).toHaveBeenCalledWith("sr-proj-row-0", "线粒体双层膜与嵴");
 
-    // 7. 点击右上角翻转按钮进入背面，展示最后编辑时间与调度字段，支持背面添加自定义属性与双击编辑
+    // 7. 点击右上角翻转按钮进入背面，默认展示「答对次数、作答日期、下次要求作答时间、备注」，不默认展示「延期/下次作答/是否到期/归档状态/创建更新时间」
     await React.act(async () => {
       firstCard().querySelector<HTMLButtonElement>('[data-sr-flip-btn="sr-proj-row-0"]')!.click();
     });
     expect(firstCard().dataset.srCardSide).toBe("back");
-    expect(firstCard().querySelector('[data-sr-back-updated-at="sr-proj-row-0"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_correctCount"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_answerDate"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_nextDueDate"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_notes"]')).toBeTruthy();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_delay"]')).toBeNull();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_nextInterval"]')).toBeNull();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_dueStatus"]')).toBeNull();
+    expect(firstCard().querySelector('[data-sr-field-row="col_sr_archiveStatus"]')).toBeNull();
+    expect(firstCard().querySelector('[data-sr-back-updated-at="sr-proj-row-0"]')).toBeNull();
 
     await React.act(async () => {
       firstCard().querySelector<HTMLButtonElement>('[data-sr-card-add-back-field="sr-proj-row-0"]')!.click();
@@ -2050,7 +2065,7 @@ describe("Docked StageTablePanel split & sliders", () => {
     expect(projectA.table.views[0].visibleColumnIds).not.toContain(backCustomCol.id);
     expect(firstCard().querySelector(`[data-sr-field-row="${backCustomCol.id}"]`)).toBeTruthy();
 
-    // 在背面拖动排序属性：1) 将「延期」拖到第一行右侧并排（自动等分填满宽度）；2) 再拖到第一行上方独立成行
+    // 在背面拖动排序属性：1) 将「备注」拖到第一行右侧并排（自动等分填满宽度）；2) 再拖到第一行上方独立成行
     const backContainer = firstCard().querySelector<HTMLElement>('[data-sr-back-fields="sr-proj-row-0"]')!;
     const mockBackItemRects = () => {
       const items = Array.from(backContainer.querySelectorAll<HTMLElement>("[data-sr-sortable-item]"));
@@ -2072,12 +2087,12 @@ describe("Docked StageTablePanel split & sliders", () => {
     };
     const backItemsBefore = mockBackItemRects();
     const firstBackColId = backItemsBefore[0].dataset.srSortableItem!;
-    const delayDragHandle = backContainer.querySelector<HTMLElement>('[data-sr-field-drag-handle="col_sr_delay"]')!;
-    expect(delayDragHandle).toBeTruthy();
+    const notesDragHandle = backContainer.querySelector<HTMLElement>('[data-sr-field-drag-handle="col_sr_notes"]')!;
+    expect(notesDragHandle).toBeTruthy();
 
-    // 拖到第一项的右半中间区域 (clientX: 280, clientY: 20) -> position === "right" -> 合并为同一行 [firstBackColId, col_sr_delay]
+    // 拖到第一项的右半中间区域 (clientX: 280, clientY: 20) -> position === "right" -> 合并为同一行 [firstBackColId, col_sr_notes]
     await React.act(async () => {
-      delayDragHandle.dispatchEvent(
+      notesDragHandle.dispatchEvent(
         new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 20, clientY: 240 }),
       );
       window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 280, clientY: 20 }));
@@ -2085,34 +2100,100 @@ describe("Docked StageTablePanel split & sliders", () => {
     });
     expect(projectA.stageTable.reorderSpacedRepetitionFields).toHaveBeenCalledWith(
       "back",
-      "col_sr_delay",
+      "col_sr_notes",
       firstBackColId,
       "right",
       expect.any(Array),
     );
     const firstRowAfterRight = backContainer.querySelector<HTMLElement>("[data-sr-field-layout-row]")!;
-    expect(firstRowAfterRight.dataset.srFieldLayoutRow).toBe(`${firstBackColId},col_sr_delay`);
-    expect(firstRowAfterRight.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
+    expect(firstRowAfterRight.dataset.srFieldLayoutRow).toBe(`${firstBackColId},col_sr_notes,col_sr_answerDate`);
+    expect(firstRowAfterRight.style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
 
-    // 再将「延期」拖到第一项上边缘 (clientY: 4) -> position === "top" -> 独立成为第一行自动占满 100% 宽度
+    // 再将「备注」拖到第一项上边缘 (clientY: 4) -> position === "top" -> 独立成为第一行自动占满 100% 宽度
     mockBackItemRects();
-    const delayDragHandle2 = backContainer.querySelector<HTMLElement>('[data-sr-field-drag-handle="col_sr_delay"]')!;
+    const notesDragHandle2 = backContainer.querySelector<HTMLElement>('[data-sr-field-drag-handle="col_sr_notes"]')!;
     await React.act(async () => {
-      delayDragHandle2.dispatchEvent(
+      notesDragHandle2.dispatchEvent(
         new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 200, clientY: 60 }),
       );
       window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 80, clientY: 4 }));
       window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, clientY: 4 }));
     });
     const firstRowAfterTop = backContainer.querySelector<HTMLElement>("[data-sr-field-layout-row]")!;
-    expect(firstRowAfterTop.dataset.srFieldLayoutRow).toBe("col_sr_delay");
+    expect(firstRowAfterTop.dataset.srFieldLayoutRow).toBe("col_sr_notes");
     expect(firstRowAfterTop.style.gridTemplateColumns).toBe("repeat(1, minmax(0, 1fr))");
 
-    // 在视图设置中删除新增的自定义属性列：可正常删除，核心 11 列无删除按钮且不可删除
+    // 在视图设置中：支持将正面字段拖到背面、背面字段拖到正面、以及将未展示的「延期」拖到背面，并验证删除自定义列
     await React.act(async () => {
       container.querySelector<HTMLButtonElement>("[data-sr-settings-trigger]")!.click();
     });
     expect(document.body.querySelector('[data-sr-delete-custom-field="col_sr_delay"]')).toBeNull();
+    const frontDropZone = document.body.querySelector<HTMLElement>('[data-sr-settings-dropzone="front"]')!;
+    const backDropZone = document.body.querySelector<HTMLElement>('[data-sr-settings-dropzone="back"]')!;
+    const hiddenDropZone = document.body.querySelector<HTMLElement>('[data-sr-settings-dropzone="hidden"]')!;
+    frontDropZone.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 100, left: 0, right: 300, width: 300, height: 100, x: 0, y: 0, toJSON: () => {} }) as DOMRect;
+    backDropZone.getBoundingClientRect = () =>
+      ({
+        top: 120,
+        bottom: 220,
+        left: 0,
+        right: 300,
+        width: 300,
+        height: 100,
+        x: 0,
+        y: 120,
+        toJSON: () => {},
+      }) as DOMRect;
+    hiddenDropZone.getBoundingClientRect = () =>
+      ({
+        top: 240,
+        bottom: 340,
+        left: 0,
+        right: 300,
+        width: 300,
+        height: 100,
+        x: 0,
+        y: 240,
+        toJSON: () => {},
+      }) as DOMRect;
+
+    // 1) 从正面把「出处」拖到背面
+    const sourceSettingsItem = document.body.querySelector<HTMLElement>(
+      '[data-sr-settings-item="front:col_sr_source"]',
+    )!;
+    await React.act(async () => {
+      sourceSettingsItem.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 40, clientY: 20 }),
+      );
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 40, clientY: 160 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 40, clientY: 160 }));
+    });
+    expect(document.body.querySelector('[data-sr-settings-item="back:col_sr_source"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-sr-settings-item="front:col_sr_source"]')).toBeNull();
+
+    // 2) 从背面把「出处」拖回正面
+    const sourceBackItem = document.body.querySelector<HTMLElement>('[data-sr-settings-item="back:col_sr_source"]')!;
+    await React.act(async () => {
+      sourceBackItem.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 40, clientY: 160 }),
+      );
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 40, clientY: 20 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 40, clientY: 20 }));
+    });
+    expect(document.body.querySelector('[data-sr-settings-item="front:col_sr_source"]')).toBeTruthy();
+
+    // 3) 从未展示把「延期」拖到背面
+    const delayHiddenItem = document.body.querySelector<HTMLElement>('[data-sr-settings-item="hidden:col_sr_delay"]')!;
+    await React.act(async () => {
+      delayHiddenItem.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 40, clientY: 280 }),
+      );
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 40, clientY: 160 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 40, clientY: 160 }));
+    });
+    expect(document.body.querySelector('[data-sr-settings-item="back:col_sr_delay"]')).toBeTruthy();
+
     const deleteFrontBtn = document.body.querySelector<HTMLButtonElement>(
       `[data-sr-delete-custom-field="${frontCustomCol.id}"]`,
     )!;
@@ -2126,6 +2207,22 @@ describe("Docked StageTablePanel split & sliders", () => {
     await React.act(async () => {
       container.querySelector<HTMLButtonElement>("[data-sr-settings-trigger]")!.click();
     });
+
+    // 双击「延期」输入负数应自动钳制为 >= 0，输入正数正常保存
+    await React.act(async () => {
+      firstCard()
+        .querySelector<HTMLElement>('[data-sr-field-row="col_sr_delay"]')!
+        .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    const delayInputNeg = firstCard().querySelector<HTMLInputElement>('[data-sr-inline-input="col_sr_delay"]')!;
+    expect(delayInputNeg).toBeTruthy();
+    await React.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(delayInputNeg, "-5");
+      delayInputNeg.dispatchEvent(new Event("input", { bubbles: true }));
+      delayInputNeg.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(projectA.rows[0].tableFields.col_sr_delay).toBe(0);
 
     await React.act(async () => {
       firstCard()

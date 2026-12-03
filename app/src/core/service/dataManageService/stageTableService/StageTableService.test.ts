@@ -1342,6 +1342,14 @@ describe("StageTableService & .prg v2.8.0", () => {
     expect(nodeA.tableFields[roleIds.delay!]).toBe(1);
     expect(getRowA().formulaValues[roleIds.nextInterval!]?.displayText).toBe("1");
 
+    // 9b. 直接写入负数给「答对次数」和「延期」时，统一钳制为 >= 0
+    project.stageTable.updateRowCustomFields(nodeA.uuid, {
+      [roleIds.correctCount!]: -3,
+      [roleIds.delay!]: -2,
+    });
+    expect(nodeA.tableFields[roleIds.correctCount!]).toBe(0);
+    expect(nodeA.tableFields[roleIds.delay!]).toBe(0);
+
     // 10. 设为「已归档」后，是否到期立即变为「已归档」
     const archiveCol = project.stageTable.getColumnSchema(roleIds.archiveStatus!)!;
     const archivedOpt = archiveCol.options!.find((o) => o.name === "已归档")!;

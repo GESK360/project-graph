@@ -9,6 +9,7 @@ import {
 } from "@/core/sqlite/WorkspaceClient";
 import {
   ALL_WORKSPACE_SYSTEM_COLUMN_IDS,
+  clampNonNegativeSpacedRepetitionNumber,
   createColumnGroupId,
   createFilterConditionId,
   createSelectOptionId,
@@ -1154,7 +1155,12 @@ export class WorkspaceTableSource implements TableDataSource {
   ): Promise<boolean> {
     const targetDoc = this.resolveTargetDocId(rowUuid, docId);
     if (!targetDoc || !WorkspaceClient.isAvailable()) return false;
-    const updates: WorkspaceCellWriteInput[] = Object.entries(patch).map(([colId, val]) => ({
+    const clampedPatch: Record<string, TableCellValue> = {};
+    for (const [colId, val] of Object.entries(patch)) {
+      const col = this.columns.find((c) => c.id === colId || c.canonicalKey === colId);
+      clampedPatch[colId] = clampNonNegativeSpacedRepetitionNumber(col?.protectedRole, val);
+    }
+    const updates: WorkspaceCellWriteInput[] = Object.entries(clampedPatch).map(([colId, val]) => ({
       canonicalKey: colId,
       value: this.mapCellValueForWrite(colId, val),
     }));
@@ -1163,7 +1169,7 @@ export class WorkspaceTableSource implements TableDataSource {
     const cached = this.getCachedRow(rowUuid, targetDoc);
     if (cached) {
       const nextFields: Record<string, TableCellValue> = { ...(cached.tableFields ?? {}) };
-      for (const [k, v] of Object.entries(patch)) {
+      for (const [k, v] of Object.entries(clampedPatch)) {
         if (v === null || v === "" || (Array.isArray(v) && v.length === 0)) {
           delete nextFields[k];
         } else {
@@ -1215,7 +1221,9 @@ export class WorkspaceTableSource implements TableDataSource {
     const initialCells: WorkspaceCellWriteInput[] = [];
     if (options?.tableFields) {
       for (const [colId, val] of Object.entries(options.tableFields)) {
-        const mapped = this.mapCellValueForWrite(colId, val);
+        const col = this.columns.find((c) => c.id === colId || c.canonicalKey === colId);
+        const clampedVal = clampNonNegativeSpacedRepetitionNumber(col?.protectedRole, val);
+        const mapped = this.mapCellValueForWrite(colId, clampedVal);
         if (mapped !== null) {
           initialCells.push({ canonicalKey: colId, value: mapped });
         }

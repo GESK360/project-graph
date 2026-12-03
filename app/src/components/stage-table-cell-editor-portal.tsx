@@ -718,11 +718,13 @@ function RelationEditorPopoverContent({
 function InlineCellInput({
   initialValue,
   type,
+  min,
   onCommit,
   onCancel,
 }: {
   initialValue: string;
   type: "text" | "number";
+  min?: number;
   onCommit: (nextRaw: string) => void;
   onCancel: () => void;
 }) {
@@ -738,6 +740,7 @@ function InlineCellInput({
     <Input
       ref={inputRef}
       type={type}
+      min={type === "number" ? min : undefined}
       step={type === "number" ? "any" : undefined}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
@@ -1014,6 +1017,7 @@ const StageTableVirtualCell = React.memo(function StageTableVirtualCell({
       {customCol && customCol.type === "number" && (
         <NumberCellView
           value={row.tableFields?.[customCol.id]}
+          min={customCol.protectedRole === "correctCount" || customCol.protectedRole === "delay" ? 0 : undefined}
           editing={isInlineEditingHere}
           canEditOnClick={callbacks.canEditOnClick}
           onStartEdit={() => callbacks.onStartInlineEdit(row.uuid, customCol.id, row.docId)}
@@ -1380,6 +1384,7 @@ function TextCellView({
 
 function NumberCellView({
   value,
+  min,
   editing,
   canEditOnClick,
   onStartEdit,
@@ -1387,6 +1392,7 @@ function NumberCellView({
   onCancel,
 }: {
   value: TableCellValue | undefined;
+  min?: number;
   editing: boolean;
   canEditOnClick: () => boolean;
   onStartEdit: () => void;
@@ -1401,6 +1407,7 @@ function NumberCellView({
         <InlineCellInput
           initialValue={numStr}
           type="number"
+          min={min}
           onCommit={(draft) => {
             const trimmed = draft.trim();
             if (!trimmed) {
@@ -1408,7 +1415,8 @@ function NumberCellView({
               else onCancel();
               return;
             }
-            const parsed = Number(trimmed);
+            const rawParsed = Number(trimmed);
+            const parsed = Number.isFinite(rawParsed) && min !== undefined ? Math.max(min, rawParsed) : rawParsed;
             if (Number.isFinite(parsed) && String(parsed) !== numStr) {
               onCommit(parsed);
             } else {

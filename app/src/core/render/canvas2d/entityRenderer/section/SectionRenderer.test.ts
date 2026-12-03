@@ -36,6 +36,14 @@ describe("section overview title detail", () => {
       expect(draw.mock.calls[0][0].size).toEqual(new Vector(80, 40));
       expect(draw.mock.calls[0][4]).toBe(12);
       expect(ctx.restore).toHaveBeenCalledOnce();
+
+      renderer.renderBackgroundColor({
+        text: "",
+        color: Color.Black,
+        rectangle: new Rectangle(new Vector(10, 20), new Vector(800, 400)),
+      } as Section);
+      expect(ctx.clip).toHaveBeenCalledTimes(2);
+      expect(draw).toHaveBeenCalledTimes(2);
     } finally {
       Settings.sectionBackgroundFillMode = previousMode;
     }

@@ -416,7 +416,13 @@ stageTable:
     settings: 视图设置
     displaySettings: 展示设置
     backFields: 背面展示字段
-    frontExtraFields: 正面附加字段
+    frontExtraFields: 正面展示字段
+    hiddenFields: 未展示字段
+    crossSideDragHint: 拖动字段可在正面、背面与未展示间移动及排序
+    dropFieldHere: 拖动字段到此处
+    dropToHideHint: 拖动到此处设为不展示
+    sideFrontShort: 正面
+    sideBackShort: 背面
     resetDefault: 恢复默认
     emptyDue: 当前没有待复习的卡片
     emptyQueue: 当前分组暂无卡片
@@ -2291,6 +2297,11 @@ keyBinds:
       按下后，选中的舞台物体会被删除
       舞台物体包括实体（节点和Section等独立存在的东西）和关系（节点之间的连线）
       默认是delete键，您可以改成backspace键
+  renameNode:
+    title: 重命名节点
+    description: |
+      选中节点（文本节点、分组框、URL节点、LaTeX节点）后按下即可重命名
+      默认快捷键为 F2，可在设置中修改
   editEntityDetails:
     title: 编辑选中的实体的详细信息
     description: |

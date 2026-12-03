@@ -96,7 +96,10 @@ export class ReferenceBlockRenderer {
         let expand = 4;
         let lightColor = this.project.stageStyleManager.currentStyle.StageObjectBorder.toNewAlpha(0.5);
         let darkColor = this.project.stageStyleManager.currentStyle.StageObjectBorder.toNewAlpha(0.8);
-        if (referenceBlockNode.isSelected) {
+        if (
+          referenceBlockNode.isSelected &&
+          !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(referenceBlockNode)
+        ) {
           expand = 16;
           lightColor = this.project.stageStyleManager.currentStyle.CollideBoxSelected;
           darkColor = this.project.stageStyleManager.currentStyle.CollideBoxSelected.toNewAlpha(1);
@@ -111,7 +114,10 @@ export class ReferenceBlockRenderer {
 
     // 然后渲染选中效果和缩放控制点，确保显示在图片上方
     // 选中状态
-    if (referenceBlockNode.isSelected) {
+    if (
+      referenceBlockNode.isSelected &&
+      !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(referenceBlockNode)
+    ) {
       this.project.collisionBoxRenderer.render(
         referenceBlockNode.collisionBox,
         this.project.stageStyleManager.currentStyle.CollideBoxSelected,

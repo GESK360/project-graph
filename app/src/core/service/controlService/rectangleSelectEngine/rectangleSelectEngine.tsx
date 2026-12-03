@@ -1,6 +1,8 @@
 import { Project, service } from "@/core/Project";
 import { Settings } from "@/core/service/Settings";
 import { RectangleFadeEffect } from "@/core/service/feedbackService/effectEngine/concrete/RectangleFadeEffect";
+import { Association } from "@/core/stage/stageObject/abstract/Association";
+import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
 import { Edge } from "@/core/stage/stageObject/association/Edge";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
@@ -46,7 +48,11 @@ export class RectangleSelect {
       .some((association) => association.isSelected);
     const isHaveEntitySelected = this.project.stageManager.getEntities().some((entity) => entity.isSelected);
 
-    this.limitSection = this.project.sectionMethods.getInnermostSectionByLocation(worldLocation);
+    const sectionsAtLocation = this.project.sectionMethods.getSectionsByInnerLocation(worldLocation);
+    const outermostBigTitle = sectionsAtLocation.findLast((section) =>
+      this.project.sectionMethods.isSectionBigTitleActive(section),
+    );
+    this.limitSection = outermostBigTitle ?? sectionsAtLocation[0] ?? null;
 
     if (isHaveEntitySelected || isHaveEdgeSelected) {
       // A
@@ -236,6 +242,12 @@ export class RectangleSelect {
    */
   private isSelectWithEntity(entity: StageObject) {
     if (this.project.stageManager.isHiddenByBranchCollapse(entity)) return false;
+    if (entity instanceof Entity && this.project.sectionMethods.isEntityCoveredByBigTitleSection(entity)) {
+      return false;
+    }
+    if (entity instanceof Association && this.project.sectionMethods.isAssociationCoveredByBigTitleSection(entity)) {
+      return false;
+    }
     if (entity.collisionBox && this.selectingRectangle) {
       const mode = this.getSelectMode();
       if (mode === "intersect") {

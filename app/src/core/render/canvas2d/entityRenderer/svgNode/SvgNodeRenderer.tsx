@@ -11,7 +11,7 @@ export class SvgNodeRenderer {
 
   // 渲染SVG节点
   render(svgNode: SvgNode) {
-    if (svgNode.isSelected) {
+    if (svgNode.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(svgNode)) {
       // 在外面增加一个框
       this.project.collisionBoxRenderer.render(
         svgNode.collisionBox,

@@ -157,6 +157,16 @@ export function isProtectedTableColumn(column?: TableColumnSchema | null): boole
   return Boolean(column?.protectedRole);
 }
 
+export function clampNonNegativeSpacedRepetitionNumber(
+  role: SpacedRepetitionColumnRole | undefined,
+  value: TableCellValue,
+): TableCellValue {
+  if ((role === "correctCount" || role === "delay") && typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, value);
+  }
+  return value;
+}
+
 export type TableCellValue = string | number | string[] | null;
 
 export type TableFields = Record<string, TableCellValue>;

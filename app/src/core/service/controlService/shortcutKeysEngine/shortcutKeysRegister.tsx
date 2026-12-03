@@ -201,6 +201,7 @@ import {
   Palette,
   PanelLeft,
   Paperclip,
+  Pencil,
   PenTool,
   PictureInPicture2,
   Play,
@@ -389,6 +390,18 @@ const whenHasSelectedImageNodes: KeyBindWhen = (project) =>
   !!project && project.stageManager.getSelectedEntities().some((entity) => entity instanceof ImageNode);
 const whenHasSelectedUrlNodes: KeyBindWhen = (project) =>
   !!project && project.stageManager.getSelectedEntities().some((entity) => entity instanceof UrlNode);
+const whenHasSelectedRenameableEntity: KeyBindWhen = (project) =>
+  !!project &&
+  !Settings.viewerMode &&
+  project.stageManager
+    .getSelectedEntities()
+    .some(
+      (entity) =>
+        entity instanceof TextNode ||
+        entity instanceof Section ||
+        entity instanceof UrlNode ||
+        entity instanceof LatexNode,
+    );
 const whenHasSelectedLineEdges: KeyBindWhen = (project) =>
   !!project && project.stageManager.getLineEdges().some((edge) => edge.isSelected);
 const whenHasSelectedEdgeWithLineType: KeyBindWhen = (project) =>
@@ -1277,6 +1290,35 @@ export const allKeyBinds: KeyBindItem[] = [
   },
 
   /*------- 编辑/详情 -------*/
+  {
+    id: "renameNode",
+    defaultKey: "F2",
+    icon: Pencil,
+    ignoreRepeat: true,
+    when: whenHasSelectedRenameableEntity,
+    onPress: (project) => {
+      if (!project) return;
+      const target = project.stageManager
+        .getSelectedEntities()
+        .find(
+          (entity) =>
+            entity instanceof TextNode ||
+            entity instanceof Section ||
+            entity instanceof UrlNode ||
+            entity instanceof LatexNode,
+        );
+      if (!target) return;
+      if (target instanceof TextNode) {
+        project.controllerUtils.editTextNode(target);
+      } else if (target instanceof Section) {
+        project.controllerUtils.editSectionTitle(target);
+      } else if (target instanceof UrlNode) {
+        project.controller.nodeEdit.editUrlNodeTitle(target);
+      } else if (target instanceof LatexNode) {
+        project.controller.nodeEdit.editLatexNode(target);
+      }
+    },
+  },
   {
     id: "editEntityDetails",
     defaultKey: "C-enter",

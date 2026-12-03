@@ -144,6 +144,7 @@ export class ControllerNodeEditClass extends ControllerClass {
     const pressLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
     for (const entity of this.project.stageManager.getEntities()) {
       if (this.project.stageManager.isHiddenByBranchCollapse(entity)) continue;
+      if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) continue;
       // 必须有详细信息才显示详细信息按钮，进而点进去，否则会误触
       if (
         entity.isMouseInDetailsButton(pressLocation) &&
@@ -190,13 +191,18 @@ export class ControllerNodeEditClass extends ControllerClass {
     const location = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
     for (const node of this.project.stageManager.getTextNodes()) {
       node.isMouseHover = false;
-      if (node.collisionBox.isContainsPoint(location)) {
+      if (
+        !node.isHiddenBySectionCollapse &&
+        !this.project.stageManager.isHiddenByBranchCollapse(node) &&
+        !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(node) &&
+        node.collisionBox.isContainsPoint(location)
+      ) {
         node.isMouseHover = true;
       }
     }
   };
 
-  private editUrlNodeTitle(clickedUrlNode: UrlNode) {
+  public editUrlNodeTitle(clickedUrlNode: UrlNode) {
     this.project.controller.isCameraLocked = true;
     // 停止摄像机漂移
     this.project.camera.stopImmediately();

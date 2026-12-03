@@ -5,8 +5,11 @@ import { ConnectNodeSmartTools } from "@/core/service/dataManageService/connectN
 import { RectangleNoteEffect } from "@/core/service/feedbackService/effectEngine/concrete/RectangleNoteEffect";
 import { RectangleRenderEffect } from "@/core/service/feedbackService/effectEngine/concrete/RectangleRenderEffect";
 import { Settings } from "@/core/service/Settings";
+import { Association } from "@/core/stage/stageObject/abstract/Association";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
+import { Edge } from "@/core/stage/stageObject/association/Edge";
+import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { parseSingleEmacsKey, transformedKeys } from "@/utils/emacs";
 import { isMac } from "@/utils/platform";
@@ -272,11 +275,22 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
         for (const entity of this.project.stageManager.getStageObjects()) {
           if (
             !this.project.stageManager.isHiddenByBranchCollapse(entity) &&
+            !(entity instanceof ImageNode && entity.isBackground) &&
+            !(
+              entity instanceof Entity &&
+              (entity.isHiddenBySectionCollapse || this.project.sectionMethods.isEntityCoveredByBigTitleSection(entity))
+            ) &&
+            !(
+              entity instanceof Association &&
+              ((entity instanceof Edge && entity.isHiddenBySectionCollapse) ||
+                this.project.sectionMethods.isAssociationCoveredByBigTitleSection(entity))
+            ) &&
             entity.collisionBox.isIntersectsWithRectangle(boundingRectangle)
           ) {
             entity.isSelected = true;
           }
         }
+        this.project.controllerUtils.selectedEntityNormalizing();
       } else if (
         isMac
           ? this.project.controller.pressingKeySet.has("meta")

@@ -629,8 +629,8 @@ fn evaluate_sr_formulas(
     archive_status_name: Option<&str>,
     today_key: &str,
 ) -> ComputedSrFormulas {
-    let cc = correct_count.filter(|n| n.is_finite()).unwrap_or(0.0);
-    let dl = delay.filter(|n| n.is_finite()).unwrap_or(0.0);
+    let cc = correct_count.filter(|n| n.is_finite()).unwrap_or(0.0).max(0.0);
+    let dl = delay.filter(|n| n.is_finite()).unwrap_or(0.0).max(0.0);
     let next_interval = 2.0_f64.powf(cc) - 1.0 + dl;
 
     let clean_answer = answer_date.map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -3130,10 +3130,16 @@ impl WorkspaceEngine {
                 None | Some(serde_json::Value::Null) => None,
                 Some(raw_val) => match target_col.r#type.as_str() {
                     "number" => {
+                        let clamp_non_negative = matches!(
+                            target_col.canonical_key.as_str(),
+                            "role:sr:correctCount" | "role:sr:delay"
+                        );
                         let num = raw_val
                             .as_f64()
                             .or_else(|| raw_val.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
-                        num.filter(|n| n.is_finite()).map(|n| V3CellValueRecord {
+                        num.filter(|n| n.is_finite())
+                            .map(|n| if clamp_non_negative { n.max(0.0) } else { n })
+                            .map(|n| V3CellValueRecord {
                             entity_uuid: row_uuid.to_string(),
                             col_id: target_col.id.clone(),
                             canonical_key: target_col.canonical_key.clone(),
@@ -3325,8 +3331,16 @@ impl WorkspaceEngine {
             read_row_sr_snapshot(&guard.conn, row_uuid, &role_ids)?
         };
 
-        let prev_correct = snapshot.correct_count.filter(|n| n.is_finite()).unwrap_or(0.0);
-        let prev_delay = snapshot.delay.filter(|n| n.is_finite()).unwrap_or(0.0);
+        let prev_correct = snapshot
+            .correct_count
+            .filter(|n| n.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0);
+        let prev_delay = snapshot
+            .delay
+            .filter(|n| n.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0);
         let next_mastery: f64 = match choice {
             "correct_closed" => 1.0,
             "correct_open" => 2.0,

@@ -176,16 +176,18 @@ describe("branch drag hit testing in sections", () => {
     const node = textNode("node", 75, 75);
     const owner = section("owner", [node]);
     const coveringSection = section("cover", []);
-    const isEntityHiddenByBigTitleSection = vi.fn(() => false);
+    const isEntityCoveredByBigTitleSection = vi.fn<(entity: Entity) => boolean>(() => false);
     const manager = new StageManager({
       stage: [owner, node, coveringSection],
-      sectionMethods: { isSectionBigTitleActive: () => true, isEntityHiddenByBigTitleSection },
+      sectionMethods: { isSectionBigTitleActive: () => true, isEntityCoveredByBigTitleSection },
     } as never);
     const point = new Vector(125, 110);
 
     manager.updateReferences();
     expect(manager.findBranchDragNodeByLocation(point)).toBe(node);
-    isEntityHiddenByBigTitleSection.mockReturnValue(true);
+    isEntityCoveredByBigTitleSection.mockImplementation((entity: Entity) => entity === node);
+    expect(manager.findBranchDragNodeByLocation(point)).toBe(coveringSection);
+    isEntityCoveredByBigTitleSection.mockReturnValue(true);
     expect(manager.findBranchDragNodeByLocation(point)).toBeNull();
   });
 
@@ -240,6 +242,7 @@ describe("branch folding", () => {
       verticalPolyEdgeRenderer: new VerticalPolyEdgeRenderer({} as never),
       sectionMethods: {
         isEntityHiddenByBigTitleSection: () => false,
+        isEntityCoveredByBigTitleSection: () => false,
         isObjectBeLockedBySection: () => false,
         isAssociationHiddenByBigTitleSection: () => false,
       },
@@ -520,5 +523,103 @@ describe("branch folding", () => {
     expect(findHiddenBranchNodes(outgoing, [folded, cycle])).toEqual(new Set(["b", "d", "loop"]));
     expect(getBranchSize(outgoing, folded.source, [folded.target])).toBe(3);
     expect(getBranchSize(outgoing, cycle.source, [cycle.target])).toBe(1);
+  });
+});
+
+describe("section empty title bar", () => {
+  it("always keeps the 50px title bar bounds and hit rectangle when section text is empty", () => {
+    const child = textNode("child", 100, 100);
+    const childRect = child.collisionBox.getRectangle();
+    const emptySec = new Section(
+      {
+        stageManager: {
+          getMultiTargetNonLineEdges: () => [],
+          getAssociations: () => [],
+          updateSpatialIndex: vi.fn(),
+        },
+        sectionMethods: { isEntityInSection: () => false },
+        effects: { addMoveShadow: vi.fn() },
+        sectionMoveDepth: 0,
+      } as never,
+      {
+        text: "",
+        children: [child],
+      },
+    );
+
+    const rect = emptySec.rectangle;
+    expect(rect.top).toBe(childRect.top - Section.AUTO_PADDING - 50);
+    expect(emptySec.collisionBox.isContainsPoint(new Vector(rect.center.x, rect.top + 20))).toBe(true);
+  });
+});
+
+describe("big-title section interaction isolation", () => {
+  it("exposes only the outermost big-title section fold badge and hides inner fold badges even when contents are visible", () => {
+    const leaf = textNode("leaf", 80, 80);
+    const inner = section("inner", [leaf]);
+    inner.isCollapsed = true;
+    const outer = section("outer", [inner]);
+    outer.isSelected = true;
+
+    const covered = new Set<Entity>([inner, leaf]);
+    const manager = new StageManager({
+      stage: [outer, inner, leaf],
+      camera: { currentScale: 0.2 },
+      renderer: {
+        transformWorld2View: (point: Vector) => point.multiply(0.2),
+        transformView2World: (point: Vector) => point.divide(0.2),
+      },
+      verticalPolyEdgeRenderer: new VerticalPolyEdgeRenderer({} as never),
+      sectionMethods: {
+        // 即使“大标题时隐藏内部内容”关闭，交互仍应只命中外层 Section
+        isEntityHiddenByBigTitleSection: () => false,
+        isEntityCoveredByBigTitleSection: (entity: Entity) => covered.has(entity),
+        isObjectBeLockedBySection: () => false,
+        isAssociationHiddenByBigTitleSection: () => false,
+      },
+      historyManager: { recordStep: vi.fn() },
+    } as never);
+    manager.updateReferences();
+
+    const badges = manager.getSectionFoldBadges();
+    expect(badges).toHaveLength(1);
+    expect(badges[0].section).toBe(outer);
+
+    // 缩小时未选中外层框，悬停外层徽章位置也能唤醒外层徽章，而不会命中内层徽章
+    outer.isSelected = false;
+    const outerBadgeView = badges[0].center;
+    expect(manager.findSectionFoldBadge(outerBadgeView, outerBadgeView)?.section).toBe(outer);
+  });
+
+  it("blocks findEntityByLocation, branch drag, details/text/edge hit tests, and selectAll for covered children", () => {
+    const child = textNode("child", 80, 80);
+    const inner = section("inner", [child]);
+    const outer = section("outer", [inner]);
+    const covered = new Set<Entity>([inner, child]);
+
+    const manager = new StageManager({
+      stage: [outer, inner, child],
+      sectionMethods: {
+        isSectionBigTitleActive: (sec: Section) => sec === outer || sec === inner,
+        isEntityHiddenByBigTitleSection: () => false,
+        isEntityCoveredByBigTitleSection: (entity: Entity) => covered.has(entity),
+      },
+    } as never);
+    manager.updateReferences();
+
+    const insidePoint = new Vector(100, 100);
+    expect(manager.findEntityByLocation(insidePoint)).toBe(outer);
+    expect(manager.findConnectableEntityByLocation(insidePoint)).toBe(outer);
+    expect(manager.findBranchDragNodeByLocation(insidePoint)).toBe(outer);
+    expect(manager.findTextNodeByLocation(insidePoint)).toBeNull();
+    expect(manager.findSectionByLocation(insidePoint)).toBe(outer);
+
+    outer.isSelected = false;
+    inner.isSelected = false;
+    child.isSelected = false;
+    manager.selectAll();
+    expect(outer.isSelected).toBe(true);
+    expect(inner.isSelected).toBe(false);
+    expect(child.isSelected).toBe(false);
   });
 });

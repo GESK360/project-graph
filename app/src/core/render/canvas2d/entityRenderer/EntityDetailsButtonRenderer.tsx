@@ -24,7 +24,10 @@ export class EntityDetailsButtonRenderer {
     // );
     let isMouseHovering = false;
     // 鼠标悬浮在按钮上提示文字
-    if (entity.detailsButtonRectangle().isPointIn(this.project.renderer.transformView2World(MouseLocation.vector()))) {
+    if (
+      !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity) &&
+      entity.detailsButtonRectangle().isPointIn(this.project.renderer.transformView2World(MouseLocation.vector()))
+    ) {
       isMouseHovering = true;
       // 鼠标悬浮在这上面
       this.project.textRenderer.renderText(

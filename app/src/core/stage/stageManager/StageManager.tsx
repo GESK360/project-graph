@@ -688,7 +688,8 @@ export class StageManager {
         source.isHiddenBySectionCollapse ||
         this.isHiddenByBranchCollapse(source) ||
         (source instanceof TextNode && source.isEditing) ||
-        sectionMethods.isEntityHiddenByBigTitleSection(source)
+        (sectionMethods.isEntityCoveredByBigTitleSection?.(source) ??
+          sectionMethods.isEntityHiddenByBigTitleSection(source))
       )
         continue;
 
@@ -770,24 +771,26 @@ export class StageManager {
         section.children.length === 0 ||
         section.isHiddenBySectionCollapse ||
         this.isHiddenByBranchCollapse(section) ||
-        sectionMethods.isEntityHiddenByBigTitleSection(section)
+        (sectionMethods.isEntityCoveredByBigTitleSection?.(section) ??
+          sectionMethods.isEntityHiddenByBigTitleSection(section))
       ) {
         continue;
       }
-
-      const rectangle = section.collisionBox.getRectangle();
-      const isPointerInTitleBar =
-        pointerWorld !== undefined &&
-        rectangle.isPointIn(pointerWorld) &&
-        (section.isCollapsed || section.text === "" || pointerWorld.y <= rectangle.top + 50);
-      if (pointer === undefined && !section.isCollapsed && !section.isSelected) continue;
-      if (pointer !== undefined && !section.isCollapsed && !section.isSelected && !isPointerInTitleBar) continue;
 
       const scale = this.project.camera.currentScale;
       const count = section.isCollapsed ? this.getSectionDescendantCount(section) : undefined;
       const radius =
         count === undefined ? SECTION_BADGE_RADIUS : Math.max(SECTION_BADGE_RADIUS, String(count).length * 3 + 3);
       const inset = (radius + 4) / scale;
+      const titleBarHitHeight = Math.max(50, (radius * 2 + 8) / scale);
+      const rectangle = section.collisionBox.getRectangle();
+      const isPointerInTitleBar =
+        pointerWorld !== undefined &&
+        rectangle.isPointIn(pointerWorld) &&
+        (section.isCollapsed || pointerWorld.y <= rectangle.top + titleBarHitHeight);
+      if (pointer === undefined && !section.isCollapsed && !section.isSelected) continue;
+      if (pointer !== undefined && !section.isCollapsed && !section.isSelected && !isPointerInTitleBar) continue;
+
       const center = renderer.transformWorld2View(new Vector(rectangle.right - inset, rectangle.top + inset));
       badges.push({ section, center, radius, count });
     }
@@ -1381,7 +1384,8 @@ export class StageManager {
   findTextNodeByLocation(location: Vector): TextNode | null {
     for (const node of this.queryEntitiesAtPoint(location)) {
       if (!(node instanceof TextNode)) continue;
-      if (this.isHiddenByBranchCollapse(node)) continue;
+      if (node.isHiddenBySectionCollapse || this.isHiddenByBranchCollapse(node)) continue;
+      if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(node)) continue;
       if (node.collisionBox.isContainsPoint(location)) {
         return node;
       }
@@ -1397,7 +1401,8 @@ export class StageManager {
   findLineEdgeByLocation(location: Vector): LineEdge | null {
     for (const edge of this.queryAssociationsAtPoint(location)) {
       if (!(edge instanceof LineEdge)) continue;
-      if (this.isHiddenByBranchCollapse(edge)) continue;
+      if (edge.isHiddenBySectionCollapse || this.isHiddenByBranchCollapse(edge)) continue;
+      if (this.project.sectionMethods?.isAssociationCoveredByBigTitleSection?.(edge)) continue;
       if (edge.collisionBox.isContainsPoint(location)) {
         return edge;
       }
@@ -1408,6 +1413,8 @@ export class StageManager {
   findAssociationByLocation(location: Vector): Association | null {
     for (const association of this.queryAssociationsAtPoint(location)) {
       if (this.isHiddenByBranchCollapse(association)) continue;
+      if (association instanceof Edge && association.isHiddenBySectionCollapse) continue;
+      if (this.project.sectionMethods?.isAssociationCoveredByBigTitleSection?.(association)) continue;
       if (association.collisionBox.isContainsPoint(location)) {
         return association;
       }
@@ -1418,6 +1425,8 @@ export class StageManager {
   findSectionByLocation(location: Vector): Section | null {
     for (const section of this.queryEntitiesAtPoint(location)) {
       if (!(section instanceof Section)) continue;
+      if (section.isHiddenBySectionCollapse || this.isHiddenByBranchCollapse(section)) continue;
+      if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(section)) continue;
       if (section.collisionBox.isContainsPoint(location)) {
         return section;
       }
@@ -1428,7 +1437,13 @@ export class StageManager {
   findImageNodeByLocation(location: Vector): ImageNode | null {
     for (const node of this.queryEntitiesAtPoint(location)) {
       if (!(node instanceof ImageNode)) continue;
-      if (!node.isBackground && !this.isHiddenByBranchCollapse(node) && node.collisionBox.isContainsPoint(location)) {
+      if (
+        !node.isBackground &&
+        !node.isHiddenBySectionCollapse &&
+        !this.isHiddenByBranchCollapse(node) &&
+        !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(node) &&
+        node.collisionBox.isContainsPoint(location)
+      ) {
         return node;
       }
     }
@@ -1453,7 +1468,10 @@ export class StageManager {
         !(node instanceof ImageNode && node.isBackground) &&
         !node.isHiddenBySectionCollapse &&
         !this.isHiddenByBranchCollapse(node) &&
-        !this.project.sectionMethods.isEntityHiddenByBigTitleSection(node) &&
+        !(
+          this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(node) ??
+          this.project.sectionMethods?.isEntityHiddenByBigTitleSection?.(node)
+        ) &&
         node.collisionBox.isContainsPoint(location),
     );
     return (
@@ -1582,6 +1600,9 @@ export class StageManager {
       if (point.isHiddenBySectionCollapse || this.isHiddenByBranchCollapse(point)) {
         continue;
       }
+      if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(point)) {
+        continue;
+      }
       if (point.collisionBox.isContainsPoint(location)) {
         return point;
       }
@@ -1644,6 +1665,9 @@ export class StageManager {
       if (entity instanceof ImageNode && entity.isBackground) {
         continue;
       }
+      if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) {
+        continue;
+      }
       if (entity.collisionBox.isContainsPoint(location)) {
         return true;
       }
@@ -1657,6 +1681,9 @@ export class StageManager {
         if (association.target.isHiddenBySectionCollapse && association.source.isHiddenBySectionCollapse) {
           continue;
         }
+      }
+      if (this.project.sectionMethods?.isAssociationCoveredByBigTitleSection?.(association)) {
+        continue;
       }
       if (association.collisionBox.isContainsPoint(location)) {
         return true;
@@ -2173,7 +2200,21 @@ export class StageManager {
   selectAll() {
     const allEntity = this.project.stage;
     for (const entity of allEntity) {
-      if (!this.isHiddenByBranchCollapse(entity)) entity.isSelected = true;
+      if (this.isHiddenByBranchCollapse(entity)) continue;
+      if (
+        entity instanceof Entity &&
+        (entity.isHiddenBySectionCollapse || this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity))
+      ) {
+        continue;
+      }
+      if (
+        entity instanceof Association &&
+        ((entity instanceof Edge && entity.isHiddenBySectionCollapse) ||
+          this.project.sectionMethods?.isAssociationCoveredByBigTitleSection?.(entity))
+      ) {
+        continue;
+      }
+      entity.isSelected = true;
     }
   }
   clearSelectAll() {

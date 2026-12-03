@@ -76,6 +76,16 @@ interface FieldDragState {
   position: SpacedRepetitionFieldDropPosition;
 }
 
+type SettingsFieldSide = "front" | "back" | "hidden";
+
+interface SettingsFieldDragState {
+  sourceSide: SettingsFieldSide;
+  targetSide: SettingsFieldSide;
+  draggedColId: string;
+  targetColId: string | null;
+  position: "before" | "after";
+}
+
 const COLUMN_COUNT_OPTIONS: readonly SpacedRepetitionColumns[] = [1, 2, 3, 4];
 const QUEUE_TABS: readonly SpacedRepetitionQueueTab[] = ["due", "all", "upcoming", "archived"];
 
@@ -383,8 +393,10 @@ function SpacedRepetitionInlineField({
         }
       } else {
         const num = Number(trimmed);
-        if (Number.isFinite(num) && num !== raw) {
-          void dataSource.updateRowCustomField(row.uuid, customCol.id, num, row.docId);
+        const isNonNegativeSr = customCol.protectedRole === "correctCount" || customCol.protectedRole === "delay";
+        const finalNum = Number.isFinite(num) && isNonNegativeSr ? Math.max(0, num) : num;
+        if (Number.isFinite(finalNum) && finalNum !== raw) {
+          void dataSource.updateRowCustomField(row.uuid, customCol.id, finalNum, row.docId);
         }
       }
     }
@@ -482,6 +494,12 @@ function SpacedRepetitionInlineField({
             autoFocus
             data-sr-inline-input={columnId}
             type={customCol.type === "number" ? "number" : "text"}
+            min={
+              customCol.type === "number" &&
+              (customCol.protectedRole === "correctCount" || customCol.protectedRole === "delay")
+                ? 0
+                : undefined
+            }
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commitTextOrNumber}
@@ -803,6 +821,7 @@ export function StageTableSpacedRepetitionView({
   const [editingTitleRowId, setEditingTitleRowId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [fieldDragState, setFieldDragState] = useState<FieldDragState | null>(null);
+  const [settingsDragState, setSettingsDragState] = useState<SettingsFieldDragState | null>(null);
   const cardScrollRef = useRef<HTMLDivElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const uploadTargetRowRef = useRef<{ rowUuid: string; docId?: string } | null>(null);
@@ -822,7 +841,6 @@ export function StageTableSpacedRepetitionView({
   const columns: SpacedRepetitionColumns = config.columns ?? 2;
   const queueTab: SpacedRepetitionQueueTab = config.queueTab ?? "due";
   const imageFit = config.imageFit ?? "contain";
-  const frontFieldIds = config.frontFieldIds ?? [];
 
   const hasAnyActiveFilter =
     activeFilters.length > 0 || countActiveFilterConditions(activeFilterGroup, customColumns) > 0;
@@ -980,7 +998,12 @@ export function StageTableSpacedRepetitionView({
   const srRowVirtualizer = useVirtualizer({
     count: cardGridRows.length,
     getScrollElement: () => cardScrollRef.current,
-    estimateSize: () => 340,
+    getItemKey: (index) => {
+      const chunk = cardGridRows[index];
+      const ids = chunk ? chunk.map((r) => (r.docId ? `${r.docId}:${r.uuid}` : r.uuid)).join("|") : String(index);
+      return `${columns}:${ids}`;
+    },
+    estimateSize: () => 180,
     gap: 16,
     overscan: 4,
     initialRect: { width: 960, height: 800 },
@@ -990,10 +1013,6 @@ export function StageTableSpacedRepetitionView({
       return h > 0 ? h : instance.options.estimateSize(Number(el.getAttribute("data-index") ?? 0));
     },
   });
-
-  useEffect(() => {
-    srRowVirtualizer.measure();
-  }, [columns, flippedIds, srRowVirtualizer]);
 
   const srVirtualItems = srRowVirtualizer.getVirtualItems();
 
@@ -1052,10 +1071,7 @@ export function StageTableSpacedRepetitionView({
     return groups;
   }, [filterColumnGroups, srFilterableColumnIds, roleColMap, t]);
 
-  // 计算默认背面展示字段（核心字段 + 非正面专属自定义字段 + 创建/最后编辑时间）
-  const frontFieldIdSet = useMemo(() => new Set(frontFieldIds), [frontFieldIds]);
-
-  const allBackCandidateIds = useMemo(() => {
+  const allCandidateFieldIds = useMemo(() => {
     const ordered: string[] = [];
     const seen = new Set<string>();
     const add = (id?: string) => {
@@ -1072,18 +1088,27 @@ export function StageTableSpacedRepetitionView({
     return ordered;
   }, [roleColMap, customColumns]);
 
-  const defaultBackFieldIds = useMemo(() => {
-    return allBackCandidateIds.filter((cid) => {
-      const col = customColumnMap.get(cid);
-      if (col && !col.protectedRole && frontFieldIdSet.has(cid)) {
-        return false;
-      }
-      return true;
-    });
-  }, [allBackCandidateIds, customColumnMap, frontFieldIdSet]);
+  // 默认正面展示：出处、掌握程度、知识点
+  const defaultFrontFieldRows = useMemo<string[][]>(() => {
+    const rowsOut: string[][] = [];
+    const row1 = [roleColMap.source, roleColMap.mastery].filter((id): id is string => Boolean(id));
+    if (row1.length > 0) rowsOut.push(row1);
+    if (roleColMap.knowledge) rowsOut.push([roleColMap.knowledge]);
+    return rowsOut;
+  }, [roleColMap]);
+
+  // 默认背面展示：答对次数、作答日期、下次要求作答时间、备注
+  const defaultBackFieldRows = useMemo<string[][]>(() => {
+    const rowsOut: string[][] = [];
+    const row1 = [roleColMap.correctCount, roleColMap.answerDate].filter((id): id is string => Boolean(id));
+    if (row1.length > 0) rowsOut.push(row1);
+    if (roleColMap.nextDueDate) rowsOut.push([roleColMap.nextDueDate]);
+    if (roleColMap.notes) rowsOut.push([roleColMap.notes]);
+    return rowsOut;
+  }, [roleColMap]);
 
   const orderedFrontFieldRows = useMemo<string[][]>(() => {
-    const valid = (cid: string) => customColumnMap.has(cid);
+    const valid = (cid: string) => cid === "createdAt" || cid === "updatedAt" || customColumnMap.has(cid);
     if (config.frontFieldRows !== undefined) {
       const seen = new Set<string>();
       const rowsFromConfig: string[][] = [];
@@ -1092,45 +1117,23 @@ export function StageTableSpacedRepetitionView({
         cleaned.forEach((cid) => seen.add(cid));
         if (cleaned.length > 0) rowsFromConfig.push(cleaned);
       }
-      for (const cid of frontFieldIds) {
-        if (valid(cid) && !seen.has(cid)) {
-          seen.add(cid);
-          rowsFromConfig.push([cid]);
+      if (config.frontFieldIds) {
+        for (const cid of config.frontFieldIds) {
+          if (valid(cid) && !seen.has(cid)) {
+            seen.add(cid);
+            rowsFromConfig.push([cid]);
+          }
         }
       }
       return rowsFromConfig;
     }
-    return frontFieldIds.filter(valid).map((cid) => [cid]);
-  }, [config.frontFieldRows, frontFieldIds, customColumnMap]);
+    if (config.frontFieldIds !== undefined) {
+      return config.frontFieldIds.filter(valid).map((cid) => [cid]);
+    }
+    return defaultFrontFieldRows;
+  }, [config.frontFieldRows, config.frontFieldIds, customColumnMap, defaultFrontFieldRows]);
 
   const orderedFrontFieldIds = useMemo(() => orderedFrontFieldRows.flat(), [orderedFrontFieldRows]);
-
-  const defaultBackFieldRows = useMemo<string[][]>(() => {
-    const allowedSet = new Set(defaultBackFieldIds);
-    const seen = new Set<string>();
-    const rowsOut: string[][] = [];
-    const pushRow = (candidates: Array<string | undefined>) => {
-      const cleaned = candidates.filter(
-        (cid): cid is string => Boolean(cid) && allowedSet.has(cid!) && !seen.has(cid!),
-      );
-      cleaned.forEach((cid) => seen.add(cid));
-      if (cleaned.length > 0) rowsOut.push(cleaned);
-    };
-    pushRow([roleColMap.notes]);
-    pushRow([roleColMap.source, roleColMap.mastery]);
-    pushRow([roleColMap.knowledge]);
-    pushRow([roleColMap.correctCount, roleColMap.answerDate]);
-    pushRow([roleColMap.delay, roleColMap.nextInterval]);
-    pushRow([roleColMap.nextDueDate, roleColMap.dueStatus]);
-    pushRow([roleColMap.archiveStatus]);
-    for (const cid of defaultBackFieldIds) {
-      if (cid !== "createdAt" && cid !== "updatedAt" && !seen.has(cid)) {
-        pushRow([cid]);
-      }
-    }
-    pushRow(["createdAt", "updatedAt"]);
-    return rowsOut;
-  }, [defaultBackFieldIds, roleColMap]);
 
   const orderedBackFieldRows = useMemo<string[][]>(() => {
     const valid = (cid: string) => cid === "createdAt" || cid === "updatedAt" || customColumnMap.has(cid);
@@ -1160,20 +1163,19 @@ export function StageTableSpacedRepetitionView({
 
   const orderedBackFieldIds = useMemo(() => orderedBackFieldRows.flat(), [orderedBackFieldRows]);
 
+  const activeFrontFieldSet = useMemo(() => new Set(orderedFrontFieldIds), [orderedFrontFieldIds]);
   const activeBackFieldSet = useMemo(() => new Set(orderedBackFieldIds), [orderedBackFieldIds]);
 
-  const settingsFrontColumns = useMemo(() => {
-    const activeOrder = orderedFrontFieldIds
-      .map((id) => customColumnMap.get(id))
-      .filter((col): col is TableColumnSchema => Boolean(col));
-    const activeSet = new Set(activeOrder.map((c) => c.id));
-    return [...activeOrder, ...customColumns.filter((c) => !activeSet.has(c.id))];
-  }, [orderedFrontFieldIds, customColumnMap, customColumns]);
+  const settingsHiddenFieldIds = useMemo(
+    () => allCandidateFieldIds.filter((cid) => !activeFrontFieldSet.has(cid) && !activeBackFieldSet.has(cid)),
+    [allCandidateFieldIds, activeFrontFieldSet, activeBackFieldSet],
+  );
 
-  const settingsBackFieldIds = useMemo(() => {
-    const activeSet = new Set(orderedBackFieldIds);
-    return [...orderedBackFieldIds, ...allBackCandidateIds.filter((cid) => !activeSet.has(cid))];
-  }, [orderedBackFieldIds, allBackCandidateIds]);
+  const hasCustomFrontOrBackLayout =
+    config.frontFieldIds !== undefined ||
+    config.frontFieldRows !== undefined ||
+    config.backFieldIds !== undefined ||
+    config.backFieldRows !== undefined;
 
   const handleCreateCustomSideField = (
     side: "front" | "back",
@@ -1181,10 +1183,31 @@ export function StageTableSpacedRepetitionView({
     type: CustomColumnType,
     rowUuid?: string,
   ) => {
+    const wasFrontDefault = config.frontFieldIds === undefined && config.frontFieldRows === undefined;
+    const wasBackDefault = config.backFieldIds === undefined && config.backFieldRows === undefined;
     const created = dataSource.addSpacedRepetitionCustomColumn({ name, type, side });
-    if (created && type === "formula" && onOpenFormulaEditor) {
-      const targetRow = rowUuid ?? displayedRows[0]?.uuid ?? allRows[0]?.uuid ?? "";
-      onOpenFormulaEditor(created.id, targetRow);
+    if (created) {
+      if (side === "front" && wasFrontDefault) {
+        const nextFrontRows = [...defaultFrontFieldRows.map((r) => [...r]), [created.id]];
+        dataSource.updateActiveViewConfig({
+          spacedRepetition: {
+            frontFieldIds: nextFrontRows.flat(),
+            frontFieldRows: nextFrontRows,
+          },
+        });
+      } else if (side === "back" && wasBackDefault) {
+        const nextBackRows = [...defaultBackFieldRows.map((r) => [...r]), [created.id]];
+        dataSource.updateActiveViewConfig({
+          spacedRepetition: {
+            backFieldIds: nextBackRows.flat(),
+            backFieldRows: nextBackRows,
+          },
+        });
+      }
+      if (type === "formula" && onOpenFormulaEditor) {
+        const targetRow = rowUuid ?? displayedRows[0]?.uuid ?? allRows[0]?.uuid ?? "";
+        onOpenFormulaEditor(created.id, targetRow);
+      }
     }
   };
 
@@ -1294,6 +1317,200 @@ export function StageTableSpacedRepetitionView({
           latestTarget.colId,
           latestTarget.position,
           opts.side === "front" ? orderedFrontFieldRows : orderedBackFieldRows,
+        );
+      }
+    };
+
+    const handleUp = () => finish(true);
+    const handleCancel = () => finish(false);
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+  };
+
+  const applySettingsFieldMove = (
+    colId: string,
+    sourceSide: SettingsFieldSide,
+    targetSide: SettingsFieldSide,
+    targetColId: string | null,
+    position: "before" | "after",
+  ) => {
+    const removeFromRows = (rowsIn: string[][]) =>
+      rowsIn.map((r) => r.filter((id) => id !== colId)).filter((r) => r.length > 0);
+    const insertIntoRows = (rowsIn: string[][]) => {
+      const cleaned = removeFromRows(rowsIn);
+      if (!targetColId) {
+        return [...cleaned, [colId]];
+      }
+      const targetRowIdx = cleaned.findIndex((r) => r.includes(targetColId));
+      if (targetRowIdx === -1) {
+        return [...cleaned, [colId]];
+      }
+      const next = cleaned.map((r) => [...r]);
+      next.splice(position === "before" ? targetRowIdx : targetRowIdx + 1, 0, [colId]);
+      return next;
+    };
+
+    let nextFrontRows = orderedFrontFieldRows;
+    let nextBackRows = orderedBackFieldRows;
+    let frontChanged = false;
+    let backChanged = false;
+
+    if (sourceSide === targetSide) {
+      if (sourceSide === "hidden") return;
+      if (sourceSide === "front") {
+        nextFrontRows = insertIntoRows(orderedFrontFieldRows);
+        frontChanged = true;
+      } else {
+        nextBackRows = insertIntoRows(orderedBackFieldRows);
+        backChanged = true;
+      }
+    } else {
+      if (sourceSide === "front") {
+        nextFrontRows = removeFromRows(orderedFrontFieldRows);
+        frontChanged = true;
+      } else if (sourceSide === "back") {
+        nextBackRows = removeFromRows(orderedBackFieldRows);
+        backChanged = true;
+      }
+      if (targetSide === "front") {
+        nextFrontRows = insertIntoRows(nextFrontRows);
+        frontChanged = true;
+      } else if (targetSide === "back") {
+        nextBackRows = insertIntoRows(nextBackRows);
+        backChanged = true;
+      }
+    }
+
+    if (!frontChanged && !backChanged) return;
+    dataSource.updateActiveViewConfig({
+      spacedRepetition: {
+        ...(frontChanged ? { frontFieldIds: nextFrontRows.flat(), frontFieldRows: nextFrontRows } : {}),
+        ...(backChanged ? { backFieldIds: nextBackRows.flat(), backFieldRows: nextBackRows } : {}),
+      },
+    });
+  };
+
+  const startSettingsFieldDrag = (e: React.PointerEvent, sourceSide: SettingsFieldSide, colId: string) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest("button[data-sr-delete-custom-field], button[data-sr-quick-add], [role='checkbox'], input")) {
+      return;
+    }
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
+    let latestTarget: {
+      targetSide: SettingsFieldSide;
+      targetColId: string | null;
+      position: "before" | "after";
+    } | null = null;
+
+    const handleMove = (ev: PointerEvent) => {
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+        started = true;
+        document.body.style.cursor = "grabbing";
+      }
+
+      const zones = Array.from(document.querySelectorAll<HTMLElement>("[data-sr-settings-dropzone]"));
+      if (zones.length === 0) return;
+
+      let bestZone: HTMLElement | null = null;
+      let bestZoneDist = Number.POSITIVE_INFINITY;
+      for (const z of zones) {
+        const rect = z.getBoundingClientRect();
+        if (
+          ev.clientX >= rect.left &&
+          ev.clientX <= rect.right &&
+          ev.clientY >= rect.top &&
+          ev.clientY <= rect.bottom
+        ) {
+          bestZone = z;
+          break;
+        }
+        const dx =
+          ev.clientX < rect.left ? rect.left - ev.clientX : ev.clientX > rect.right ? ev.clientX - rect.right : 0;
+        const dy =
+          ev.clientY < rect.top ? rect.top - ev.clientY : ev.clientY > rect.bottom ? ev.clientY - rect.bottom : 0;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestZoneDist) {
+          bestZoneDist = dist;
+          bestZone = z;
+        }
+      }
+
+      const targetSide = bestZone?.dataset.srSettingsDropzone as SettingsFieldSide | undefined;
+      if (!bestZone || !targetSide) return;
+
+      if (targetSide === "hidden") {
+        latestTarget = { targetSide, targetColId: null, position: "after" };
+        setSettingsDragState({
+          sourceSide,
+          targetSide,
+          draggedColId: colId,
+          targetColId: null,
+          position: "after",
+        });
+        return;
+      }
+
+      const itemEls = Array.from(bestZone.querySelectorAll<HTMLElement>("[data-sr-sortable-item]"));
+      let bestEl: HTMLElement | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const el of itemEls) {
+        const rect = el.getBoundingClientRect();
+        if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+          bestEl = el;
+          break;
+        }
+        const dy = ev.clientY < rect.top ? rect.top - ev.clientY : ev.clientY - rect.bottom;
+        if (dy < bestDist) {
+          bestDist = dy;
+          bestEl = el;
+        }
+      }
+
+      const targetColId = bestEl?.dataset.srSortableItem ?? null;
+      if (!bestEl || !targetColId || (sourceSide === targetSide && targetColId === colId)) {
+        latestTarget = sourceSide === targetSide ? null : { targetSide, targetColId: null, position: "after" };
+        setSettingsDragState({
+          sourceSide,
+          targetSide,
+          draggedColId: colId,
+          targetColId: null,
+          position: "after",
+        });
+        return;
+      }
+
+      const rect = bestEl.getBoundingClientRect();
+      const position: "before" | "after" = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      latestTarget = { targetSide, targetColId, position };
+      setSettingsDragState({
+        sourceSide,
+        targetSide,
+        draggedColId: colId,
+        targetColId,
+        position,
+      });
+    };
+
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
+      document.body.style.cursor = "";
+      setSettingsDragState(null);
+      if (commit && started && latestTarget) {
+        applySettingsFieldMove(
+          colId,
+          sourceSide,
+          latestTarget.targetSide,
+          latestTarget.targetColId,
+          latestTarget.position,
         );
       }
     };
@@ -1573,13 +1790,34 @@ export function StageTableSpacedRepetitionView({
           </PopoverTrigger>
           <PopoverContent
             align="start"
-            className="w-72 space-y-3 p-3 text-xs select-none"
+            className="max-h-[80vh] w-80 space-y-3 overflow-y-auto p-3 text-xs select-none"
             onWheel={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="space-y-2">
-              <div className="text-muted-foreground text-[11px] font-medium">
-                {t("spacedRepetition.displaySettings")}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground text-[11px] font-medium">
+                  {t("spacedRepetition.displaySettings")}
+                </span>
+                {hasCustomFrontOrBackLayout && (
+                  <button
+                    type="button"
+                    data-sr-reset-default
+                    onClick={() =>
+                      dataSource.updateActiveViewConfig({
+                        spacedRepetition: {
+                          frontFieldIds: undefined,
+                          frontFieldRows: undefined,
+                          backFieldIds: undefined,
+                          backFieldRows: undefined,
+                        },
+                      })
+                    }
+                    className="text-muted-foreground hover:text-foreground cursor-pointer text-[11px] hover:underline"
+                  >
+                    {t("spacedRepetition.resetDefault")}
+                  </button>
+                )}
               </div>
               <div className="flex items-center justify-between gap-2 px-1">
                 <span>{t("gallery.coverFit")}</span>
@@ -1601,6 +1839,7 @@ export function StageTableSpacedRepetitionView({
                   ))}
                 </div>
               </div>
+              <div className="text-muted-foreground/80 px-1 text-[10px]">{t("spacedRepetition.crossSideDragHint")}</div>
             </div>
 
             <div className="border-border/60 border-t pt-2.5">
@@ -1624,75 +1863,77 @@ export function StageTableSpacedRepetitionView({
                   }
                 />
               </div>
-              <div data-sr-sortable-container="settings:front" className="max-h-32 space-y-0.5 overflow-y-auto">
-                {settingsFrontColumns.map((col) => {
-                  const checked = frontFieldIds.includes(col.id);
-                  const deletable = !isProtectedTableColumn(col);
-                  const isDraggingThis =
-                    fieldDragState?.containerKey === "settings:front" && fieldDragState.draggedColId === col.id;
-                  const showDropBefore =
-                    fieldDragState?.containerKey === "settings:front" &&
-                    fieldDragState.targetColId === col.id &&
-                    fieldDragState.position === "before";
-                  const showDropAfter =
-                    fieldDragState?.containerKey === "settings:front" &&
-                    fieldDragState.targetColId === col.id &&
-                    fieldDragState.position === "after";
-                  return (
-                    <div
-                      key={col.id}
-                      data-sr-sortable-item={checked ? col.id : undefined}
-                      className={cn(
-                        "group/srfield hover:bg-accent relative flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-opacity",
-                        isDraggingThis && "opacity-45",
-                      )}
-                    >
-                      {showDropBefore && (
-                        <div className="bg-primary pointer-events-none absolute -top-0.5 right-1 left-1 h-0.5 rounded-full" />
-                      )}
-                      {showDropAfter && (
-                        <div className="bg-primary pointer-events-none absolute right-1 -bottom-0.5 left-1 h-0.5 rounded-full" />
-                      )}
-                      {checked && (
-                        <button
-                          type="button"
+              <div
+                data-sr-sortable-container="settings:front"
+                data-sr-settings-dropzone="front"
+                className={cn(
+                  "max-h-36 min-h-8 space-y-0.5 overflow-y-auto rounded-md border border-transparent p-0.5 transition-colors",
+                  settingsDragState?.targetSide === "front" && "border-primary/45 bg-primary/5",
+                )}
+              >
+                {orderedFrontFieldIds.length === 0 ? (
+                  <div className="text-muted-foreground/60 border-border/60 flex h-7 items-center justify-center rounded border border-dashed text-[11px]">
+                    {t("spacedRepetition.dropFieldHere")}
+                  </div>
+                ) : (
+                  orderedFrontFieldIds.map((cid) => {
+                    const customCol = customColumnMap.get(cid);
+                    const deletable = Boolean(customCol && !isProtectedTableColumn(customCol));
+                    const isDraggingThis =
+                      settingsDragState?.sourceSide === "front" && settingsDragState.draggedColId === cid;
+                    const showDropBefore =
+                      settingsDragState?.targetSide === "front" &&
+                      settingsDragState.targetColId === cid &&
+                      settingsDragState.position === "before";
+                    const showDropAfter =
+                      settingsDragState?.targetSide === "front" &&
+                      settingsDragState.targetColId === cid &&
+                      settingsDragState.position === "after";
+                    return (
+                      <div
+                        key={cid}
+                        data-sr-sortable-item={cid}
+                        data-sr-settings-item={`front:${cid}`}
+                        onPointerDown={(e) => startSettingsFieldDrag(e, "front", cid)}
+                        className={cn(
+                          "group/srfield hover:bg-accent relative flex cursor-grab items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-opacity active:cursor-grabbing",
+                          isDraggingThis && "opacity-45",
+                        )}
+                      >
+                        {showDropBefore && (
+                          <div className="bg-primary pointer-events-none absolute -top-0.5 right-1 left-1 h-0.5 rounded-full" />
+                        )}
+                        {showDropAfter && (
+                          <div className="bg-primary pointer-events-none absolute right-1 -bottom-0.5 left-1 h-0.5 rounded-full" />
+                        )}
+                        <span
                           title={t("spacedRepetition.dragFieldHint")}
-                          onPointerDown={(e) =>
-                            startFieldDrag(e, {
-                              containerKey: "settings:front",
-                              side: "front",
-                              colId: col.id,
-                              layout: "vertical",
-                            })
-                          }
-                          className="text-muted-foreground/55 hover:text-foreground -ml-0.5 flex size-4 shrink-0 cursor-grab items-center justify-center active:cursor-grabbing"
+                          className="text-muted-foreground/55 group-hover/srfield:text-foreground -ml-0.5 flex size-4 shrink-0 items-center justify-center"
                         >
                           <GripVertical className="size-3" />
-                        </button>
-                      )}
-                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                        <Checkbox checked={checked} onCheckedChange={(val) => toggleFrontField(col.id, Boolean(val))} />
-                        <StageTableColumnIcon columnId={col.id} customColumn={col} />
-                        <span className="min-w-0 flex-1 truncate">{col.name}</span>
-                      </label>
-                      {deletable && (
-                        <button
-                          type="button"
-                          data-sr-delete-custom-field={col.id}
-                          title={t("headerMenu.delete")}
-                          aria-label={t("headerMenu.delete")}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            dataSource.deleteCustomColumn(col.id);
-                          }}
-                          className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive flex size-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-60 transition-opacity hover:opacity-100"
-                        >
-                          <Trash2 className="size-3" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                        </span>
+                        <Checkbox checked onCheckedChange={(val) => toggleFrontField(cid, Boolean(val))} />
+                        <StageTableColumnIcon columnId={cid} customColumn={customCol} />
+                        <span className="min-w-0 flex-1 truncate">{getColumnLabel(cid)}</span>
+                        {deletable && (
+                          <button
+                            type="button"
+                            data-sr-delete-custom-field={cid}
+                            title={t("headerMenu.delete")}
+                            aria-label={t("headerMenu.delete")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              dataSource.deleteCustomColumn(cid);
+                            }}
+                            className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive flex size-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-60 transition-opacity hover:opacity-100"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -1701,107 +1942,180 @@ export function StageTableSpacedRepetitionView({
                 <span className="text-muted-foreground text-[11px] font-medium">
                   {t("spacedRepetition.backFields")}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  {(config.backFieldIds !== undefined || config.backFieldRows !== undefined) && (
+                <AddSpacedRepetitionFieldPopover
+                  side="back"
+                  onCreate={(name, type) => handleCreateCustomSideField("back", name, type)}
+                  t={t}
+                  trigger={
                     <button
                       type="button"
-                      onClick={() =>
-                        dataSource.updateActiveViewConfig({
-                          spacedRepetition: { backFieldIds: undefined, backFieldRows: undefined },
-                        })
-                      }
-                      className="text-muted-foreground hover:text-foreground cursor-pointer text-[11px] hover:underline"
+                      data-sr-add-back-field-settings
+                      className="text-primary hover:bg-accent inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium"
                     >
-                      {t("spacedRepetition.resetDefault")}
+                      <Plus className="size-3" />
+                      <span>{t("spacedRepetition.addCustomField")}</span>
                     </button>
-                  )}
-                  <AddSpacedRepetitionFieldPopover
-                    side="back"
-                    onCreate={(name, type) => handleCreateCustomSideField("back", name, type)}
-                    t={t}
-                    trigger={
-                      <button
-                        type="button"
-                        data-sr-add-back-field-settings
-                        className="text-primary hover:bg-accent inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium"
-                      >
-                        <Plus className="size-3" />
-                        <span>{t("spacedRepetition.addCustomField")}</span>
-                      </button>
-                    }
-                  />
-                </div>
+                  }
+                />
               </div>
-              <div data-sr-sortable-container="settings:back" className="max-h-40 space-y-0.5 overflow-y-auto">
-                {settingsBackFieldIds.map((cid) => {
-                  const customCol = customColumnMap.get(cid);
-                  const checked = activeBackFieldSet.has(cid);
-                  const deletable = Boolean(customCol && !isProtectedTableColumn(customCol));
-                  const isDraggingThis =
-                    fieldDragState?.containerKey === "settings:back" && fieldDragState.draggedColId === cid;
-                  const showDropBefore =
-                    fieldDragState?.containerKey === "settings:back" &&
-                    fieldDragState.targetColId === cid &&
-                    fieldDragState.position === "before";
-                  const showDropAfter =
-                    fieldDragState?.containerKey === "settings:back" &&
-                    fieldDragState.targetColId === cid &&
-                    fieldDragState.position === "after";
-                  return (
-                    <div
-                      key={cid}
-                      data-sr-sortable-item={checked ? cid : undefined}
-                      className={cn(
-                        "group/srfield hover:bg-accent relative flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-opacity",
-                        isDraggingThis && "opacity-45",
-                      )}
-                    >
-                      {showDropBefore && (
-                        <div className="bg-primary pointer-events-none absolute -top-0.5 right-1 left-1 h-0.5 rounded-full" />
-                      )}
-                      {showDropAfter && (
-                        <div className="bg-primary pointer-events-none absolute right-1 -bottom-0.5 left-1 h-0.5 rounded-full" />
-                      )}
-                      {checked && (
-                        <button
-                          type="button"
+              <div
+                data-sr-sortable-container="settings:back"
+                data-sr-settings-dropzone="back"
+                className={cn(
+                  "max-h-36 min-h-8 space-y-0.5 overflow-y-auto rounded-md border border-transparent p-0.5 transition-colors",
+                  settingsDragState?.targetSide === "back" && "border-primary/45 bg-primary/5",
+                )}
+              >
+                {orderedBackFieldIds.length === 0 ? (
+                  <div className="text-muted-foreground/60 border-border/60 flex h-7 items-center justify-center rounded border border-dashed text-[11px]">
+                    {t("spacedRepetition.dropFieldHere")}
+                  </div>
+                ) : (
+                  orderedBackFieldIds.map((cid) => {
+                    const customCol = customColumnMap.get(cid);
+                    const deletable = Boolean(customCol && !isProtectedTableColumn(customCol));
+                    const isDraggingThis =
+                      settingsDragState?.sourceSide === "back" && settingsDragState.draggedColId === cid;
+                    const showDropBefore =
+                      settingsDragState?.targetSide === "back" &&
+                      settingsDragState.targetColId === cid &&
+                      settingsDragState.position === "before";
+                    const showDropAfter =
+                      settingsDragState?.targetSide === "back" &&
+                      settingsDragState.targetColId === cid &&
+                      settingsDragState.position === "after";
+                    return (
+                      <div
+                        key={cid}
+                        data-sr-sortable-item={cid}
+                        data-sr-settings-item={`back:${cid}`}
+                        onPointerDown={(e) => startSettingsFieldDrag(e, "back", cid)}
+                        className={cn(
+                          "group/srfield hover:bg-accent relative flex cursor-grab items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-opacity active:cursor-grabbing",
+                          isDraggingThis && "opacity-45",
+                        )}
+                      >
+                        {showDropBefore && (
+                          <div className="bg-primary pointer-events-none absolute -top-0.5 right-1 left-1 h-0.5 rounded-full" />
+                        )}
+                        {showDropAfter && (
+                          <div className="bg-primary pointer-events-none absolute right-1 -bottom-0.5 left-1 h-0.5 rounded-full" />
+                        )}
+                        <span
                           title={t("spacedRepetition.dragFieldHint")}
-                          onPointerDown={(e) =>
-                            startFieldDrag(e, {
-                              containerKey: "settings:back",
-                              side: "back",
-                              colId: cid,
-                              layout: "vertical",
-                            })
-                          }
-                          className="text-muted-foreground/55 hover:text-foreground -ml-0.5 flex size-4 shrink-0 cursor-grab items-center justify-center active:cursor-grabbing"
+                          className="text-muted-foreground/55 group-hover/srfield:text-foreground -ml-0.5 flex size-4 shrink-0 items-center justify-center"
                         >
                           <GripVertical className="size-3" />
-                        </button>
-                      )}
-                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                        <Checkbox checked={checked} onCheckedChange={(val) => toggleBackField(cid, Boolean(val))} />
+                        </span>
+                        <Checkbox checked onCheckedChange={(val) => toggleBackField(cid, Boolean(val))} />
                         <StageTableColumnIcon columnId={cid} customColumn={customCol} />
                         <span className="min-w-0 flex-1 truncate">{getColumnLabel(cid)}</span>
-                      </label>
-                      {deletable && (
+                        {deletable && (
+                          <button
+                            type="button"
+                            data-sr-delete-custom-field={cid}
+                            title={t("headerMenu.delete")}
+                            aria-label={t("headerMenu.delete")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              dataSource.deleteCustomColumn(cid);
+                            }}
+                            className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive flex size-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-60 transition-opacity hover:opacity-100"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="border-border/60 border-t pt-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-1">
+                <span className="text-muted-foreground text-[11px] font-medium">
+                  {t("spacedRepetition.hiddenFields")}
+                </span>
+              </div>
+              <div
+                data-sr-sortable-container="settings:hidden"
+                data-sr-settings-dropzone="hidden"
+                className={cn(
+                  "max-h-36 min-h-8 space-y-0.5 overflow-y-auto rounded-md border border-transparent p-0.5 transition-colors",
+                  settingsDragState?.targetSide === "hidden" && "border-primary/45 bg-primary/5",
+                )}
+              >
+                {settingsHiddenFieldIds.length === 0 ? (
+                  <div className="text-muted-foreground/60 border-border/60 flex h-7 items-center justify-center rounded border border-dashed text-[11px]">
+                    {t("spacedRepetition.dropToHideHint")}
+                  </div>
+                ) : (
+                  settingsHiddenFieldIds.map((cid) => {
+                    const customCol = customColumnMap.get(cid);
+                    const deletable = Boolean(customCol && !isProtectedTableColumn(customCol));
+                    const isDraggingThis =
+                      settingsDragState?.sourceSide === "hidden" && settingsDragState.draggedColId === cid;
+                    return (
+                      <div
+                        key={cid}
+                        data-sr-sortable-item={cid}
+                        data-sr-settings-item={`hidden:${cid}`}
+                        onPointerDown={(e) => startSettingsFieldDrag(e, "hidden", cid)}
+                        className={cn(
+                          "group/srfield hover:bg-accent relative flex cursor-grab items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-opacity active:cursor-grabbing",
+                          isDraggingThis && "opacity-45",
+                        )}
+                      >
+                        <span
+                          title={t("spacedRepetition.dragFieldHint")}
+                          className="text-muted-foreground/55 group-hover/srfield:text-foreground -ml-0.5 flex size-4 shrink-0 items-center justify-center"
+                        >
+                          <GripVertical className="size-3" />
+                        </span>
+                        <StageTableColumnIcon columnId={cid} customColumn={customCol} />
+                        <span className="min-w-0 flex-1 truncate">{getColumnLabel(cid)}</span>
                         <button
                           type="button"
-                          data-sr-delete-custom-field={cid}
-                          title={t("headerMenu.delete")}
-                          aria-label={t("headerMenu.delete")}
+                          data-sr-quick-add={`front:${cid}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            dataSource.deleteCustomColumn(cid);
+                            toggleFrontField(cid, true);
                           }}
-                          className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive flex size-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-60 transition-opacity hover:opacity-100"
+                          className="text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer rounded px-1 py-0.5 text-[10px]"
                         >
-                          <Trash2 className="size-3" />
+                          +{t("spacedRepetition.sideFrontShort")}
                         </button>
-                      )}
-                    </div>
-                  );
-                })}
+                        <button
+                          type="button"
+                          data-sr-quick-add={`back:${cid}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleBackField(cid, true);
+                          }}
+                          className="text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer rounded px-1 py-0.5 text-[10px]"
+                        >
+                          +{t("spacedRepetition.sideBackShort")}
+                        </button>
+                        {deletable && (
+                          <button
+                            type="button"
+                            data-sr-delete-custom-field={cid}
+                            title={t("headerMenu.delete")}
+                            aria-label={t("headerMenu.delete")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              dataSource.deleteCustomColumn(cid);
+                            }}
+                            className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive flex size-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-60 transition-opacity hover:opacity-100"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           </PopoverContent>
@@ -2254,7 +2568,8 @@ export function StageTableSpacedRepetitionView({
                                       )}
                                       {rowFieldIds.map((cid) => {
                                         const customCol = customColumnMap.get(cid);
-                                        if (!customCol) return null;
+                                        const isSystemTime = cid === "createdAt" || cid === "updatedAt";
+                                        if (!customCol && !isSystemTime) return null;
                                         const isDraggingThis =
                                           fieldDragState?.containerKey === containerKey &&
                                           fieldDragState.draggedColId === cid;
@@ -2270,6 +2585,7 @@ export function StageTableSpacedRepetitionView({
                                           <div
                                             key={cid}
                                             data-sr-sortable-item={cid}
+                                            data-sr-front-updated-at={cid === "updatedAt" ? row.uuid : undefined}
                                             className={cn(
                                               "group/srfielditem bg-muted/15 border-border/45 relative min-w-0 rounded-lg border px-2.5 py-0.5 transition-all",
                                               isDraggingThis && "border-primary/50 bg-primary/5 opacity-45",
@@ -2290,7 +2606,7 @@ export function StageTableSpacedRepetitionView({
                                               label={getColumnLabel(cid)}
                                               onPreviewImage={onPreviewImage}
                                               onOpenFormulaEditor={onOpenFormulaEditor}
-                                              multiline={customCol.protectedRole === "notes"}
+                                              multiline={customCol?.protectedRole === "notes"}
                                               onDragHandlePointerDown={
                                                 orderedFrontFieldIds.length > 1
                                                   ? (e) =>

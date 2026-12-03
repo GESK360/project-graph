@@ -131,7 +131,7 @@ export class Section extends ConnectableEntity implements ResizeAble {
       // 从序列化数据恢复：直接使用保存的 _collisionBoxNormal（含正确位置）
       this._collisionBoxNormal = collisionBoxNormal;
       // v3 持久化矩形快路径：补齐标题栏可拖动命中矩形，避免开页期重算 adjustLocationAndSize
-      if (skipInitialAdjust && text !== "" && this._collisionBoxNormal.shapes.length === 4) {
+      if (skipInitialAdjust && this._collisionBoxNormal.shapes.length === 4) {
         const rect = this.getNormalRectangle();
         if (rect.size.x > 0 && rect.size.y > 0) {
           this._collisionBoxNormal.shapes.push(new Rectangle(rect.location.clone(), new Vector(rect.size.x, 50)));
@@ -256,7 +256,7 @@ export class Section extends ConnectableEntity implements ResizeAble {
   adjustLocationAndSize() {
     let rectangle: Rectangle;
     const titleSize = getTextSize(this.text, Renderer.FONT_SIZE);
-    const titleBarHeight = this.text === "" ? 0 : 50;
+    const titleBarHeight = 50;
     const minWidth = Math.max(titleSize.x + Renderer.NODE_PADDING * 2, Section.MIN_WIDTH);
 
     if (this.sizeAdjust === "manual") {
@@ -293,7 +293,7 @@ export class Section extends ConnectableEntity implements ResizeAble {
       return;
     }
     const titleSize = getTextSize(this.text, Renderer.FONT_SIZE);
-    const titleBarHeight = this.text === "" ? 0 : 50;
+    const titleBarHeight = 50;
     const minWidth = Math.max(titleSize.x + Renderer.NODE_PADDING * 2, Section.MIN_WIDTH);
     const minHeight = Section.MIN_HEIGHT;
 

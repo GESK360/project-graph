@@ -416,7 +416,13 @@ stageTable:
     settings: View settings
     displaySettings: Display
     backFields: Back side fields
-    frontExtraFields: Extra front fields
+    frontExtraFields: Front side fields
+    hiddenFields: Hidden fields
+    crossSideDragHint: Drag fields to reorder or move between front, back, and hidden
+    dropFieldHere: Drop fields here
+    dropToHideHint: Drop here to hide
+    sideFrontShort: Front
+    sideBackShort: Back
     resetDefault: Reset default
     emptyDue: No cards due for review
     emptyQueue: No cards in this queue
@@ -2265,6 +2271,11 @@ keyBinds:
       When pressed, the selected stage objects will be deleted.
       Stage objects include entities (nodes and Sections as independent objects) and relationships (connections between nodes).
       The default key is Delete, but you can change it to Backspace.
+  renameNode:
+    title: Rename Node
+    description: |
+      Rename or edit the selected node (Text node, Section, URL node, or LaTeX node).
+      Default shortcut is F2 and can be customized in settings.
   editEntityDetails:
     title: Edit Details of Selected Entity
     description: |

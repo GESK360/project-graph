@@ -18,7 +18,7 @@ export class MediaNodeRenderer {
         entity.collisionBox,
         this.project.stageStyleManager.currentStyle.StageObjectBorder,
       );
-      if (entity.isSelected) {
+      if (entity.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) {
         this.renderSelectedState(entity);
       }
       return;
@@ -42,7 +42,7 @@ export class MediaNodeRenderer {
       }
     }
 
-    if (entity.isSelected) {
+    if (entity.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) {
       this.renderSelectedState(entity);
     }
   }
@@ -262,14 +262,7 @@ export class MediaNodeRenderer {
     const ctx = this.project.canvas.ctx;
     ctx.save();
     ctx.beginPath();
-    superellipseRect(
-      ctx,
-      viewLocation.x,
-      viewLocation.y,
-      viewSize.x,
-      viewSize.y,
-      Renderer.NODE_ROUNDED_RADIUS,
-    );
+    superellipseRect(ctx, viewLocation.x, viewLocation.y, viewSize.x, viewSize.y, Renderer.NODE_ROUNDED_RADIUS);
     ctx.clip();
     ctx.drawImage(bitmap, sx, sy, sw, sh, viewLocation.x, viewLocation.y, viewSize.x, viewSize.y);
     ctx.restore();

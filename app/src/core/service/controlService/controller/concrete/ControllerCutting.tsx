@@ -125,11 +125,7 @@ export class ControllerCuttingClass extends ControllerClass {
     this.lastMoveLocation = pressWorldLocation.clone();
     const clickedEntity = this.project.stageManager.findEntityByLocation(pressWorldLocation);
 
-    if (
-      event.button === 2 &&
-      clickedEntity instanceof Section &&
-      this.project.sectionMethods.isSectionBigTitleActive(clickedEntity)
-    ) {
+    if (clickedEntity instanceof Section && this.project.sectionMethods.isSectionBigTitleActive(clickedEntity)) {
       this.isUsing = false;
       return;
     }
@@ -292,7 +288,11 @@ export class ControllerCuttingClass extends ControllerClass {
       // if (entity instanceof Section) {
       //   continue; // Section的碰撞箱比较特殊
       // }
-      if (entity.isHiddenBySectionCollapse || this.project.stageManager.isHiddenByBranchCollapse(entity)) {
+      if (
+        entity.isHiddenBySectionCollapse ||
+        this.project.stageManager.isHiddenByBranchCollapse(entity) ||
+        this.project.sectionMethods.isEntityCoveredByBigTitleSection(entity)
+      ) {
         continue; // 隐藏的节点不参与碰撞检测
       }
       // 检查实体是否是背景图片
@@ -324,7 +324,7 @@ export class ControllerCuttingClass extends ControllerClass {
     }
     this.warningSections = [];
     for (const section of this.project.stageManager.getSections()) {
-      if (section.isHiddenBySectionCollapse) {
+      if (section.isHiddenBySectionCollapse || this.project.sectionMethods.isEntityCoveredByBigTitleSection(section)) {
         continue; // 隐藏的节点不参与碰撞检测
       }
       if (section.collisionBox.isIntersectsWithLine(this.cuttingLine)) {
@@ -340,6 +340,9 @@ export class ControllerCuttingClass extends ControllerClass {
       }
       if (edge instanceof Edge && edge.isHiddenBySectionCollapse) {
         continue; // 连线被隐藏了
+      }
+      if (this.project.sectionMethods.isAssociationCoveredByBigTitleSection(edge)) {
+        continue;
       }
 
       // 检查连线是否连接了锁定的 section 内的物体

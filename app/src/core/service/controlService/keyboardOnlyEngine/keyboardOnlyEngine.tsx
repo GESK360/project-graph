@@ -77,11 +77,6 @@ export class KeyboardOnlyEngine {
       for (const stageObject of this.project.stageManager.getStageObjects()) {
         stageObject.isSelected = false;
       }
-    } else if (event.key === "F2") {
-      const selectedNode = this.project.stageManager.getTextNodes().find((node) => node.isSelected);
-      if (!selectedNode) return;
-      // 编辑节点
-      this.project.controllerUtils.editTextNode(selectedNode);
     } else {
       // SelectChangeEngine.listenKeyDown(event);
     }

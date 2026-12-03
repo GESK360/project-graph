@@ -4,7 +4,7 @@ import { Renderer } from "@/core/render/canvas2d/renderer";
 import { Settings } from "@/core/service/Settings";
 import { EntityCreateFlashEffect } from "@/core/service/feedbackService/effectEngine/concrete/EntityCreateFlashEffect";
 import { RectangleLittleNoteEffect } from "@/core/service/feedbackService/effectEngine/concrete/RectangleLittleNoteEffect";
-import type { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
+import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import type { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
 import type { Edge } from "@/core/stage/stageObject/association/Edge";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
@@ -407,7 +407,7 @@ export class ControllerUtils {
     if (clickedStageObject === null) {
       const clickedSections = this.project.sectionMethods.getSectionsByInnerLocation(clickedLocation);
       clickedStageObject =
-        clickedSections.find((section) => this.project.sectionMethods.isSectionBigTitleActive(section)) ?? null;
+        clickedSections.findLast((section) => this.project.sectionMethods.isSectionBigTitleActive(section)) ?? null;
     }
     if (clickedStageObject === null) {
       for (const association of this.project.stageManager.getAssociations()) {
@@ -415,6 +415,7 @@ export class ControllerUtils {
           continue; // 非物理对象（如 SyncAssociation）不参与点击检测
         }
         if (this.project.stageManager.isHiddenByBranchCollapse(association)) continue;
+        if (this.project.sectionMethods?.isAssociationCoveredByBigTitleSection?.(association)) continue;
         if (association instanceof LineEdge) {
           if (association.target.isHiddenBySectionCollapse && association.source.isHiddenBySectionCollapse) {
             continue;
@@ -437,6 +438,12 @@ export class ControllerUtils {
     const selectedEntities = this.project.stageManager.getSelectedStageObjects();
 
     for (const selectedEntity of selectedEntities) {
+      if (
+        selectedEntity instanceof Entity &&
+        this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(selectedEntity)
+      ) {
+        continue;
+      }
       // 检查是否是支持缩放的实体类型
       if (
         selectedEntity instanceof TextNode ||
@@ -508,7 +515,7 @@ export class ControllerUtils {
     }
     section.isEditingTitle = true;
     const inputViewLocation = this.project.renderer
-      .transformWorld2View(section.rectangle.location.subtract(new Vector(0, section.text === "" ? 50 : 0)))
+      .transformWorld2View(section.rectangle.location)
       .add(Vector.same(Renderer.NODE_PADDING).multiply(this.project.camera.currentScale));
     const clientScale = this.project.canvas.viewToClientScale();
     const titleWidth = () =>

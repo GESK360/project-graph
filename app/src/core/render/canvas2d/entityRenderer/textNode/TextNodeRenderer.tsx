@@ -101,7 +101,7 @@ export class TextNodeRenderer {
       );
     }
 
-    if (node.isSelected && !node.isEditing) {
+    if (node.isSelected && !node.isEditing && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(node)) {
       // 在外面增加一个框
       this.project.collisionBoxRenderer.render(
         node.collisionBox,

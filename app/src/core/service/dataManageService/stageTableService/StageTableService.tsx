@@ -26,6 +26,7 @@ import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import {
   ALL_SYSTEM_COLUMN_IDS,
   TABLE_DATE_FILTER_PRESETS,
+  clampNonNegativeSpacedRepetitionNumber,
   cloneTableFields,
   createColumnGroupId,
   createCustomColumnId,
@@ -2772,11 +2773,12 @@ export class StageTableService implements Service {
     const nextFields = cloneTableFields(entity.tableFields);
     const touchedColIds: string[] = [];
     let mutated = false;
-    for (const [columnId, value] of Object.entries(patch)) {
+    for (const [columnId, rawValue] of Object.entries(patch)) {
       const colSchema = this.getColumnSchema(columnId);
       if (colSchema?.type === "formula") {
         continue;
       }
+      const value = clampNonNegativeSpacedRepetitionNumber(colSchema?.protectedRole, rawValue);
       if (value === null || value === "" || (Array.isArray(value) && value.length === 0)) {
         if (columnId in nextFields) {
           delete nextFields[columnId];
@@ -2823,9 +2825,14 @@ export class StageTableService implements Service {
       answerDate: entity.tableFields[roleIds.answerDate],
     };
 
-    const prevCorrect =
-      typeof snapshot.correctCount === "number" && Number.isFinite(snapshot.correctCount) ? snapshot.correctCount : 0;
-    const prevDelay = typeof snapshot.delay === "number" && Number.isFinite(snapshot.delay) ? snapshot.delay : 0;
+    const prevCorrect = Math.max(
+      0,
+      typeof snapshot.correctCount === "number" && Number.isFinite(snapshot.correctCount) ? snapshot.correctCount : 0,
+    );
+    const prevDelay = Math.max(
+      0,
+      typeof snapshot.delay === "number" && Number.isFinite(snapshot.delay) ? snapshot.delay : 0,
+    );
     const todayKey = toLocalDateKey(options?.today ?? new Date());
 
     const nextMastery = choice === "correct_closed" ? 1 : choice === "correct_open" ? 2 : 3;
@@ -2948,6 +2955,8 @@ export class StageTableService implements Service {
       const schema = this.getColumnSchema(colId);
       if (!schema || schema.type === "formula") {
         delete sanitizedFields[colId];
+      } else {
+        sanitizedFields[colId] = clampNonNegativeSpacedRepetitionNumber(schema.protectedRole, sanitizedFields[colId]);
       }
     }
 
@@ -3294,7 +3303,7 @@ export class StageTableService implements Service {
     const existingChildren = section.children.filter((child) => child.uuid !== entity.uuid);
     let targetLocation: Vector;
     if (existingChildren.length === 0) {
-      const titleOffset = section.text === "" ? 30 : 80;
+      const titleOffset = 80;
       targetLocation = new Vector(sectionRect.left + 30, sectionRect.top + titleOffset);
     } else {
       const bounds = Rectangle.getBoundingRectangle(existingChildren.map((child) => child.collisionBox.getRectangle()));

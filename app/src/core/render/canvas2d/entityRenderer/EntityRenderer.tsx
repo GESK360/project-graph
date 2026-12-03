@@ -213,13 +213,14 @@ export class EntityRenderer {
     }
 
     for (const penStroke of drawable) {
-      if (penStroke.isMouseHover) {
+      const isCovered = this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(penStroke);
+      if (penStroke.isMouseHover && !isCovered) {
         this.project.collisionBoxRenderer.render(
           penStroke.collisionBox,
           this.project.stageStyleManager.currentStyle.CollideBoxPreSelected,
         );
       }
-      if (penStroke.isSelected) {
+      if (penStroke.isSelected && !isCovered) {
         this.project.collisionBoxRenderer.render(
           penStroke.collisionBox,
           this.project.stageStyleManager.currentStyle.CollideBoxSelected.toNewAlpha(0.5),
@@ -282,7 +283,11 @@ export class EntityRenderer {
     this.renderEntityDebug(entity);
     this.renderEntityTagShap(entity);
     // 所有 ConnectableEntity 选中时渲染生长方向三角形
-    if (entity instanceof ConnectableEntity && entity.isSelected) {
+    if (
+      entity instanceof ConnectableEntity &&
+      entity.isSelected &&
+      !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)
+    ) {
       this.renderGrowthDirectionTriangle(entity);
     }
   }
@@ -316,7 +321,7 @@ export class EntityRenderer {
         2 * this.project.camera.currentScale,
       );
     }
-    if (connectPoint.isSelected) {
+    if (connectPoint.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(connectPoint)) {
       // 在外面增加一个框
       this.project.collisionBoxRenderer.render(
         connectPoint.collisionBox,
@@ -388,7 +393,7 @@ export class EntityRenderer {
     }
 
     // 然后渲染选中效果和缩放控制点，确保显示在图片上方
-    if (imageNode.isSelected) {
+    if (imageNode.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(imageNode)) {
       // 在外面增加一个框
       this.project.collisionBoxRenderer.render(
         imageNode.collisionBox,

@@ -48,7 +48,7 @@ export class ExtensionEntityRenderer {
       this.drawPendingBox(ctx, x, y, w, h);
     }
 
-    if (entity.isSelected) {
+    if (entity.isSelected && !this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) {
       this.renderSelectionOutline(ctx, entity, scale);
     }
 

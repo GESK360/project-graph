@@ -103,6 +103,13 @@ export class ReferenceManager {
     for (const sectionName in this.project.references.sections) {
       const section = sectionNameMap[sectionName];
       if (section) {
+        if (
+          section.isHiddenBySectionCollapse ||
+          this.project.stageManager.isHiddenByBranchCollapse(section) ||
+          this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(section)
+        ) {
+          continue;
+        }
         if (section.isMouseInReferenceButton(clickLocation)) {
           // 打开这个详细信息的引用弹窗
           this.openSectionReferencePanel(section);

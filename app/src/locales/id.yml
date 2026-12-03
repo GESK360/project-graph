@@ -412,7 +412,13 @@ stageTable:
     settings: Pengaturan tampilan
     displaySettings: Tampilan
     backFields: Kolom sisi belakang
-    frontExtraFields: Kolom tambahan sisi depan
+    frontExtraFields: Kolom sisi depan
+    hiddenFields: Kolom tersembunyi
+    crossSideDragHint: Seret kolom untuk mengurutkan atau memindah antar sisi depan, belakang, dan tersembunyi
+    dropFieldHere: Letakkan kolom di sini
+    dropToHideHint: Letakkan di sini untuk menyembunyikan
+    sideFrontShort: Depan
+    sideBackShort: Belakang
     resetDefault: Kembalikan default
     emptyDue: Tidak ada kartu yang jatuh tempo
     emptyQueue: Tidak ada kartu di grup ini
@@ -2587,6 +2593,11 @@ keyBinds:
       Setelah ditekan, objek panggung yang dipilih akan dihapus
       Objek panggung termasuk entitas (node, Section, dll. yang ada secara independen) dan relasi (garis antar node)
       Default adalah tombol delete, Anda dapat mengubahnya ke tombol backspace
+  renameNode:
+    title: Ubah Nama Simpul
+    description: |
+      Ubah nama atau edit simpul yang dipilih (Simpul Teks, Section, Simpul URL, atau Simpul LaTeX).
+      Pintasan default adalah F2 dan dapat diubah di pengaturan.
   editEntityDetails:
     title: Edit Detail Entitas yang Dipilih
     description: |

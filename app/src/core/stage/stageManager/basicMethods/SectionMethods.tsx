@@ -28,10 +28,11 @@ export class SectionMethods {
   private readonly bigTitleCoveringAncestorCache = new Map<Entity, Section | null>();
 
   private prepareBigTitleFrameCache(): void {
-    if (this.bigTitleCacheFrame === this.project.renderer.frameIndex) {
+    const frameIndex = this.project.renderer?.frameIndex;
+    if (frameIndex !== undefined && this.bigTitleCacheFrame === frameIndex) {
       return;
     }
-    this.bigTitleCacheFrame = this.project.renderer.frameIndex;
+    this.bigTitleCacheFrame = frameIndex ?? -1;
     this.bigTitleActiveCache.clear();
     this.bigTitleCoveringAncestorCache.clear();
   }
@@ -87,7 +88,7 @@ export class SectionMethods {
    */
   getFatherSectionsList(entity: Entity): Section[] {
     const result: Section[] = [];
-    let current = entity.parentSection;
+    let current: Section | null = entity.parentSection;
     while (current) {
       result.push(current);
       current = current.parentSection;
@@ -153,6 +154,10 @@ export class SectionMethods {
       this.bigTitleActiveCache.set(section, false);
       return false;
     }
+    if (!this.project.renderer || !this.project.camera) {
+      this.bigTitleActiveCache.set(section, false);
+      return false;
+    }
     const sectionMaxSide = Math.max(section.rectangle.size.x, section.rectangle.size.y);
     const viewMaxSide = Math.max(this.project.renderer.w, this.project.renderer.h) / this.project.camera.currentScale;
     const active =
@@ -168,11 +173,14 @@ export class SectionMethods {
    * @complexity O(d)，d 为实体祖先链深度
    */
   getBigTitleCoveringAncestorSection(entity: Entity): Section | null {
+    if (!entity.parentSection) {
+      return null;
+    }
     this.prepareBigTitleFrameCache();
     if (this.bigTitleCoveringAncestorCache.has(entity)) {
       return this.bigTitleCoveringAncestorCache.get(entity) ?? null;
     }
-    let current = entity.parentSection;
+    let current: Section | null = entity.parentSection;
     while (current) {
       if (this.isSectionBigTitleActive(current)) {
         this.bigTitleCoveringAncestorCache.set(entity, current);
@@ -209,7 +217,7 @@ export class SectionMethods {
    */
   private getBigTitleCoveringAncestorSections(entity: Entity): Section[] {
     const result: Section[] = [];
-    let current = entity.parentSection;
+    let current: Section | null = entity.parentSection;
     while (current) {
       if (this.isSectionBigTitleActive(current)) {
         result.push(current);
@@ -319,7 +327,7 @@ export class SectionMethods {
       if (entity instanceof Section) {
         continue;
       }
-      let current = entity.parentSection;
+      let current: Section | null = entity.parentSection;
       let isAnyChild = false;
       while (current) {
         if (sectionUUIDSet.has(current.uuid)) {
@@ -343,7 +351,7 @@ export class SectionMethods {
    * @complexity O(d)，d 为实体祖先链深度
    */
   isEntityInSection(entity: Entity, section: Section): boolean {
-    let current = entity.parentSection;
+    let current: Section | null = entity.parentSection;
     while (current) {
       if (current === section) {
         return true;

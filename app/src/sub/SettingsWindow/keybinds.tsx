@@ -832,6 +832,7 @@ export const shortcutKeysGroups: ShortcutKeysGroup[] = [
     title: "node",
     icon: <Network />,
     keys: [
+      "renameNode",
       "graftNodeToTree",
       "removeNodeFromTree",
       "connectTopToBottom",

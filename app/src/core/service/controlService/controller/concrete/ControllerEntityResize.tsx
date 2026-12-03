@@ -28,6 +28,9 @@ export class ControllerEntityResizeClass extends ControllerClass {
   }
 
   private isResizableEntity(entity: Entity): entity is ResizableEntity {
+    if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) {
+      return false;
+    }
     if (entity instanceof TextNode) {
       return entity.sizeAdjust !== "auto";
     }

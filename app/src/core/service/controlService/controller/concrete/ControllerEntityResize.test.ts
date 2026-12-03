@@ -70,6 +70,7 @@ function createControllerHarness(sections: Section[], locked = false) {
     },
     sectionMethods: {
       isObjectBeLockedBySection: () => locked,
+      isEntityCoveredByBigTitleSection: () => false,
     },
     controller: {
       camera: { isPreGrabbingWhenSpace: false },
@@ -133,5 +134,54 @@ describe("ControllerEntityResize with Section", () => {
     harness2.controller.mousemove({ clientX: 250, clientY: 200, buttons: 1 } as MouseEvent);
     harness2.controller.mouseup({ button: 0, clientX: 250, clientY: 200 } as MouseEvent);
     expect(harness2.recordStep).not.toHaveBeenCalled();
+  });
+
+  it("disables resize handles on entities covered by a big-title section while keeping the outermost section resizable", () => {
+    const outer = createSection(new Rectangle(new Vector(0, 0), new Vector(300, 220)), { uuid: "outer" });
+    const inner = createSection(new Rectangle(new Vector(20, 20), new Vector(200, 150)), {
+      uuid: "inner",
+      parentSection: outer,
+      sectionDepth: 1,
+    });
+    const setCursorName = vi.fn();
+    const recordStep = vi.fn();
+    const project = {
+      renderer: {
+        transformView2World: (v: Vector) => v.clone(),
+      },
+      stageManager: {
+        getSelectedEntities: () => [outer, inner],
+        updateReferences: vi.fn(),
+      },
+      sectionMethods: {
+        isObjectBeLockedBySection: () => false,
+        isEntityCoveredByBigTitleSection: (entity: Section) => entity === inner,
+      },
+      controller: {
+        camera: { isPreGrabbingWhenSpace: false },
+        pressingKeySet: new Set<string>(),
+        setCursorName,
+      },
+      historyManager: {
+        recordStep,
+      },
+    };
+    const controller = new ControllerEntityResizeClass(project as never);
+
+    // 悬停/拖拽内层 Section 的缩放手柄不应响应
+    controller.mousemove({ clientX: 210, clientY: 160, buttons: 0 } as MouseEvent);
+    expect(setCursorName).not.toHaveBeenCalledWith(CursorNameEnum.NwseResize);
+    controller.mousedown({ button: 0, clientX: 210, clientY: 160 } as MouseEvent);
+    controller.mousemove({ clientX: 250, clientY: 200, buttons: 1 } as MouseEvent);
+    controller.mouseup({ button: 0, clientX: 250, clientY: 200 } as MouseEvent);
+    expect(inner.rectangle.size).toEqual(new Vector(200, 150));
+    expect(recordStep).not.toHaveBeenCalled();
+
+    // 外层大标题 Section 本身的缩放手柄仍正常可用
+    controller.mousedown({ button: 0, clientX: 290, clientY: 210 } as MouseEvent);
+    controller.mousemove({ clientX: 340, clientY: 250, buttons: 1 } as MouseEvent);
+    controller.mouseup({ button: 0, clientX: 340, clientY: 250 } as MouseEvent);
+    expect(outer.rectangle.size).toEqual(new Vector(350, 260));
+    expect(recordStep).toHaveBeenCalledTimes(1);
   });
 });
