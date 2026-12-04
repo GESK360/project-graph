@@ -32,8 +32,10 @@ import {
 } from "@/core/service/controlService/controller/concrete/MindMapDrag";
 import { findHiddenBranchNodes, getBranchSize } from "./basicMethods/BranchCollapse";
 
-const BRANCH_BADGE_RADIUS = 8;
-const SECTION_BADGE_RADIUS = 8;
+const BRANCH_BADGE_RADIUS = 10;
+const SECTION_BADGE_RADIUS = 10;
+const getBadgeWorldRadius = (base: number, count: number | undefined) =>
+  count === undefined ? base : Math.max(base, String(count).length * 3.5 + 3.5);
 const BRANCH_SIDE_NORMAL = {
   [Direction.Left]: new Vector(-1, 0),
   [Direction.Right]: new Vector(1, 0),
@@ -682,6 +684,8 @@ export class StageManager {
   getBranchFoldBadges(pointer?: Vector): BranchFoldBadge[] {
     const { outgoing, counts } = this.getBranchCollapseState();
     const { renderer, sectionMethods } = this.project;
+    const scale = this.project.camera?.currentScale ?? 1;
+    const pointerWorld = pointer ? renderer.transformView2World(pointer) : undefined;
     const badges: BranchFoldBadge[] = [];
     for (const [source, edges] of outgoing) {
       if (
@@ -696,11 +700,7 @@ export class StageManager {
       const rect = source.collisionBox.getRectangle();
       if (
         !edges.some((edge) => edge.isBranchCollapsed) &&
-        (!pointer ||
-          !renderer
-            .transformWorld2View(rect)
-            .expandFromCenter(2 * BRANCH_BADGE_RADIUS + 4)
-            .isPointIn(pointer))
+        (!pointerWorld || !rect.expandFromCenter(2 * BRANCH_BADGE_RADIUS + 6).isPointIn(pointerWorld))
       )
         continue;
       const sides = new Map<Direction, { edge: LineEdge; origin: Vector }[]>();
@@ -741,10 +741,11 @@ export class StageManager {
             counts.set(key, count);
           }
         }
-        const radius =
-          count === undefined ? BRANCH_BADGE_RADIUS : Math.max(BRANCH_BADGE_RADIUS, String(count).length * 3 + 3);
-        const center = origin.add(BRANCH_SIDE_NORMAL[side].multiply(radius + 1));
-        if (count !== undefined || (pointer && center.distance(pointer) <= radius + 2)) {
+        const worldRadius = getBadgeWorldRadius(BRANCH_BADGE_RADIUS, count);
+        const worldCenter = port.origin.add(BRANCH_SIDE_NORMAL[side].multiply(worldRadius + 2));
+        const center = renderer.transformWorld2View(worldCenter);
+        const radius = worldRadius * scale;
+        if (count !== undefined || (pointerWorld && worldCenter.distance(pointerWorld) <= worldRadius + 2)) {
           badges.push({ source, side, center, radius, count, origin });
         }
       }
@@ -753,10 +754,11 @@ export class StageManager {
   }
 
   findBranchFoldBadge(viewLocation: Vector, pointer?: Vector): BranchFoldSide | undefined {
+    const hitPadding = 2 * (this.project.camera?.currentScale ?? 1);
     let nearest: BranchFoldBadge | undefined;
     for (const badge of this.getBranchFoldBadges(pointer)) {
       const distance = badge.center.distance(viewLocation);
-      if (distance <= badge.radius + 2 && (!nearest || distance < nearest.center.distance(viewLocation)))
+      if (distance <= badge.radius + hitPadding && (!nearest || distance < nearest.center.distance(viewLocation)))
         nearest = badge;
     }
     return nearest;
@@ -765,6 +767,7 @@ export class StageManager {
   getSectionFoldBadges(pointer?: Vector): SectionFoldBadge[] {
     const { renderer, sectionMethods } = this.project;
     const badges: SectionFoldBadge[] = [];
+    const scale = this.project.camera?.currentScale ?? 1;
     const pointerWorld = pointer ? renderer.transformView2World(pointer) : undefined;
     for (const section of this.getSections()) {
       if (
@@ -777,12 +780,10 @@ export class StageManager {
         continue;
       }
 
-      const scale = this.project.camera.currentScale;
       const count = section.isCollapsed ? this.getSectionDescendantCount(section) : undefined;
-      const radius =
-        count === undefined ? SECTION_BADGE_RADIUS : Math.max(SECTION_BADGE_RADIUS, String(count).length * 3 + 3);
-      const inset = (radius + 4) / scale;
-      const titleBarHitHeight = Math.max(50, (radius * 2 + 8) / scale);
+      const worldRadius = getBadgeWorldRadius(SECTION_BADGE_RADIUS, count);
+      const worldInset = worldRadius + 4;
+      const titleBarHitHeight = Math.max(50, worldRadius * 2 + 8);
       const rectangle = section.collisionBox.getRectangle();
       const isPointerInTitleBar =
         pointerWorld !== undefined &&
@@ -791,8 +792,8 @@ export class StageManager {
       if (pointer === undefined && !section.isCollapsed && !section.isSelected) continue;
       if (pointer !== undefined && !section.isCollapsed && !section.isSelected && !isPointerInTitleBar) continue;
 
-      const center = renderer.transformWorld2View(new Vector(rectangle.right - inset, rectangle.top + inset));
-      badges.push({ section, center, radius, count });
+      const center = renderer.transformWorld2View(new Vector(rectangle.right - worldInset, rectangle.top + worldInset));
+      badges.push({ section, center, radius: worldRadius * scale, count });
     }
     return badges;
   }
@@ -809,10 +810,11 @@ export class StageManager {
   }
 
   findSectionFoldBadge(viewLocation: Vector, pointer?: Vector): SectionFoldBadge | undefined {
+    const hitPadding = 2 * (this.project.camera?.currentScale ?? 1);
     let nearest: SectionFoldBadge | undefined;
     for (const badge of this.getSectionFoldBadges(pointer)) {
       const distance = badge.center.distance(viewLocation);
-      if (distance <= badge.radius + 2 && (!nearest || distance < nearest.center.distance(viewLocation))) {
+      if (distance <= badge.radius + hitPadding && (!nearest || distance < nearest.center.distance(viewLocation))) {
         nearest = badge;
       }
     }
@@ -833,6 +835,11 @@ export class StageManager {
       .outgoing.get(source)
       ?.filter((edge) => this.getBranchExit(edge, rect).side === side);
     if (!edges?.length || edges.some((edge) => this.project.sectionMethods.isObjectBeLockedBySection(edge))) return;
+    const previousCenters = new Map<string, Vector>();
+    previousCenters.set(source.uuid, rect.center);
+    for (let sec = source.parentSection; sec; sec = sec.parentSection) {
+      previousCenters.set(sec.uuid, sec.collisionBox.getRectangle().center);
+    }
     const fold = !edges.some((edge) => edge.isBranchCollapsed);
     for (const edge of edges) {
       edge.isBranchCollapsed = fold;
@@ -841,6 +848,9 @@ export class StageManager {
     this.branchCollapseState = undefined;
     for (const object of this.project.stage) {
       if (object.isSelected && this.isHiddenByBranchCollapse(object)) object.isSelected = false;
+    }
+    if (isPersistentMindMapDragEnabled()) {
+      reflowMindMapTreesForEntities(this.project, [source], previousCenters);
     }
     this.project.historyManager.recordStep();
   }

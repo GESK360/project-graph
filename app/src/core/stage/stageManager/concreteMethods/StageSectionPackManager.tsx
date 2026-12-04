@@ -31,19 +31,30 @@ import { SoundService } from "@/core/service/feedbackService/SoundService";
 export class SectionPackManager {
   constructor(private readonly project: Project) {}
 
+  private collectPreviousCenters(sections: Section[]): Map<string, Vector> {
+    const previousCenters = new Map<string, Vector>();
+    for (const section of sections) {
+      for (let current: Section | null = section; current; current = current.parentSection) {
+        if (!previousCenters.has(current.uuid)) {
+          previousCenters.set(current.uuid, current.collisionBox.getRectangle().center);
+        }
+      }
+    }
+    return previousCenters;
+  }
+
   /** 折叠起来 */
   packSection(): void {
-    for (const section of this.project.stageManager.getSections()) {
-      if (!section.isSelected) {
-        continue;
-      }
+    const sections = this.project.stageManager.getSections().filter((section) => section.isSelected);
+    const previousCenters = this.collectPreviousCenters(sections);
+    for (const section of sections) {
       this.modifyHiddenDfs(section, true);
       section.isCollapsed = true;
       this.project.docCommandBus?.markCollapseDirty(section);
     }
     this.project.stageManager.updateReferences();
     // 折叠后，对有连线的分组框触发所在节点树的格式化
-    this.autoLayoutConnectedSections();
+    this.autoLayoutConnectedSections(sections, previousCenters);
   }
 
   /**
@@ -54,6 +65,9 @@ export class SectionPackManager {
   private modifyHiddenDfs(section: Section, isCollapsed: boolean) {
     for (const childEntity of section.children) {
       childEntity.isHiddenBySectionCollapse = isCollapsed;
+      if (isCollapsed) {
+        childEntity.isSelected = false;
+      }
       if (childEntity instanceof Section) {
         if (isCollapsed) {
           // 折叠：无论内层状态如何，所有后代都隐藏
@@ -68,23 +82,23 @@ export class SectionPackManager {
 
   /** 展开 */
   unpackSection(): void {
-    for (const section of this.project.stageManager.getSections()) {
-      if (!section.isSelected) {
-        continue;
-      }
+    const sections = this.project.stageManager.getSections().filter((section) => section.isSelected);
+    const previousCenters = this.collectPreviousCenters(sections);
+    for (const section of sections) {
       this.modifyHiddenDfs(section, false);
       section.isCollapsed = false;
       this.project.docCommandBus?.markCollapseDirty(section);
     }
     this.project.stageManager.updateReferences();
     // 展开后，对有连线的分组框触发所在节点树的格式化
-    this.autoLayoutConnectedSections();
+    this.autoLayoutConnectedSections(sections, previousCenters);
   }
 
   toggleSectionCollapse(section: Section): void {
     if (section.children.length === 0) {
       return;
     }
+    const previousCenters = this.collectPreviousCenters([section]);
     if (section.isCollapsed) {
       this.modifyHiddenDfs(section, false);
       section.isCollapsed = false;
@@ -95,7 +109,7 @@ export class SectionPackManager {
       this.project.docCommandBus?.markCollapseDirty(section);
     }
     this.project.stageManager.updateReferences();
-    this.autoLayoutConnectedSections([section]);
+    this.autoLayoutConnectedSections([section], previousCenters);
   }
 
   /**
@@ -104,7 +118,15 @@ export class SectionPackManager {
    */
   private autoLayoutConnectedSections(
     sections = this.project.stageManager.getSections().filter((section) => section.isSelected),
+    previousCenters?: Map<string, Vector>,
   ): void {
+    if (sections.length === 0) {
+      return;
+    }
+    if (isPersistentMindMapDragEnabled()) {
+      reflowMindMapTreesForEntities(this.project, sections, previousCenters);
+      return;
+    }
     if (!Settings.autoLayoutWhenSectionCollapseToggle) {
       return;
     }
@@ -117,7 +139,7 @@ export class SectionPackManager {
       }
       const roots = this.project.graphMethods.getRoots(section, true);
       if (roots.length === 1) {
-        this.project.autoAlign.autoLayoutSelectedFastTreeMode(roots[0]);
+        this.project.autoAlign.autoLayoutSelectedFastTreeMode(roots[0], previousCenters);
       }
     }
   }

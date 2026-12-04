@@ -213,8 +213,9 @@ export function alignMindMapSubtreeEdges(project: Project, root: ConnectableEnti
 export function reflowMindMapTree(project: Project, node: ConnectableEntity, previousCenter?: Vector) {
   const [root] = project.graphMethods.getRoots(node, true);
   if (!root) return;
-  if (!reflowBranch(project, root, node, previousCenter) && node instanceof Section) {
-    reflowBranch(project, node, node, previousCenter, true);
+  const previousCenters = previousCenter ? new Map([[node.uuid, previousCenter]]) : undefined;
+  if (!reflowBranch(project, root, node, previousCenters) && node instanceof Section) {
+    reflowBranch(project, node, node, previousCenters, true);
   }
 }
 
@@ -240,23 +241,25 @@ export function reflowMindMapTreesForEntities(
   }
   if (candidates.size === 0) return;
 
-  const affectedSections = [...candidates]
-    .filter((item): item is Section => item instanceof Section)
-    .sort((a, b) => b.sectionDepth - a.sectionDepth);
-  for (const section of affectedSections) {
-    section.adjustLocationAndSize();
+  const orderedCandidates = [...candidates].sort((a, b) => (b.sectionDepth ?? 0) - (a.sectionDepth ?? 0));
+  for (const candidate of orderedCandidates) {
+    if (candidate instanceof Section) {
+      candidate.adjustLocationAndSize();
+    }
   }
 
   const reflowedRoots = new Set<ConnectableEntity>();
-  for (const candidate of candidates) {
+  for (const candidate of orderedCandidates) {
+    if (candidate instanceof Section) {
+      candidate.adjustLocationAndSize();
+    }
     const [root] = project.graphMethods.getRoots(candidate, true);
     const treeKey = root ?? candidate;
     if (reflowedRoots.has(treeKey)) continue;
-    const prevCenter = previousCenters?.get(candidate.uuid);
-    if (reflowBranch(project, treeKey, candidate, prevCenter)) {
+    if (reflowBranch(project, treeKey, candidate, previousCenters)) {
       reflowedRoots.add(treeKey);
     } else if (candidate instanceof Section && !reflowedRoots.has(candidate)) {
-      if (reflowBranch(project, candidate, candidate, prevCenter, true)) {
+      if (reflowBranch(project, candidate, candidate, previousCenters, true)) {
         reflowedRoots.add(candidate);
       }
     }
@@ -267,7 +270,7 @@ function reflowBranch(
   project: Project,
   root: ConnectableEntity,
   node: ConnectableEntity,
-  previousCenter: Vector | undefined,
+  previousCenters: ReadonlyMap<string, Vector> | undefined,
   allowExternalParents = false,
 ): boolean {
   const { graphMethods, autoLayoutFastTree, stageManager } = project;
@@ -292,14 +295,16 @@ function reflowBranch(
   }
 
   const centerOf = (member: ConnectableEntity) =>
-    member === node && previousCenter ? previousCenter : member.collisionBox.getRectangle().center;
+    previousCenters?.get(member.uuid) ?? member.collisionBox.getRectangle().center;
   // Resolve center-to-center edges once so densely spaced siblings keep their sides on later edits.
   for (const edge of unanchored) {
     const { source, target } = mindMapPorts[getMindMapSide(centerOf(edge.target).subtract(centerOf(edge.source)))];
     edge.sourceRectangleRate = source.clone();
     edge.targetRectangleRate = target.clone();
   }
-  moveWithoutSectionReflow(project, () => autoLayoutFastTree.autoLayoutFastTreeMode(root));
+  moveWithoutSectionReflow(project, () =>
+    autoLayoutFastTree.autoLayoutFastTreeMode(root, undefined, undefined, previousCenters),
+  );
   if (unanchored.length || tree.some((member) => member instanceof Section || member.parentSection)) {
     stageManager.updateReferences();
   }
@@ -899,7 +904,10 @@ export class MindMapDrag {
     for (const section of sections) section.adjustLocationAndSize();
     const rootRect = root.collisionBox.getRectangle();
     const parentRect = parent.collisionBox.getRectangle();
-    const branchBounds = Rectangle.getBoundingRectangle(branch.map((node) => node.collisionBox.getRectangle()));
+    const visibleBranch = branch.filter((node) => !stageManager.isHiddenByBranchCollapse(node));
+    const branchBounds = Rectangle.getBoundingRectangle(
+      (visibleBranch.length > 0 ? visibleBranch : [root]).map((node) => node.collisionBox.getRectangle()),
+    );
     const { source, target, outward } = mindMapPorts[side];
     const horizontal = outward.x !== 0;
     const gap = (horizontal ? 150 : 50) * (parent instanceof TextNode ? 2 ** (parent.fontScaleLevel / 2) : 1);
@@ -919,17 +927,23 @@ export class MindMapDrag {
     side: MindMapSide,
     excluded: Set<ConnectableEntity>,
   ) {
-    const { graphMethods, entityMoveManager } = this.project;
+    const { graphMethods, entityMoveManager, stageManager } = this.project;
     const horizontal = side === "left" || side === "right";
     const branchNodes = new Set(branch);
-    const branchBounds = Rectangle.getBoundingRectangle(branch.map((node) => node.collisionBox.getRectangle()));
+    const visibleBranch = branch.filter((node) => !stageManager.isHiddenByBranchCollapse(node));
+    const branchBounds = Rectangle.getBoundingRectangle(
+      (visibleBranch.length > 0 ? visibleBranch : [root]).map((node) => node.collisionBox.getRectangle()),
+    );
     // The Tab layout leaves children with unanchored or nonstandard edges in place.
     const siblings = graphMethods
       .nodeChildrenArray(parent, true)
       .filter((node) => node !== root && !excluded.has(node));
     const siblingBounds = siblings
       .flatMap((node) => graphMethods.getSuccessorSet(node, true, true))
-      .filter((node) => !branchNodes.has(node) && !node.isHiddenBySectionCollapse)
+      .filter(
+        (node) =>
+          !branchNodes.has(node) && !node.isHiddenBySectionCollapse && !stageManager.isHiddenByBranchCollapse(node),
+      )
       .map((node) => node.collisionBox.getRectangle())
       .sort((a, b) => (horizontal ? a.top - b.top : a.left - b.left));
     let offset = Vector.getZero();

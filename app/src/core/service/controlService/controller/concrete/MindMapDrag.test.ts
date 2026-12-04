@@ -3,6 +3,7 @@ import { AutoLayoutFastTree } from "@/core/service/controlService/autoLayoutEngi
 import { KeyBindsUI } from "@/core/service/controlService/shortcutKeysEngine/KeyBindsUI";
 import { Settings } from "@/core/service/Settings";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
+import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { GraphMethods } from "@/core/stage/stageManager/basicMethods/GraphMethods";
@@ -10,6 +11,7 @@ import { SectionMethods } from "@/core/stage/stageManager/basicMethods/SectionMe
 import { EntityMoveManager } from "@/core/stage/stageManager/concreteMethods/StageEntityMoveManager";
 import { SectionInOutManager } from "@/core/stage/stageManager/concreteMethods/StageSectionInOutManager";
 import { SectionPackManager } from "@/core/stage/stageManager/concreteMethods/StageSectionPackManager";
+import { StageManager } from "@/core/stage/stageManager/StageManager";
 import { Direction } from "@/types/directions";
 import { Color, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -2284,6 +2286,246 @@ describe("mind-map drag shortcut", () => {
       rightDrag.dispose();
       vi.unstubAllGlobals();
       Settings.persistentDragToConnectMindMapAligned = false;
+    }
+  });
+});
+
+describe("persistent drag mode collapse and expand reflow", () => {
+  function setupCollapseReflow() {
+    const stage: object[] = [];
+    const nodes: ConnectableEntity[] = [];
+    const recordStep = vi.fn();
+    const project = {
+      stage,
+      sectionMoveDepth: 0,
+      camera: { currentScale: 1 },
+      controller: { camera: {}, pressingKeySet: new Set<string>(), rectangleSelect: {}, cutting: {} },
+      renderer: {
+        transformWorld2View: (p: Vector) => p,
+        transformView2World: (p: Vector) => p,
+      },
+      effects: { addMoveShadow: vi.fn(), addEffect: vi.fn() },
+      historyManager: { recordStep },
+      stageUtils: { replaceAutoNameTemplate: () => "Section_0" },
+    } as unknown as Project;
+
+    const stageManager = new StageManager(project);
+    Object.assign(project, {
+      stageManager,
+      graphMethods: new GraphMethods(project),
+      autoLayoutFastTree: new AutoLayoutFastTree(project),
+      entityMoveManager: new EntityMoveManager(project),
+      sectionMethods: new SectionMethods(project),
+      sectionInOutManager: new SectionInOutManager(project),
+      sectionPackManager: new SectionPackManager(project),
+    });
+
+    const node = (x: number, y: number, size = new Vector(60, 40)) => {
+      const rect = new Rectangle(new Vector(x, y), size);
+      const collisionBox = new CollisionBox([rect]);
+      const entity = Object.assign(Object.create(ConnectableEntity.prototype), {
+        uuid: `collapse-node-${nodes.length}`,
+        collisionBox,
+        move: (offset: Vector) => {
+          rect.location = rect.location.add(offset);
+        },
+        moveTo: (location: Vector) => {
+          rect.location = location.clone();
+        },
+        parentSection: null,
+        sectionDepth: 0,
+        isHiddenBySectionCollapse: false,
+        isSelected: false,
+        unknown: false,
+      }) as ConnectableEntity;
+      nodes.push(entity);
+      stageManager.add(entity);
+      return entity;
+    };
+
+    const section = (...children: ConnectableEntity[]) => {
+      const group = new Section(project, { text: "Group", children });
+      stageManager.add(group);
+      return group;
+    };
+
+    const connectRight = (source: ConnectableEntity, target: ConnectableEntity) => {
+      const edge = new LineEdge(project, {
+        associationList: [source, target],
+        sourceRectangleRate: mindMapPorts.right.source.clone(),
+        targetRectangleRate: mindMapPorts.right.target.clone(),
+      });
+      stageManager.add(edge);
+      return edge;
+    };
+
+    return { project, stageManager, node, section, connectRight };
+  }
+
+  it("compacts and restores sibling spacing when collapsing and expanding an external branch with a tall child", () => {
+    const { project, stageManager, node, connectRight } = setupCollapseReflow();
+    const root = node(0, 0, new Vector(80, 40));
+    const sib1 = node(200, -100, new Vector(60, 40));
+    const mid = node(200, 0, new Vector(60, 40));
+    const tallChild = node(400, 0, new Vector(80, 220));
+    const sib2 = node(200, 260, new Vector(60, 40));
+    connectRight(root, sib1);
+    connectRight(root, mid);
+    connectRight(root, sib2);
+    connectRight(mid, tallChild);
+
+    Settings.persistentDragToConnectMindMap = true;
+    try {
+      reflowMindMapTreesForEntities(project, [root]);
+      const sib2BeforeCollapse = sib2.collisionBox.getRectangle();
+      expect(sib2BeforeCollapse.top).toBeGreaterThanOrEqual(tallChild.collisionBox.getRectangle().bottom + 20);
+
+      stageManager.toggleBranchCollapse({ source: mid, side: Direction.Right });
+      expect(stageManager.isHiddenByBranchCollapse(tallChild)).toBe(true);
+      const midCollapsed = mid.collisionBox.getRectangle();
+      const sib2Collapsed = sib2.collisionBox.getRectangle();
+      expect(sib2Collapsed.top - midCollapsed.bottom).toBe(20);
+      expect(sib2Collapsed.top).toBeLessThan(sib2BeforeCollapse.top);
+
+      stageManager.toggleBranchCollapse({ source: mid, side: Direction.Right });
+      expect(stageManager.isHiddenByBranchCollapse(tallChild)).toBe(false);
+      const sib1After = sib1.collisionBox.getRectangle();
+      const midAfter = mid.collisionBox.getRectangle();
+      const tallAfter = tallChild.collisionBox.getRectangle();
+      const sib2After = sib2.collisionBox.getRectangle();
+      expect(sib1After.top).toBeLessThan(midAfter.top);
+      expect(midAfter.top).toBeLessThan(sib2After.top);
+      expect(sib2After.top).toBeGreaterThanOrEqual(tallAfter.bottom + 20);
+      expect(sib1After.isCollideWith(tallAfter)).toBe(false);
+      expect(sib2After.isCollideWith(tallAfter)).toBe(false);
+    } finally {
+      Settings.persistentDragToConnectMindMap = false;
+    }
+  });
+
+  it("preserves sibling order and moves internal children cleanly when collapsing and expanding a middle Section", () => {
+    const { project, stageManager, node, section, connectRight } = setupCollapseReflow();
+    const parent = node(0, 0, new Vector(80, 40));
+    const node0 = node(220, -100, new Vector(60, 40));
+    const tallInside = node(220, 0, new Vector(120, 260));
+    tallInside.isSelected = true;
+    const group = section(tallInside);
+    const node1 = node(220, 320, new Vector(60, 40));
+    connectRight(parent, node0);
+    connectRight(parent, group);
+    connectRight(parent, node1);
+
+    Settings.persistentDragToConnectMindMap = true;
+    try {
+      reflowMindMapTreesForEntities(project, [parent]);
+
+      stageManager.toggleSectionCollapse(group);
+      expect(group.isCollapsed).toBe(true);
+      expect(tallInside.isHiddenBySectionCollapse).toBe(true);
+      expect(tallInside.isSelected).toBe(false);
+      const groupCollapsedRect = group.rectangle;
+      const node0CollapsedRect = node0.collisionBox.getRectangle();
+      const node1CollapsedRect = node1.collisionBox.getRectangle();
+      expect(node0CollapsedRect.bottom).toBeLessThan(groupCollapsedRect.top);
+      expect(node1CollapsedRect.top - groupCollapsedRect.bottom).toBe(20);
+
+      // Re-select internal child to ensure atomic Section move still carries it cleanly on expand
+      tallInside.isSelected = true;
+      stageManager.toggleSectionCollapse(group);
+      expect(group.isCollapsed).toBe(false);
+      expect(tallInside.isHiddenBySectionCollapse).toBe(false);
+      const node0After = node0.collisionBox.getRectangle();
+      const groupAfter = group.rectangle;
+      const node1After = node1.collisionBox.getRectangle();
+      const tallAfter = tallInside.collisionBox.getRectangle();
+      expect(node0After.top).toBeLessThan(groupAfter.top);
+      expect(groupAfter.top).toBeLessThan(node1After.top);
+      expect(groupAfter.top).toBeGreaterThanOrEqual(node0After.bottom + 20);
+      expect(node1After.top).toBeGreaterThanOrEqual(groupAfter.bottom + 20);
+      expect(tallAfter.left).toBeGreaterThanOrEqual(groupAfter.left);
+      expect(tallAfter.right).toBeLessThanOrEqual(groupAfter.right);
+      expect(tallAfter.top).toBeGreaterThanOrEqual(groupAfter.top);
+      expect(tallAfter.bottom).toBeLessThanOrEqual(groupAfter.bottom);
+    } finally {
+      Settings.persistentDragToConnectMindMap = false;
+    }
+  });
+
+  it("reflows both inner section bounds and outer tree when collapsing/expanding an internal branch inside a Section", () => {
+    const { project, stageManager, node, section, connectRight } = setupCollapseReflow();
+    const outerRoot = node(0, 0, new Vector(80, 40));
+    const outerSib1 = node(200, -100, new Vector(60, 40));
+    const innerParent = node(200, 0, new Vector(60, 40));
+    const tallInnerChild = node(400, 0, new Vector(160, 260));
+    const group = section(innerParent, tallInnerChild);
+    const outerSib2 = node(200, 350, new Vector(60, 40));
+    connectRight(innerParent, tallInnerChild);
+    connectRight(outerRoot, outerSib1);
+    connectRight(outerRoot, group);
+    connectRight(outerRoot, outerSib2);
+
+    Settings.persistentDragToConnectMindMap = true;
+    try {
+      reflowMindMapTreesForEntities(project, [innerParent, group]);
+      const expandedWidth = group.rectangle.width;
+      const expandedHeight = group.rectangle.height;
+
+      stageManager.toggleBranchCollapse({ source: innerParent, side: Direction.Right });
+      expect(stageManager.isHiddenByBranchCollapse(tallInnerChild)).toBe(true);
+      expect(group.rectangle.width).toBeLessThan(expandedWidth);
+      expect(group.rectangle.height).toBeLessThan(expandedHeight);
+      expect(outerSib2.collisionBox.getRectangle().top - group.rectangle.bottom).toBe(20);
+
+      stageManager.toggleBranchCollapse({ source: innerParent, side: Direction.Right });
+      expect(stageManager.isHiddenByBranchCollapse(tallInnerChild)).toBe(false);
+      const groupAfter = group.rectangle;
+      const tallAfter = tallInnerChild.collisionBox.getRectangle();
+      const sib1After = outerSib1.collisionBox.getRectangle();
+      const sib2After = outerSib2.collisionBox.getRectangle();
+      expect(sib1After.top).toBeLessThan(groupAfter.top);
+      expect(groupAfter.top).toBeLessThan(sib2After.top);
+      expect(sib2After.top).toBeGreaterThanOrEqual(groupAfter.bottom + 20);
+      expect(tallAfter.left).toBeGreaterThanOrEqual(groupAfter.left);
+      expect(tallAfter.right).toBeLessThanOrEqual(groupAfter.right);
+      expect(tallAfter.top).toBeGreaterThanOrEqual(groupAfter.top);
+      expect(tallAfter.bottom).toBeLessThanOrEqual(groupAfter.bottom);
+    } finally {
+      Settings.persistentDragToConnectMindMap = false;
+    }
+  });
+
+  it("reflows outer tree when collapsing and expanding an external branch outgoing from a Section", () => {
+    const { project, stageManager, node, section, connectRight } = setupCollapseReflow();
+    const root = node(0, 0, new Vector(80, 40));
+    const sib1 = node(200, -100, new Vector(60, 40));
+    const seed = node(200, 0, new Vector(60, 40));
+    const group = section(seed);
+    const tallChild = node(450, 0, new Vector(80, 260));
+    const sib2 = node(200, 300, new Vector(60, 40));
+    connectRight(root, sib1);
+    connectRight(root, group);
+    connectRight(root, sib2);
+    connectRight(group, tallChild);
+
+    Settings.persistentDragToConnectMindMap = true;
+    try {
+      reflowMindMapTreesForEntities(project, [root]);
+      const sib2ExpandedTop = sib2.collisionBox.getRectangle().top;
+      expect(sib2ExpandedTop).toBeGreaterThanOrEqual(tallChild.collisionBox.getRectangle().bottom + 20);
+
+      stageManager.toggleBranchCollapse({ source: group, side: Direction.Right });
+      expect(stageManager.isHiddenByBranchCollapse(tallChild)).toBe(true);
+      expect(sib2.collisionBox.getRectangle().top - group.rectangle.bottom).toBe(20);
+
+      stageManager.toggleBranchCollapse({ source: group, side: Direction.Right });
+      expect(stageManager.isHiddenByBranchCollapse(tallChild)).toBe(false);
+      expect(sib1.collisionBox.getRectangle().top).toBeLessThan(group.rectangle.top);
+      expect(group.rectangle.top).toBeLessThan(sib2.collisionBox.getRectangle().top);
+      expect(sib2.collisionBox.getRectangle().top).toBeGreaterThanOrEqual(
+        tallChild.collisionBox.getRectangle().bottom + 20,
+      );
+    } finally {
+      Settings.persistentDragToConnectMindMap = false;
     }
   });
 });

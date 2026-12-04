@@ -257,7 +257,7 @@ describe("branch folding", () => {
     const group = section("group", [child]);
     group.text = "Group";
     const manager = createFoldingManager([group, child]);
-    const pointer = new Vector(288, 12);
+    const pointer = new Vector(286, 14);
 
     expect(manager.getSectionFoldBadges()).toEqual([]);
     expect(manager.getSectionFoldBadges(new Vector(288, 100))).toEqual([]);
@@ -265,7 +265,7 @@ describe("branch folding", () => {
       {
         section: group,
         center: pointer,
-        radius: 8,
+        radius: 10,
         count: undefined,
       },
     ]);
@@ -276,7 +276,7 @@ describe("branch folding", () => {
       {
         section: group,
         center: pointer,
-        radius: 8,
+        radius: 10,
         count: 1,
       },
     ]);
@@ -370,13 +370,13 @@ describe("branch folding", () => {
     const manager = createFoldingManager([root, child, sibling, horizontal, vertical]);
     expect(manager.getBranchFoldBadges()).toEqual([]);
     expect(manager.getBranchFoldBadges(new Vector(175, 170))).toEqual([]);
-    const rightJunction = horizontal.bodyLine.start.add(new Vector(9, 0));
+    const rightJunction = horizontal.bodyLine.start.add(new Vector(12, 0));
     expect(manager.getBranchFoldBadges(rightJunction)).toEqual([
       {
         source: root,
         side: Direction.Right,
         center: rightJunction,
-        radius: 8,
+        radius: 10,
         count: undefined,
         origin: horizontal.bodyLine.start,
       },
@@ -388,7 +388,7 @@ describe("branch folding", () => {
     const lineBody = horizontal.bodyLine.midPoint();
     expect(manager.getBranchFoldBadges(lineBody)).toEqual([]);
     expect(manager.findBranchFoldBadge(lineBody, rightJunction)).toBeUndefined();
-    const lowerJunction = vertical.bodyLine.start.add(new Vector(0, 9));
+    const lowerJunction = vertical.bodyLine.start.add(new Vector(0, 12));
     expect(manager.findBranchFoldBadge(lowerJunction, lowerJunction)).toMatchObject({
       source: root,
       side: Direction.Down,
@@ -404,7 +404,7 @@ describe("branch folding", () => {
     Settings.lineStyle = "vertical";
     try {
       const [origin, turn] = new VerticalPolyEdgeRenderer({} as never).getPolyline(edge).points;
-      const pointer = origin.add(new Vector(9, 0));
+      const pointer = origin.add(new Vector(12, 0));
       expect(manager.getBranchFoldBadges(pointer)[0]).toMatchObject({ source: root, side: Direction.Right, origin });
       expect(manager.getBranchFoldBadges(turn)).toEqual([]);
       manager.toggleBranchCollapse({ source: root, side: Direction.Right });
@@ -523,6 +523,58 @@ describe("branch folding", () => {
     expect(findHiddenBranchNodes(outgoing, [folded, cycle])).toEqual(new Set(["b", "d", "loop"]));
     expect(getBranchSize(outgoing, folded.source, [folded.target])).toBe(3);
     expect(getBranchSize(outgoing, cycle.source, [cycle.target])).toBe(1);
+  });
+
+  it("scales branch and section fold badges proportionally with camera scale in world space", () => {
+    const child = textNode("child", 50, 60);
+    const leaf = textNode("leaf", 500, 80);
+    const group = section("group", [child]);
+    group.text = "Group";
+    const edge = lineEdge([group, leaf]);
+    edge.sourceRectangleRate = new Vector(0.99, 0.5);
+    const camera = { currentScale: 1 };
+    const manager = new StageManager({
+      stage: [group, child, leaf, edge],
+      camera,
+      renderer: {
+        transformWorld2View: (point: Vector) => point.multiply(camera.currentScale),
+        transformView2World: (point: Vector) => point.divide(camera.currentScale),
+      },
+      verticalPolyEdgeRenderer: new VerticalPolyEdgeRenderer({} as never),
+      sectionMethods: {
+        isEntityHiddenByBigTitleSection: () => false,
+        isEntityCoveredByBigTitleSection: () => false,
+        isObjectBeLockedBySection: () => false,
+        isAssociationHiddenByBigTitleSection: () => false,
+      },
+      historyManager: { recordStep: vi.fn() },
+    } as never);
+    manager.updateReferences();
+
+    const groupRect = group.collisionBox.getRectangle();
+    const branchOriginWorld = edge.bodyLine.start;
+
+    for (const scale of [0.5, 2]) {
+      camera.currentScale = scale;
+      const sectionWorldCenter = new Vector(groupRect.right - 14, groupRect.top + 14);
+      const sectionViewPointer = sectionWorldCenter.multiply(scale);
+      const [sectionBadge] = manager.getSectionFoldBadges(sectionViewPointer);
+      expect(sectionBadge.radius).toBeCloseTo(10 * scale);
+      expect(sectionBadge.center.x).toBeCloseTo(sectionWorldCenter.x * scale);
+      expect(sectionBadge.center.y).toBeCloseTo(sectionWorldCenter.y * scale);
+      expect(manager.findSectionFoldBadge(sectionViewPointer, sectionViewPointer)?.section).toBe(group);
+
+      const branchWorldCenter = branchOriginWorld.add(new Vector(12, 0));
+      const branchViewPointer = branchWorldCenter.multiply(scale);
+      const [branchBadge] = manager.getBranchFoldBadges(branchViewPointer);
+      expect(branchBadge.radius).toBeCloseTo(10 * scale);
+      expect(branchBadge.center.x).toBeCloseTo(branchWorldCenter.x * scale);
+      expect(branchBadge.center.y).toBeCloseTo(branchWorldCenter.y * scale);
+      expect(manager.findBranchFoldBadge(branchViewPointer, branchViewPointer)).toMatchObject({
+        source: group,
+        side: Direction.Right,
+      });
+    }
   });
 });
 

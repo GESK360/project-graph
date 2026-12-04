@@ -823,20 +823,24 @@ export class Renderer {
     const { ctx } = this.project.canvas;
     const { Background, StageObjectBorder, CollideBoxSelected } = this.project.stageStyleManager.currentStyle;
     const mouse = MouseLocation.vector();
+    const scale = this.project.camera.currentScale;
+    const hitPadding = 2 * scale;
+    const barHalf = 4 * scale;
     ctx.save();
-    ctx.font = "600 10px system-ui, sans-serif";
+    ctx.font = `600 ${13 * scale}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineCap = "round";
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.8 * scale;
     const pointer =
       !Settings.viewerMode && Settings.mouseLeftMode === "selectAndMove"
         ? this.project.controller.branchFoldPointer
         : undefined;
     for (const { center, radius, count, origin } of this.project.stageManager.getBranchFoldBadges(pointer)) {
+      if (radius < 0.5) continue;
       const { x, y } = center;
       if (x + radius < 0 || x - radius > this.w || y + radius < 0 || y - radius > this.h) continue;
-      const outline = center.distance(mouse) <= radius + 2 ? CollideBoxSelected : StageObjectBorder;
+      const outline = center.distance(mouse) <= radius + hitPadding ? CollideBoxSelected : StageObjectBorder;
       ctx.fillStyle = Background.toNewAlpha(1).toString();
       ctx.strokeStyle = outline.toString();
       if (origin && count !== undefined) {
@@ -851,11 +855,11 @@ export class Renderer {
       ctx.stroke();
       if (count !== undefined) {
         ctx.fillStyle = StageObjectBorder.toString();
-        ctx.fillText(String(count), x, y + 0.5);
+        ctx.fillText(String(count), x, y + 0.5 * scale);
       } else {
         ctx.beginPath();
-        ctx.moveTo(x - 3, y);
-        ctx.lineTo(x + 3, y);
+        ctx.moveTo(x - barHalf, y);
+        ctx.lineTo(x + barHalf, y);
         ctx.stroke();
       }
     }
@@ -866,28 +870,39 @@ export class Renderer {
     const { ctx } = this.project.canvas;
     const { Background, StageObjectBorder, CollideBoxSelected } = this.project.stageStyleManager.currentStyle;
     const mouse = MouseLocation.vector();
+    const scale = this.project.camera.currentScale;
+    const hitPadding = 2 * scale;
+    const barHalf = 4 * scale;
     const pointer =
       !Settings.viewerMode && Settings.mouseLeftMode === "selectAndMove"
         ? this.project.controller.sectionFoldPointer
         : undefined;
     ctx.save();
-    ctx.font = "600 12px system-ui, sans-serif";
+    ctx.font = `600 ${13 * scale}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineCap = "round";
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.8 * scale;
     for (const { center, radius, count } of this.project.stageManager.getSectionFoldBadges(pointer)) {
+      if (radius < 0.5) continue;
       const { x, y } = center;
       if (x + radius < 0 || x - radius > this.w || y + radius < 0 || y - radius > this.h) continue;
-      const outline = center.distance(mouse) <= radius + 2 ? CollideBoxSelected : StageObjectBorder;
+      const outline = center.distance(mouse) <= radius + hitPadding ? CollideBoxSelected : StageObjectBorder;
       ctx.fillStyle = Background.toNewAlpha(1).toString();
       ctx.strokeStyle = outline.toString();
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = StageObjectBorder.toString();
-      ctx.fillText(count === undefined ? "−" : String(count), x, y + 0.5);
+      if (count !== undefined) {
+        ctx.fillStyle = StageObjectBorder.toString();
+        ctx.fillText(String(count), x, y + 0.5 * scale);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(x - barHalf, y);
+        ctx.lineTo(x + barHalf, y);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

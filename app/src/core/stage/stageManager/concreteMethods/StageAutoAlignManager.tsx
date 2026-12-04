@@ -430,7 +430,7 @@ export class AutoAlign {
    * 自动布局树形结构
    * @param selectedRootEntity
    */
-  autoLayoutSelectedFastTreeMode(selectedRootEntity: ConnectableEntity) {
+  autoLayoutSelectedFastTreeMode(selectedRootEntity: ConnectableEntity, previousCenters?: ReadonlyMap<string, Vector>) {
     // 检测树形结构（跳过虚线边，虚线边不参与树形结构判断）
     const validationResult = this.project.graphMethods.validateTreeStructure(selectedRootEntity, true);
     if (!validationResult.isValid) {
@@ -440,7 +440,7 @@ export class AutoAlign {
     }
     this.project.sectionMoveDepth = (this.project.sectionMoveDepth ?? 0) + 1;
     try {
-      this.project.autoLayoutFastTree.autoLayoutFastTreeMode(selectedRootEntity);
+      this.project.autoLayoutFastTree.autoLayoutFastTreeMode(selectedRootEntity, undefined, undefined, previousCenters);
     } finally {
       this.project.sectionMoveDepth = Math.max(0, (this.project.sectionMoveDepth ?? 1) - 1);
     }

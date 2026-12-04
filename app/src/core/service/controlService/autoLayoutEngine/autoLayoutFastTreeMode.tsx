@@ -16,6 +16,32 @@ import { Rectangle, Line } from "@graphif/shapes";
 export class AutoLayoutFastTree {
   constructor(private readonly project: Project) {}
 
+  private isEdgeCollapsed(edge: Edge): boolean {
+    return (
+      (edge instanceof LineEdge && edge.isBranchCollapsed) ||
+      Boolean(this.project.stageManager?.isHiddenByBranchCollapse?.(edge.target))
+    );
+  }
+
+  private getVisibleChildNodes(node: ConnectableEntity, skipDashed = false): ConnectableEntity[] {
+    const res: ConnectableEntity[] = [];
+    for (const edge of this.project.graphMethods.getOutgoingEdges(node)) {
+      if (!(edge instanceof LineEdge)) continue;
+      if (skipDashed && edge.lineType === "dashed") continue;
+      if (this.isEdgeCollapsed(edge)) continue;
+      res.push(edge.target);
+    }
+    return res;
+  }
+
+  private getSortCoord(
+    node: ConnectableEntity,
+    axis: "x" | "y",
+    previousCenters?: ReadonlyMap<string, Vector>,
+  ): number {
+    return (previousCenters?.get(node.uuid) ?? node.collisionBox.getRectangle().center)[axis];
+  }
+
   /**
    * 获取当前树的外接矩形，注意不要有环，有环就废了
    * @param node
@@ -23,7 +49,7 @@ export class AutoLayoutFastTree {
    * @returns
    */
   private getTreeBoundingRectangle(node: ConnectableEntity, skipDashed = false): Rectangle {
-    const childList = this.project.graphMethods.nodeChildrenArray(node, skipDashed);
+    const childList = this.getVisibleChildNodes(node, skipDashed);
     const childRectangle = childList.map((child) => this.getTreeBoundingRectangle(child, skipDashed));
     return Rectangle.getBoundingRectangle(childRectangle.concat([node.collisionBox.getRectangle()]));
   }
@@ -49,17 +75,12 @@ export class AutoLayoutFastTree {
     _node: ConnectableEntity,
     childNodes: ConnectableEntity[],
     direction: "col" | "row" = "col",
+    previousCenters?: ReadonlyMap<string, Vector>,
   ): ConnectableEntity[] {
-    // const childNodes = this.project.graphMethods.nodeChildrenArray(node);
-
-    // 根据方向进行排序
-    if (direction === "col") {
-      // 从上到下排序：根据矩形的top属性
-      return childNodes.sort((a, b) => a.collisionBox.getRectangle().top - b.collisionBox.getRectangle().top);
-    } else {
-      // 从左到右排序：根据矩形的left属性
-      return childNodes.sort((a, b) => a.collisionBox.getRectangle().left - b.collisionBox.getRectangle().left);
-    }
+    const axis = direction === "col" ? "y" : "x";
+    return childNodes.sort(
+      (a, b) => this.getSortCoord(a, axis, previousCenters) - this.getSortCoord(b, axis, previousCenters),
+    );
   }
 
   /**
@@ -77,9 +98,14 @@ export class AutoLayoutFastTree {
     gap = 10,
     skipDashed = false,
     keepOrder = false,
+    previousCenters?: ReadonlyMap<string, Vector>,
   ) {
     if (trees.length === 0 || trees.length === 1) {
       return;
+    }
+    if (!keepOrder) {
+      const axis = direction === "right" || direction === "left" ? "y" : "x";
+      trees.sort((a, b) => this.getSortCoord(a, axis, previousCenters) - this.getSortCoord(b, axis, previousCenters));
     }
     const firstTree = trees[0];
     const firstTreeRect = this.getTreeBoundingRectangle(firstTree, skipDashed);
@@ -89,18 +115,14 @@ export class AutoLayoutFastTree {
     if (direction === "right") {
       // ok
       currentPosition = firstTreeRect.leftBottom.add(new Vector(0, gap));
-      if (!keepOrder) trees.sort((a, b) => a.collisionBox.getRectangle().top - b.collisionBox.getRectangle().top);
     } else if (direction === "left") {
       currentPosition = firstTreeRect.rightBottom.add(new Vector(0, gap));
-      if (!keepOrder) trees.sort((a, b) => a.collisionBox.getRectangle().top - b.collisionBox.getRectangle().top);
     } else if (direction === "bottom") {
       // ok
       currentPosition = firstTreeRect.rightTop.add(new Vector(gap, 0));
-      if (!keepOrder) trees.sort((a, b) => a.collisionBox.getRectangle().left - b.collisionBox.getRectangle().left);
     } else {
       // top
       currentPosition = firstTreeRect.rightBottom.add(new Vector(gap, 0));
-      if (!keepOrder) trees.sort((a, b) => a.collisionBox.getRectangle().left - b.collisionBox.getRectangle().left);
     }
 
     // 记录前一棵子树所属的分组框，用于检测分组框切换，避免重叠
@@ -618,6 +640,7 @@ export class AutoLayoutFastTree {
     rootNode: ConnectableEntity,
     unanchoredDirection?: MindMapSide,
     childOrder?: { parent: ConnectableEntity; side: MindMapSide; children: ConnectableEntity[] },
+    previousCenters?: ReadonlyMap<string, Vector>,
   ) {
     // 树形结构的根节点 矩形左上角位置固定不动
     const rootLeftTopLocation = rootNode.collisionBox.getRectangle().leftTop.clone();
@@ -627,6 +650,7 @@ export class AutoLayoutFastTree {
       const outEdges = this.project.graphMethods
         .getOutgoingEdges(node)
         .filter((edge) => !("lineType" in edge && (edge as { lineType: string }).lineType === "dashed"))
+        .filter((edge) => !this.isEdgeCollapsed(edge))
         .filter((edge) => !unanchoredDirection || edge instanceof LineEdge);
       const outRightEdges = outEdges.filter(
         (edge) => edge.isLeftToRight() || (unanchoredDirection === "right" && edge.isUnknownDirection()),
@@ -656,14 +680,16 @@ export class AutoLayoutFastTree {
       const keepOrder = (side: MindMapSide) => childOrder?.parent === node && childOrder.side === side;
       rightChildList = keepOrder("right")
         ? [...childOrder!.children]
-        : this.getSortedChildNodes(node, rightChildList, "col");
+        : this.getSortedChildNodes(node, rightChildList, "col", previousCenters);
       leftChildList = keepOrder("left")
         ? [...childOrder!.children]
-        : this.getSortedChildNodes(node, leftChildList, "col");
-      topChildList = keepOrder("top") ? [...childOrder!.children] : this.getSortedChildNodes(node, topChildList, "row");
+        : this.getSortedChildNodes(node, leftChildList, "col", previousCenters);
+      topChildList = keepOrder("top")
+        ? [...childOrder!.children]
+        : this.getSortedChildNodes(node, topChildList, "row", previousCenters);
       bottomChildList = keepOrder("bottom")
         ? [...childOrder!.children]
-        : this.getSortedChildNodes(node, bottomChildList, "row");
+        : this.getSortedChildNodes(node, bottomChildList, "row", previousCenters);
 
       for (const child of rightChildList) {
         dfs(child); // 递归口
@@ -701,7 +727,7 @@ export class AutoLayoutFastTree {
       const topEdgeTextHeight = this.getMaxEdgeTextDimension(outTopEdges, "vertical");
       const bottomEdgeTextHeight = this.getMaxEdgeTextDimension(outBottomEdges, "vertical");
 
-      this.alignTrees(rightChildList, "right", treesGap, true, keepOrder("right"));
+      this.alignTrees(rightChildList, "right", treesGap, true, keepOrder("right"), previousCenters);
       this.adjustChildrenTreesByRootNodeLocation(
         node,
         rightChildList,
@@ -710,16 +736,16 @@ export class AutoLayoutFastTree {
         true,
       );
 
-      this.alignTrees(topChildList, "top", treesGap, true, keepOrder("top"));
+      this.alignTrees(topChildList, "top", treesGap, true, keepOrder("top"), previousCenters);
       const topGap = (topChildList.length === 1 ? fatherChildNearGap : fatherChildNormalGap) + topEdgeTextHeight;
       this.adjustChildrenTreesByRootNodeLocation(node, topChildList, topGap, "topCenter", true);
 
-      this.alignTrees(bottomChildList, "bottom", treesGap, true, keepOrder("bottom"));
+      this.alignTrees(bottomChildList, "bottom", treesGap, true, keepOrder("bottom"), previousCenters);
       const bottomGap =
         (bottomChildList.length === 1 ? fatherChildNearGap : fatherChildNormalGap) + bottomEdgeTextHeight;
       this.adjustChildrenTreesByRootNodeLocation(node, bottomChildList, bottomGap, "bottomCenter", true);
 
-      this.alignTrees(leftChildList, "left", treesGap, true, keepOrder("left"));
+      this.alignTrees(leftChildList, "left", treesGap, true, keepOrder("left"), previousCenters);
       this.adjustChildrenTreesByRootNodeLocation(
         node,
         leftChildList,

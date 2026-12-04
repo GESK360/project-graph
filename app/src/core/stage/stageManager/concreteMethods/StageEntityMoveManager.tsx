@@ -5,6 +5,7 @@ import { RectanglePushInEffect } from "@/core/service/feedbackService/effectEngi
 import { SoundService } from "@/core/service/feedbackService/SoundService";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
+import { Section } from "@/core/stage/stageObject/entity/Section";
 import { Vector } from "@graphif/data-structures";
 
 /**
@@ -106,13 +107,17 @@ export class EntityMoveManager {
    * @param delta
    * @param isAutoAdjustSection 移动的时候是否触发分组框的弹性调整
    */
-  moveEntityUtils(entity: Entity, delta: Vector, isAutoAdjustSection: boolean = true) {
+  moveEntityUtils(entity: Entity, delta: Vector, isAutoAdjustSection: boolean = true, skipSelectedChildren = true) {
     // 检查实体是否可以被移动（锁定状态检查）
     if (!this.canMoveEntity(entity)) {
       return;
     }
     // 让自己移动
-    entity.move(delta);
+    if (entity instanceof Section) {
+      entity.move(delta, skipSelectedChildren);
+    } else {
+      entity.move(delta);
+    }
 
     if (isAutoAdjustSection && this.project.sectionMoveDepth === 0) {
       let current = entity.parentSection;
@@ -219,13 +224,35 @@ export class EntityMoveManager {
    * @param skipDashed 是否跳过虚线边（树形格式化时传 true，避免带动虚线连接的节点）
    */
   moveEntitiesWithChildren(delta: Vector, skipDashed = true) {
+    const selectedConnectables: ConnectableEntity[] = [];
+    const selectedNonConnectables: Entity[] = [];
     for (const node of this.project.stageManager.getEntities()) {
-      if (node.isSelected) {
-        if (node instanceof ConnectableEntity) {
-          this.moveWithChildren(node, delta, skipDashed);
-        } else {
-          this.moveEntityUtils(node, delta);
+      if (!node.isSelected) continue;
+      if (node instanceof ConnectableEntity) {
+        selectedConnectables.push(node);
+      } else {
+        selectedNonConnectables.push(node);
+      }
+    }
+    if (selectedConnectables.length > 0) {
+      this.moveWithChildrenOf(selectedConnectables, delta, skipDashed);
+    }
+    if (selectedNonConnectables.length > 0) {
+      const movedEntities = new Set(
+        selectedConnectables
+          .flatMap((node) => this.project.graphMethods.getSuccessorSet(node, true, skipDashed))
+          .filter((entity) => this.canMoveEntity(entity)),
+      );
+      for (const node of selectedNonConnectables) {
+        let movedWithSection = false;
+        for (let section = node.parentSection; section; section = section.parentSection) {
+          if (movedEntities.has(section)) {
+            movedWithSection = true;
+            break;
+          }
         }
+        if (movedWithSection) continue;
+        this.moveEntityUtils(node, delta);
       }
     }
   }
@@ -246,18 +273,16 @@ export class EntityMoveManager {
         .filter((entity) => this.canMoveEntity(entity)),
     );
     for (const successor of successors) {
-      // Section.move already carries its unselected members, including members linked by tree edges.
+      // Section.move(delta, false) atomically moves all descendants, including selected or edge-linked members.
       let movedWithSection = false;
-      let child: Entity = successor;
-      for (let section = child.parentSection; section && !child.isSelected; section = child.parentSection) {
+      for (let section = successor.parentSection; section; section = section.parentSection) {
         if (successors.has(section)) {
           movedWithSection = true;
           break;
         }
-        child = section;
       }
       if (movedWithSection) continue;
-      this.moveEntityUtils(successor, delta);
+      this.moveEntityUtils(successor, delta, true, false);
     }
   }
 

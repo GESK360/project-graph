@@ -206,7 +206,11 @@ export class Section extends ConnectableEntity implements ResizeAble {
     if (this.children.length === 0) {
       return null;
     }
-    const bounds = this.children.map((child) => child.collisionBox.getRectangle());
+    const visibleChildren = this.children.filter(
+      (child) => !this.project.stageManager?.isHiddenByBranchCollapse?.(child),
+    );
+    const activeChildren = visibleChildren.length > 0 ? visibleChildren : this.children;
+    const bounds = activeChildren.map((child) => child.collisionBox.getRectangle());
     // 只包含端点全部在框内的包围线；跨分组连线不能反过来撑大两边的框。
     // 优先使用 StageManager 的非直线多目标边缓存（绝大多数图为空数组，将 O(S*E) 降至 O(0)）。
     const multiTargetEdges =
@@ -385,7 +389,7 @@ export class Section extends ConnectableEntity implements ResizeAble {
     return this.rectangle.location.clone().add(this.rectangle.size.clone().multiply(0.5));
   }
 
-  move(delta: Vector): void {
+  move(delta: Vector, skipSelectedChildren = true): void {
     const outermostMove = this.project.sectionMoveDepth === 0;
     this.project.sectionMoveDepth++;
     try {
@@ -406,10 +410,14 @@ export class Section extends ConnectableEntity implements ResizeAble {
       // 让内部元素也移动
       for (const child of this.children) {
         // 跳过已被选中的子元素，避免重复移动（解决速度叠加bug）
-        if (child.isSelected) {
+        if (skipSelectedChildren && child.isSelected && !child.isHiddenBySectionCollapse) {
           continue;
         }
-        child.move(delta);
+        if (child instanceof Section) {
+          child.move(delta, skipSelectedChildren);
+        } else {
+          child.move(delta);
+        }
       }
     } finally {
       this.project.sectionMoveDepth--;
