@@ -319,7 +319,7 @@ describe("mind-map drag", () => {
     expect(recordStep).toHaveBeenCalledOnce();
   });
 
-  it.each([false, true])("drops into the innermost section without adding an edge (locked: %s)", (locked) => {
+  it.each([false, true])("connects into unlocked expanded sections and ignores locked ones (locked: %s)", (locked) => {
     const { project, root, section, node, edges, recordStep } = setup();
     const child = node(-450, -300);
     const source = section(root, child);
@@ -332,16 +332,25 @@ describe("mind-map drag", () => {
     const release = new Vector(250, 175);
     const drag = new MindMapDrag(project, root, start);
     drag.update(release);
-    expect(drag.preview?.contact).toBeUndefined();
+    expect(drag.preview?.contact).toEqual(locked ? undefined : { node: destination, side: "left" });
     drag.drop(release);
 
-    expect(root.collisionBox.getRectangle().location).toEqual(release);
-    expect(child.collisionBox.getRectangle().location).toEqual(new Vector(-450, -300).add(release.subtract(start)));
-    expect(root.parentSection).toBe(locked ? null : destination);
-    expect(child.parentSection).toBe(locked ? null : destination);
+    if (locked) {
+      expect(root.collisionBox.getRectangle().location).toEqual(release);
+      expect(child.collisionBox.getRectangle().location).toEqual(new Vector(-450, -300).add(release.subtract(start)));
+      expect(root.parentSection).toBeNull();
+      expect(child.parentSection).toBeNull();
+      expect(outer.children).toEqual([destination]);
+      expect(edges).toEqual([edge]);
+    } else {
+      expect(root.parentSection).toBe(outer);
+      expect(child.parentSection).toBe(outer);
+      expect(outer.children).toEqual([destination, root, child]);
+      expect(edges).toHaveLength(2);
+      expect(edges[1]).toMatchObject({ source: destination, target: root });
+      expect(edges[1].isRightToLeft()).toBe(true);
+    }
     expect(source.children).toEqual([]);
-    expect(outer.children).toEqual([destination]);
-    expect(edges).toEqual([edge]);
     expect(recordStep).toHaveBeenCalledOnce();
   });
 
@@ -1181,7 +1190,7 @@ describe("mind-map drag", () => {
     },
   );
 
-  it("matches node-like detection on expanded section title bar, border band, and child corridor while keeping interior drop", () => {
+  it("matches node-like detection across an expanded section body, borders, and child corridor", () => {
     const { project, root, section, node, edges } = setup();
     const innerTopLeft = node(100, 100);
     const innerBottomRight = node(500, 360);
@@ -1206,7 +1215,7 @@ describe("mind-map drag", () => {
     const drag = new MindMapDrag(project, root, root.collisionBox.getRectangle().center);
     // 1. Title bar triggers body contact on expanded section.
     expect(drag.update(new Vector(rect.center.x, rect.top + 25)).contact).toEqual({ node: group, side: "top" });
-    // 2. Just inside the right/bottom/left border band still triggers contact without dead zone.
+    // 2. Just inside the right/bottom/left border band triggers contact without dead zone.
     expect(drag.update(new Vector(rect.right - 6, rect.center.y)).contact).toEqual({ node: group, side: "right" });
     expect(drag.update(new Vector(rect.left + 6, rect.center.y)).contact).toEqual({ node: group, side: "left" });
     expect(drag.update(new Vector(rect.center.x, rect.bottom - 6)).contact).toEqual({ node: group, side: "bottom" });
@@ -1214,8 +1223,11 @@ describe("mind-map drag", () => {
     expect(drag.update(new Vector(rect.right + 90, rect.center.y)).contact).toEqual({ node: group, side: "right" });
     // 4. Inner child node still takes priority over the enclosing section when overlapping.
     expect(drag.update(innerTopLeft.collisionBox.getRectangle().center).contact?.node).toBe(innerTopLeft);
-    // 5. Blank interior area keeps drop-into-section behavior with no edge contact.
-    expect(drag.update(new Vector(rect.center.x, rect.top + 160)).contact).toBeUndefined();
+    // 5. Blank interior area also triggers node-like quadrant contact on the expanded section.
+    expect(drag.update(new Vector(rect.center.x, rect.top + 160)).contact).toEqual({ node: group, side: "top" });
+    expect(drag.update(new Vector(rect.right - 80, rect.center.y)).contact).toEqual({ node: group, side: "right" });
+    expect(drag.update(new Vector(rect.left + 80, rect.center.y)).contact).toEqual({ node: group, side: "left" });
+    expect(drag.update(new Vector(rect.center.x, rect.bottom - 80)).contact).toEqual({ node: group, side: "bottom" });
   });
 
   it("yields to parent corridor when grazing an expanded sibling section's perpendicular edge", () => {
@@ -1277,9 +1289,12 @@ describe("mind-map drag", () => {
     // 4. Moving the pointer outside the section restores interaction with outside nodes.
     expect(drag.update(new Vector(groupRect.right + 16, 255)).contact?.node).toBe(outsideNear);
 
-    // 5. External node dragged into the section's interior also only reacts with inner nodes, ignoring outside corridors.
+    // 5. External node dragged into the section connects to the section on blank space, while inner corridors still take precedence.
     const externalDrag = new MindMapDrag(project, root, root.collisionBox.getRectangle().center);
-    expect(externalDrag.update(new Vector(groupRect.right - 16, 255)).contact).toBeUndefined();
+    expect(externalDrag.update(new Vector(groupRect.right - 16, 255)).contact).toEqual({
+      node: group,
+      side: "right",
+    });
     expect(externalDrag.update(new Vector(230, 115)).contact).toEqual({ node: innerA, side: "right" });
   });
 
@@ -1295,6 +1310,386 @@ describe("mind-map drag", () => {
     const drag = new MindMapDrag(project, innerDragged, innerDragged.collisionBox.getRectangle().center);
     expect(drag.update(new Vector(innerRect.right - 6, 335)).contact).toBeUndefined();
     expect(drag.update(innerA.collisionBox.getRectangle().center).contact).toMatchObject({ node: innerA });
+  });
+
+  it("matches body quadrant sides and restricted-descendant sides when dragging a large expanded section by its title bar", () => {
+    const { project, parent, node, section, edges } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    expect(draggedRect.width).toBeGreaterThanOrEqual(350);
+    expect(draggedRect.height).toBeGreaterThanOrEqual(250);
+
+    const startOnTitle = new Vector(draggedRect.center.x, draggedRect.top + 20);
+    const parentRect = parent.collisionBox.getRectangle();
+    const dragOnRoot = new MindMapDrag(project, draggedGroup, startOnTitle);
+    expect(dragOnRoot.update(new Vector(parentRect.left + 15, parentRect.center.y)).contact).toEqual({
+      node: parent,
+      side: "left",
+    });
+    expect(dragOnRoot.update(new Vector(parentRect.right - 15, parentRect.center.y)).contact).toEqual({
+      node: parent,
+      side: "right",
+    });
+    expect(dragOnRoot.update(new Vector(parentRect.center.x, parentRect.top + 10)).contact).toEqual({
+      node: parent,
+      side: "top",
+    });
+    expect(dragOnRoot.update(new Vector(parentRect.center.x, parentRect.bottom - 10)).contact).toEqual({
+      node: parent,
+      side: "bottom",
+    });
+
+    const descendant = node(350, 0, new Vector(120, 80));
+    edges.push(
+      new LineEdge(project, {
+        associationList: [parent, descendant],
+        sourceRectangleRate: mindMapPorts.right.source.clone(),
+        targetRectangleRate: mindMapPorts.right.target.clone(),
+      }),
+    );
+    const descRect = descendant.collisionBox.getRectangle();
+    const dragOnDescendant = new MindMapDrag(project, draggedGroup, startOnTitle);
+    expect(dragOnDescendant.update(new Vector(descRect.right - 15, descRect.center.y)).contact).toEqual({
+      node: descendant,
+      side: "right",
+    });
+    expect(dragOnDescendant.update(new Vector(descRect.left + 15, descRect.center.y)).contact?.node).not.toBe(
+      descendant,
+    );
+    expect(dragOnDescendant.update(new Vector(descRect.center.x, descRect.top + 10)).contact?.node).not.toBe(
+      descendant,
+    );
+  });
+
+  it("matches outer-edge snap range up to 2x tolerance and prefers the closer node when dragging an expanded section", () => {
+    const { project, parent, node, section } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    const startOnTitle = new Vector(draggedRect.center.x, draggedRect.top + 20);
+    const parentRect = parent.collisionBox.getRectangle();
+
+    const drag = new MindMapDrag(project, draggedGroup, startOnTitle);
+    for (const offset of [15, 40]) {
+      expect(drag.update(new Vector(parentRect.left - offset, parentRect.center.y)).contact).toEqual({
+        node: parent,
+        side: "left",
+      });
+      expect(drag.update(new Vector(parentRect.right + offset, parentRect.center.y)).contact).toEqual({
+        node: parent,
+        side: "right",
+      });
+      expect(drag.update(new Vector(parentRect.center.x, parentRect.top - offset)).contact).toEqual({
+        node: parent,
+        side: "top",
+      });
+      expect(drag.update(new Vector(parentRect.center.x, parentRect.bottom + offset)).contact).toEqual({
+        node: parent,
+        side: "bottom",
+      });
+    }
+    const rightDrag = new MindMapDrag(project, draggedGroup, new Vector(draggedRect.left + 10, draggedRect.top + 20));
+    expect(rightDrag.update(new Vector(parentRect.right + 55, parentRect.center.y)).contact).toBeUndefined();
+    const leftDrag = new MindMapDrag(project, draggedGroup, new Vector(draggedRect.right - 10, draggedRect.top + 20));
+    expect(leftDrag.update(new Vector(parentRect.left - 55, parentRect.center.y)).contact).toBeUndefined();
+
+    const second = node(200, 0, new Vector(100, 80));
+    const secondRect = second.collisionBox.getRectangle();
+    expect(drag.update(new Vector(parentRect.right + 12, parentRect.center.y)).contact).toEqual({
+      node: parent,
+      side: "right",
+    });
+    expect(drag.update(new Vector(secondRect.left - 12, secondRect.center.y)).contact).toEqual({
+      node: second,
+      side: "left",
+    });
+  });
+
+  it("triggers corridor insertion and selects the cursor-aligned sibling slot when dragging an expanded section", () => {
+    const { project, parent, node, section, edges } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    const startOnTitle = new Vector(draggedRect.center.x, draggedRect.top + 20);
+    const first = node(250, -60);
+    const second = node(250, 80);
+    const port = mindMapPorts.right;
+    for (const child of [first, second]) {
+      edges.push(
+        new LineEdge(project, {
+          associationList: [parent, child],
+          sourceRectangleRate: port.source.clone(),
+          targetRectangleRate: port.target.clone(),
+        }),
+      );
+    }
+
+    const drag = new MindMapDrag(project, draggedGroup, startOnTitle);
+    const above = drag.update(new Vector(175, -100));
+    expect(above.contact).toEqual({ node: parent, side: "right" });
+    expect(above.landing!.placements[0].rectangle.bottom).toBeLessThan(first.collisionBox.getRectangle().top);
+
+    const middle = drag.update(new Vector(175, 25));
+    expect(middle.contact).toEqual({ node: parent, side: "right" });
+    const midY = middle.landing!.placements[0].rectangle.center.y;
+    expect(midY).toBeGreaterThan(first.collisionBox.getRectangle().bottom);
+    expect(midY).toBeLessThan(second.collisionBox.getRectangle().top);
+
+    const below = drag.update(new Vector(175, 135));
+    expect(below.contact).toEqual({ node: parent, side: "right" });
+    expect(below.landing!.placements[0].rectangle.top).toBeGreaterThan(second.collisionBox.getRectangle().bottom);
+  });
+
+  it("snaps an expanded dragged section onto another expanded section's entire body and outside edges", () => {
+    const { project, node, section } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    const startOnTitle = new Vector(draggedRect.center.x, draggedRect.top + 20);
+    const targetGroup = section(node(100, 100), node(500, 360));
+    const targetRect = targetGroup.collisionBox.getRectangle();
+
+    const drag = new MindMapDrag(project, draggedGroup, startOnTitle);
+    expect(drag.update(new Vector(targetRect.center.x, targetRect.top + 25)).contact).toEqual({
+      node: targetGroup,
+      side: "top",
+    });
+    expect(drag.update(new Vector(targetRect.right - 6, targetRect.center.y)).contact).toEqual({
+      node: targetGroup,
+      side: "right",
+    });
+    expect(drag.update(new Vector(targetRect.right + 20, targetRect.center.y)).contact).toEqual({
+      node: targetGroup,
+      side: "right",
+    });
+    expect(drag.update(new Vector(targetRect.center.x, targetRect.top + 160)).contact).toEqual({
+      node: targetGroup,
+      side: "top",
+    });
+    expect(drag.update(new Vector(targetRect.right - 80, targetRect.center.y)).contact).toEqual({
+      node: targetGroup,
+      side: "right",
+    });
+  });
+
+  it("still triggers body contact when grabbing an expanded section slightly outside its border line", () => {
+    const { project, parent, node, section } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    const startJustOutsideLeftBorder = new Vector(draggedRect.left - 6, draggedRect.center.y);
+    const parentRect = parent.collisionBox.getRectangle();
+
+    const drag = new MindMapDrag(project, draggedGroup, startJustOutsideLeftBorder);
+    expect(drag.update(new Vector(parentRect.right - 2, parentRect.center.y)).contact).toEqual({
+      node: parent,
+      side: "right",
+    });
+    expect(drag.update(new Vector(parentRect.left + 2, parentRect.center.y)).contact).toEqual({
+      node: parent,
+      side: "left",
+    });
+  });
+
+  it("uses the mouse pointer rather than the dragged node border for wide nodes and sibling slots", () => {
+    const { project, parent, node, edges } = setup();
+    const port = mindMapPorts.right;
+    const child1 = node(250, -80);
+    const child2 = node(250, 25);
+    const child3 = node(250, 130);
+    for (const child of [child1, child2, child3]) {
+      edges.push(
+        new LineEdge(project, {
+          associationList: [parent, child],
+          sourceRectangleRate: port.source.clone(),
+          targetRectangleRate: port.target.clone(),
+        }),
+      );
+    }
+    const wide = node(-800, -400, new Vector(600, 30));
+    const wideRect = wide.collisionBox.getRectangle();
+    const grabPoints = [
+      new Vector(wideRect.left + 10, wideRect.center.y),
+      wideRect.center,
+      new Vector(wideRect.right - 10, wideRect.center.y),
+    ];
+    const corridorCursor = new Vector(180, 95);
+    const slotYs = grabPoints.map((start) => {
+      const preview = new MindMapDrag(project, wide, start).update(corridorCursor);
+      expect(preview.contact).toEqual({ node: parent, side: "right" });
+      return preview.landing!.placements[0].rectangle.center.y;
+    });
+    expect(slotYs[0]).toBe(slotYs[1]);
+    expect(slotYs[1]).toBe(slotYs[2]);
+    expect(slotYs[0]).toBeGreaterThan(child2.collisionBox.getRectangle().bottom);
+    expect(slotYs[0]).toBeLessThan(child3.collisionBox.getRectangle().top);
+
+    // Even when grabbing the right end so the wide ghost overlaps parent and child2, an empty-space cursor stays detached.
+    const emptyCursor = new Vector(520, 40);
+    const rightEndDrag = new MindMapDrag(project, wide, grabPoints[2]);
+    const emptyPreview = rightEndDrag.update(emptyCursor);
+    expect(emptyPreview.ghosts[0].rectangle.isCollideWith(parent.collisionBox.getRectangle())).toBe(true);
+    expect(emptyPreview.contact).toBeUndefined();
+  });
+
+  it.each(["node", "collapsedSection", "bigTitleSection", "expandedSection"] as const)(
+    "detects target body, outer edges, corridor insertion, and section drops solely by mouse pointer for %s",
+    (kind) => {
+      const { project, parent, node, section, edges } = setup();
+      const firstChild = node(250, -80);
+      const secondChild = node(250, 100);
+      const port = mindMapPorts.right;
+      for (const child of [firstChild, secondChild]) {
+        edges.push(
+          new LineEdge(project, {
+            associationList: [parent, child],
+            sourceRectangleRate: port.source.clone(),
+            targetRectangleRate: port.target.clone(),
+          }),
+        );
+      }
+      let dragged: ConnectableEntity;
+      if (kind === "node") {
+        dragged = node(-800, -500, new Vector(400, 200));
+      } else {
+        const innerA = node(-800, -500);
+        const innerB = node(-460, -360);
+        const group = section(innerA, innerB);
+        if (kind === "collapsedSection") {
+          group.isCollapsed = true;
+          innerA.isHiddenBySectionCollapse = true;
+          innerB.isHiddenBySectionCollapse = true;
+        } else if (kind === "bigTitleSection") {
+          Object.assign(project.sectionMethods, {
+            isSectionBigTitleActive: (sec: Section) => sec === group,
+            isEntityCoveredByBigTitleSection: (entity: ConnectableEntity) => entity === innerA || entity === innerB,
+          });
+        }
+        dragged = group;
+      }
+
+      const draggedRect = dragged.collisionBox.getRectangle();
+      const grabs = [
+        new Vector(draggedRect.left + 4, draggedRect.top + 4),
+        new Vector(draggedRect.right - 4, draggedRect.bottom - 4),
+      ];
+      const parentRect = parent.collisionBox.getRectangle();
+      const bodyTargets = [
+        [new Vector(parentRect.left + 12, parentRect.center.y), "left"],
+        [new Vector(parentRect.right - 12, parentRect.center.y), "right"],
+        [new Vector(parentRect.center.x, parentRect.top + 10), "top"],
+        [new Vector(parentRect.center.x, parentRect.bottom - 10), "bottom"],
+      ] as const;
+
+      const corridorSlots: number[] = [];
+      for (const start of grabs) {
+        const drag = new MindMapDrag(project, dragged, start);
+        for (const [point, side] of bodyTargets) {
+          expect(drag.update(point).contact).toEqual({ node: parent, side });
+        }
+        // Within 2x tolerance (36px <= 48px) snaps; beyond 2x tolerance (60px > 48px) stays detached even if ghost overlaps.
+        expect(drag.update(new Vector(parentRect.left - 36, parentRect.center.y)).contact).toEqual({
+          node: parent,
+          side: "left",
+        });
+        const farOutside = drag.update(new Vector(parentRect.left - 60, parentRect.center.y));
+        expect(farOutside.contact).toBeUndefined();
+
+        const corridor = drag.update(new Vector(175, 25));
+        expect(corridor.contact).toEqual({ node: parent, side: "right" });
+        corridorSlots.push(corridor.landing!.placements[0].rectangle.center.y);
+      }
+      expect(corridorSlots[0]).toBe(corridorSlots[1]);
+
+      // Free-drop section membership follows pointer location rather than ghost center.
+      const diamondA = node(-900, -700);
+      const diamondB = node(-900, -640);
+      const diamondJoin = node(-1000, -670);
+      edges.push(
+        new LineEdge(project, { associationList: [dragged, diamondA] }),
+        new LineEdge(project, { associationList: [dragged, diamondB] }),
+        new LineEdge(project, { associationList: [diamondA, diamondJoin] }),
+        new LineEdge(project, { associationList: [diamondB, diamondJoin] }),
+      );
+      const dropSection = section(node(300, 300), node(500, 450));
+      const dropRect = dropSection.rectangle;
+
+      const outsidePointer = new Vector(dropRect.right + 15, dropRect.center.y);
+      const currentRect1 = dragged.collisionBox.getRectangle();
+      const rightGrab = new Vector(currentRect1.right - 4, currentRect1.center.y);
+      const outsideDrop = new MindMapDrag(project, dragged, rightGrab);
+      expect(outsideDrop.update(outsidePointer).ghosts[0].rectangle.center.x).toBeLessThan(dropRect.right);
+      outsideDrop.drop(outsidePointer);
+      expect(dragged.parentSection).toBeNull();
+
+      const insidePointer = new Vector(dropRect.right - 10, dropRect.center.y);
+      const currentRect2 = dragged.collisionBox.getRectangle();
+      const leftGrab = new Vector(currentRect2.left + 4, currentRect2.center.y);
+      const insideDrop = new MindMapDrag(project, dragged, leftGrab);
+      expect(insideDrop.update(insidePointer).ghosts[0].rectangle.center.x).toBeGreaterThan(dropRect.right);
+      insideDrop.drop(insidePointer);
+      expect(dragged.parentSection).toBe(dropSection);
+    },
+  );
+
+  it("prefers the closer peer expanded section over a farther adjacent node", () => {
+    const { project, root, node, section } = setup();
+    const peerGroup = section(node(120, 120), node(320, 260));
+    const peerRect = peerGroup.rectangle;
+    const adjacent = node(peerRect.right + 50, peerRect.center.y - 30, new Vector(80, 60));
+    const adjacentRect = adjacent.collisionBox.getRectangle();
+    const cursor = new Vector(peerRect.right + 5, peerRect.center.y);
+    expect(adjacentRect.left - cursor.x).toBe(45);
+
+    const drag = new MindMapDrag(project, root, root.collisionBox.getRectangle().center);
+    expect(drag.update(cursor).contact).toEqual({ node: peerGroup, side: "right" });
+  });
+
+  it("snaps to an external expanded section rather than piercing to an inner node near its border", () => {
+    const { project, root, node, section } = setup();
+    const innerNode = node(400, 180, new Vector(60, 40));
+    const targetGroup = section(node(200, 180), innerNode);
+    const targetRect = targetGroup.rectangle;
+    const cursorOutsideRight = new Vector(targetRect.right + 8, innerNode.collisionBox.getRectangle().center.y);
+    expect(cursorOutsideRight.x - innerNode.collisionBox.getRectangle().right).toBe(38);
+
+    const nodeDrag = new MindMapDrag(project, root, root.collisionBox.getRectangle().center);
+    expect(nodeDrag.update(cursorOutsideRight).contact).toEqual({ node: targetGroup, side: "right" });
+
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const sectionDrag = new MindMapDrag(project, draggedGroup, draggedGroup.rectangle.center);
+    expect(sectionDrag.update(cursorOutsideRight).contact).toEqual({ node: targetGroup, side: "right" });
+  });
+
+  it("prioritizes cursor-probe contact over ghost-box contact when dragging a large expanded section", () => {
+    const { project, parent, node, section } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    const grabOffset = new Vector(draggedRect.width / 2, 20);
+    const startOnTitle = draggedRect.location.add(grabOffset);
+    const pointerTarget = node(200, -250, new Vector(80, 60));
+    const pointerTargetRect = pointerTarget.collisionBox.getRectangle();
+    const parentRect = parent.collisionBox.getRectangle();
+    // Position ghost so its bottom/left overlaps parent while the cursor itself sits over pointerTarget.
+    const pointer = new Vector(pointerTargetRect.right - 10, pointerTargetRect.center.y);
+    const ghostLocation = pointer.subtract(grabOffset);
+    expect(new Rectangle(ghostLocation, draggedRect.size).isCollideWith(parentRect)).toBe(true);
+
+    const drag = new MindMapDrag(project, draggedGroup, startOnTitle);
+    expect(drag.update(pointer).contact).toEqual({ node: pointerTarget, side: "right" });
+  });
+
+  it("does not pierce into inner nodes of an external expanded section via ghost-box contact while cursor is outside", () => {
+    const { project, node, section } = setup();
+    const draggedGroup = section(node(-600, -500), node(-280, -320));
+    const draggedRect = draggedGroup.collisionBox.getRectangle();
+    const grabOffset = new Vector(draggedRect.width / 2, 20);
+    const startOnTitle = draggedRect.location.add(grabOffset);
+    const innerNode = node(200, 180, new Vector(60, 40));
+    const targetGroup = section(innerNode, node(460, 320));
+    const targetRect = targetGroup.collisionBox.getRectangle();
+
+    const drag = new MindMapDrag(project, draggedGroup, startOnTitle);
+    // Ghost overlaps targetGroup (and even reaches innerNode), while pointer stays just outside targetGroup's top edge.
+    const pointerOutsideTop = new Vector(innerNode.collisionBox.getRectangle().center.x, targetRect.top - 10);
+    expect(targetRect.isPointIn(pointerOutsideTop)).toBe(false);
+    expect(drag.update(pointerOutsideTop).contact).toEqual({ node: targetGroup, side: "top" });
   });
 });
 
@@ -1332,7 +1727,7 @@ describe("mind-map drag shortcut", () => {
         const start = before.add(grabOffset);
         const targetLocation = {
           "empty canvas": new Vector(200, -150),
-          "inside a new section": new Vector(660, 175),
+          "inside a new section": new Vector(880, 125),
           "outside a section border": new Vector(destination.rectangle.right + 6, destination.rectangle.center.y - 15),
           "beside an ordinary node": new Vector(104, 25),
         }[drop];
@@ -1340,7 +1735,11 @@ describe("mind-map drag shortcut", () => {
         const down = { ...press, clientX: start.x, clientY: start.y, shiftKey: false };
         const up = { ...down, clientX: dropPointer.x, clientY: dropPointer.y };
         const contact =
-          drop === "outside a section border" ? destination : drop === "beside an ordinary node" ? parent : null;
+          drop === "inside a new section" || drop === "outside a section border"
+            ? destination
+            : drop === "beside an ordinary node"
+              ? parent
+              : null;
 
         Settings.persistentDragToConnectMindMap = mode === "preserve";
         Settings.persistentDragToConnectMindMapAligned = mode === "align";
@@ -1358,7 +1757,7 @@ describe("mind-map drag shortcut", () => {
           Settings.persistentDragToConnectMindMapAligned = false;
         }
 
-        const membership = drop === "inside a new section" ? destination : null;
+        const membership = null;
         const rootRect = root.collisionBox.getRectangle();
         expect(origin.children).toEqual([]);
         expect(root.parentSection).toBe(membership);

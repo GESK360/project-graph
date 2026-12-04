@@ -9,12 +9,12 @@
 用于头脑风暴、知识整理与项目规划的桌面节点图工具。<br>
 自由布局、连接思路，在无限画布上从细节走向全局。
 
-[下载应用](https://github.com/graphif/project-graph/releases/latest) · [使用文档](https://graphif.dev/docs/prg) · [官方网站](https://graphif.dev/) · [社区交流](https://graphif.dev/docs/prg/misc/community)
+[下载应用](https://github.com/GESK360/project-graph/releases/latest) · [使用文档](https://graphif.dev/docs/prg) · [官方网站](https://graphif.dev/) · [社区交流](https://graphif.dev/docs/prg/misc/community)
 
 <p>
-  <a href="https://github.com/graphif/project-graph/releases"><img src="https://img.shields.io/github/v/release/graphif/project-graph?style=flat-square&color=89b4fa" alt="最新正式版本"></a>
+  <a href="https://github.com/GESK360/project-graph/releases"><img src="https://img.shields.io/github/v/release/GESK360/project-graph?style=flat-square&color=89b4fa" alt="最新正式版本"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-94e2d5?style=flat-square" alt="Windows、macOS 与 Linux">
-  <a href="https://github.com/graphif/project-graph/blob/next/app/LICENSE"><img src="https://img.shields.io/badge/app-GPL--3.0-a6e3a1?style=flat-square" alt="应用许可证 GPL-3.0"></a>
+  <a href="https://github.com/GESK360/project-graph/blob/master/app/LICENSE"><img src="https://img.shields.io/badge/app-GPL--3.0-a6e3a1?style=flat-square" alt="应用许可证 GPL-3.0"></a>
 </p>
 
 </div>
@@ -26,12 +26,15 @@
 
 ## Flux Graph 与上游的差异
 
-Flux Graph 是 [Project Graph](https://github.com/graphif/project-graph) 的 fork，界面与工作流保持一致，在此基础上补齐了深链接相关的体验：
+Flux Graph 是 [Project Graph](https://github.com/graphif/project-graph) 的 fork，保留原有画布与快捷键工作流的同时，持续迭代了原生 SQLite 存储、多维表格、工作空间管理、思维导图拖拽与 AI 协作能力：
 
-- **原生单实例转发**：在系统里点击 `prg://` 链接时，会唤起已经运行的实例并直接跳转到对应节点，不再另起一个进程。
-- **右键「复制节点链接」**：在节点上右键即可拿到指向该节点的 `prg://` 链接，方便贴进文档或聊天工具。
-- **同时注册两种协议**：安装包同时注册 `prg://` 与 `flux://`，旧链接和新链接都能直接打开。
-- **identifier 沿用上游**：应用 identifier 仍是 `liren.project-graph`，因此既有设置、扩展与最近文件数据目录无需迁移。
+- **原生单文件 SQLite `.prg v3.0.0` 引擎与极速启动**：工程文件采用原生单文件 SQLite（WAL + R-Tree + FTS5 + `flux-media://` 媒体通道），支持一键备份与 v2 无损升级、20ms 级秒开大节点图、行级增量撤销重做、多窗口实时热同步、预热待命窗口池以及 TidyTabs 流畅拖动兼容。
+- **多维表格与跨文件视图**：内建表格、看板、画廊、甘特、日历与间隔重复 6 种虚拟化视图，支持增量公式 DAG、字段编组与属性分组、分组框图片双向联动、拓扑关系联动；工作空间通过 `.flux-graph/index.sqlite` 提供跨文件多维表格与全局间隔重复作答。
+- **思维导图拖拽模式与分组框交互**：v6.1.0 将拖拽模式判定统一为**纯鼠标位置判定**——所有普通节点及折叠态、大标题态、展开态 Section 均只依据鼠标坐标触发本体/外缘/子节点插槽与自由落点分组框归属；同时支持根节点方向继承、框内拖拽作用域隔离、大标题模式内部非穿透交互以及框内边缘生长自动齐整。
+- **工作空间文件树与草稿工作流**：提供多层级文件树拖拽预览与多选批量操作栏，支持按次/按日/按周/按月周期新建临时草稿、顶部自适应标签页管理及无标签主区欢迎界面。
+- **手写笔迹与绘图优化**：优化手写压感笔迹渲染、抽稀算法、空间索引快速擦除与紧凑存储编码，支持快捷键切换画笔与橡皮。
+- **Flux Graph MCP 服务端与 AI 协作**：内置 57 个 MCP 工具，支持实时桌面桥接与闭库 SQLite 毫秒级快路径，涵盖画布读写、手写笔迹聚类、整图无头截图与全套多维表格操作（详见 [AI 协作指南](/AI-edit.md)）。
+- **原生深链接体验**：安装包同时注册 `prg://` 与 `flux://` 协议，支持原生单实例唤起定位及节点右键「复制节点链接」；应用 `identifier` 沿用上游 `liren.project-graph`，既有配置与数据目录无需迁移。
 
 ## 一张画布，多种表达
 
@@ -65,11 +68,11 @@ Flux Graph 不要求你的想法只有一个中心、一个方向或一种层级
 
 ## 开始使用
 
-1. 前往 [最新正式版](https://github.com/graphif/project-graph/releases/latest) 或 [官网下载页](https://graphif.dev/release/latest)，选择适合系统的安装包。
+1. 前往 [最新正式版](https://github.com/GESK360/project-graph/releases/latest)（或查看 [历史发布](https://github.com/GESK360/project-graph/releases)），选择适合系统的安装包。
 2. 新建工程，创建节点、连接内容，或拖入已有材料。
-3. 阅读 [使用文档](https://graphif.dev/docs/prg)，了解移动缩放、节点树与快捷键。
+3. 阅读 [使用文档](https://graphif.dev/docs/prg)，了解移动缩放、节点树与快捷键；外部 Agent 协作可参考 [AI 协作与编辑指南](/AI-edit.md)。
 
-**版本说明**：当前正在开发 **v4.2.6**。正式版以 Releases 为准；开发中改动与待验收问题记录在 [更新日志](/CHANGELOG.md)，不代表已经发布。
+**版本说明**：当前最新版本为 **v6.1.0**（`.prg` 数据格式版本 `v3.0.0` 原生 SQLite）。完整版本历史与改动记录见 [更新日志](/CHANGELOG.md) 与 [Releases](https://github.com/GESK360/project-graph/releases)。
 
 ## 参与开发
 
@@ -78,7 +81,7 @@ Flux Graph 不要求你的想法只有一个中心、一个方向或一种层级
 准备 Node.js 26+、项目指定版本的 pnpm、Rust，以及 [Tauri 对应平台的系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
-git clone https://github.com/graphif/project-graph.git
+git clone https://github.com/GESK360/project-graph.git
 cd project-graph
 pnpm install
 pnpm dev
@@ -124,7 +127,7 @@ pnpm dev
 
 欢迎提交问题、改进文档、补充翻译，或参与代码开发。
 
-- **报告问题**：[提交 Issue](https://github.com/graphif/project-graph/issues)，附上版本、操作系统、复现步骤；界面问题可附截图或短录屏。
+- **报告问题**：[提交 Issue](https://github.com/GESK360/project-graph/issues)，附上版本、操作系统、复现步骤；界面问题可附截图或短录屏。
 - **交流用法**：[加入社区](https://graphif.dev/docs/prg/misc/community)，分享图谱与使用经验。
 - **参与实现**：参考贡献说明，再提交 Pull Request。
 

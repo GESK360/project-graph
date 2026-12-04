@@ -307,26 +307,27 @@ function reflowBranch(
 }
 
 function getMindMapContact(
-  ghost: Rectangle,
+  pointer: Vector,
   target: Rectangle,
   tolerance: number,
   allowedSides: ReadonlySet<MindMapSide> = allSides,
 ) {
-  const center = ghost.center;
   const targetCenter = target.center;
+  const maxDistance = tolerance * 2;
   let closest: { side: MindMapSide; distance: number; crossDistance: number } | undefined;
   for (const side of allowedSides) {
-    const { source, target: facing, outward } = mindMapPorts[side];
+    const { source, outward } = mindMapPorts[side];
     const normal = isHorizontal(side) ? "x" : "y";
     const cross = normal === "x" ? "y" : "x";
-    if ((center[normal] - targetCenter[normal]) * outward[normal] <= 0) continue;
-    const crossDistance = Math.abs(center[cross] - targetCenter[cross]);
+    if ((pointer[normal] - targetCenter[normal]) * outward[normal] <= 0) continue;
+    const crossDistance = Math.abs(pointer[cross] - targetCenter[cross]);
     const overhang = Math.max(0, crossDistance - target.size[cross] / 2);
     if (overhang > tolerance / 3) continue;
-    const gap = getMindMapPort(ghost, facing)[normal] - getMindMapPort(target, source)[normal];
+    const gap = pointer[normal] - getMindMapPort(target, source)[normal];
+    if (gap * outward[normal] < 0) continue;
     const distance = Math.hypot(gap, overhang);
     if (
-      distance <= tolerance &&
+      distance <= maxDistance &&
       (!closest ||
         distance < closest.distance ||
         (distance === closest.distance && crossDistance < closest.crossDistance))
@@ -344,19 +345,9 @@ function isEntityInSection(entity: Entity, section: Section): boolean {
   return false;
 }
 
-function isExpandedSectionShell(rect: Rectangle, pointer: Vector, tolerance: number) {
-  if (!rect.isPointIn(pointer)) return false;
-  const titleBarBottom = rect.top + Math.min(50, rect.size.y);
-  if (pointer.y <= titleBarBottom) return true;
-  const borderBand = Math.min(tolerance / 2, rect.size.x / 4, rect.size.y / 4);
-  return (
-    pointer.x <= rect.left + borderBand || pointer.x >= rect.right - borderBand || pointer.y >= rect.bottom - borderBand
-  );
-}
-
-function getBodyContact(ghost: Rectangle, target: Rectangle, pointer: Vector, offset: Vector) {
-  if (!target.isPointIn(pointer) || !target.isCollideWith(ghost)) return;
-  const delta = ghost.center.subtract(target.center);
+function getBodyContact(pointer: Vector, target: Rectangle, offset: Vector) {
+  if (!target.isPointIn(pointer)) return;
+  const delta = pointer.subtract(target.center);
   const heading = delta.isZero() ? offset.multiply(-1) : delta;
   const x = heading.x / Math.max(1, target.width);
   const y = heading.y / Math.max(1, target.height);
@@ -365,7 +356,7 @@ function getBodyContact(ghost: Rectangle, target: Rectangle, pointer: Vector, of
 }
 
 function getInsertionDistance(
-  ghost: Rectangle,
+  pointer: Vector,
   parent: Rectangle,
   children: Rectangle[],
   side: MindMapSide,
@@ -376,10 +367,9 @@ function getInsertionDistance(
   const normal = isHorizontal(side) ? "x" : "y";
   const cross = normal === "x" ? "y" : "x";
   const sign = outward[normal];
-  const front = getMindMapPort(ghost, target)[normal];
-  const ghostCenterNormal = ghost.center[normal];
+  const pointerNormal = pointer[normal];
   const start = getMindMapPort(parent, source)[normal];
-  const center = ghost.center[cross];
+  const center = pointer[cross];
   const padding = 2 * tolerance;
   let low = parent.center[cross];
   let high = low;
@@ -429,13 +419,13 @@ function getInsertionDistance(
     localFar = Math.max(localFar, farOffset);
   }
 
-  const frontOffset = (front - start) * sign;
-  const centerOffset = (ghostCenterNormal - start) * sign;
+  const pointerOffset = (pointerNormal - start) * sign;
+  const farTolerance = tolerance * 2;
   // Cover the entire fan-out corridor between parent and children, and extend across adjacent children up to their far edge.
-  if (centerOffset < 0 && frontOffset < -tolerance) return;
-  if (frontOffset > localFar + tolerance) return;
+  if (pointerOffset < 0) return;
+  if (pointerOffset > localFar + farTolerance) return;
 
-  const corridorDist = frontOffset < 0 ? -frontOffset : frontOffset > localEntrance ? frontOffset - localEntrance : 0;
+  const corridorDist = pointerOffset > localEntrance ? pointerOffset - localEntrance : 0;
   return { distance: corridorDist, crossDistance: nearestChild };
 }
 
@@ -531,12 +521,12 @@ export class MindMapDrag {
     }
   }
 
-  private getDropSection(ghostCenter: Vector, branch: ConnectableEntity[]): Section | null {
+  private getDropSection(pointer: Vector, branch: ConnectableEntity[]): Section | null {
     const { sectionMethods, stageManager } = this.project;
     const movedEntities = getMovedBranchEntities(branch);
     return (
       sectionMethods
-        .getSectionsByInnerLocation(ghostCenter, movedEntities)
+        .getSectionsByInnerLocation(pointer, movedEntities)
         .find(
           (section) =>
             this.canEnterSection(section, movedEntities) &&
@@ -550,6 +540,9 @@ export class MindMapDrag {
     const { sectionMethods, stageManager } = this.project;
     const movedEntities = getMovedBranchEntities(this.roots);
     for (const hit of sectionMethods.getSectionsByInnerLocation(world, movedEntities)) {
+      if (hit.locked || hit.nearestLockedAncestorSection !== null) {
+        return null;
+      }
       let candidate: Section | null = hit;
       while (candidate) {
         const isBigTitle = sectionMethods.isSectionBigTitleActive?.(candidate) ?? false;
@@ -577,8 +570,6 @@ export class MindMapDrag {
   public update(world: Vector) {
     this.attachment = undefined;
     const offset = world.subtract(this.startWorld);
-    const rect = this.startRectangles.get(this.node)!;
-    const ghost = new Rectangle(rect.location.add(offset), rect.size);
     const preview: MindMapDragPreview = {
       offset,
       ghosts: this.roots.map((node) => {
@@ -616,16 +607,23 @@ export class MindMapDrag {
       return allowed;
     };
     const tolerance = 24 / this.project.camera.currentScale;
+    const pointerInLockedSection = this.project.sectionMethods
+      .getSectionsByInnerLocation(world, getMovedBranchEntities(this.roots))
+      .some((sec) => sec.locked || sec.nearestLockedAncestorSection !== null);
     const activeSection = this.getActiveContainerSection(world);
     const draggedFromInsideActiveSection =
       activeSection !== null && this.roots.some((root) => isEntityInSection(root, activeSection));
     const isTargetAllowedInActiveSection = (entity: ConnectableEntity, allowContainerShell = false) => {
-      if (!activeSection) return true;
       if (entity === activeSection) return allowContainerShell && !draggedFromInsideActiveSection;
-      return isEntityInSection(entity, activeSection);
+      return entity.parentSection === activeSection;
     };
     let direct:
-      | (MindMapContact & { priority: number; distance: number; crossDistance: number; isBody: boolean })
+      | (MindMapContact & {
+          priority: number;
+          distance: number;
+          crossDistance: number;
+          isBody: boolean;
+        })
       | undefined;
     let nearby: { contact: MindMapContact; distance: number; crossDistance: number } | undefined;
     const visible = new Map<ConnectableEntity, Rectangle>();
@@ -649,24 +647,15 @@ export class MindMapDrag {
         continue;
       }
       const isSection = node instanceof Section;
-      const isNodeLikeSection =
-        isSection && (node.isCollapsed || (this.project.sectionMethods?.isSectionBigTitleActive?.(node) ?? false));
-      const isExpandedSection = isSection && !isNodeLikeSection;
       const allowedSides = getAllowedSides(node);
-      const rawBody =
-        !isExpandedSection || isExpandedSectionShell(targetRect, world, tolerance)
-          ? getBodyContact(ghost, targetRect, world, offset)
-          : undefined;
-      const edge =
-        !isExpandedSection || !targetRect.isPointIn(ghost.center)
-          ? getMindMapContact(ghost, targetRect, tolerance, allowedSides)
-          : undefined;
+      const rawBody = isSection && pointerInLockedSection ? undefined : getBodyContact(world, targetRect, offset);
+      const edge = getMindMapContact(world, targetRect, tolerance, allowedSides);
       const resolvedSide = edge?.side ?? rawBody?.side;
       const body =
         rawBody && resolvedSide && allowedSides.has(resolvedSide) ? { ...rawBody, side: resolvedSide } : undefined;
       const contact = body ?? edge;
       if (contact) {
-        const priority = isExpandedSection ? 2 : body ? 0 : 1;
+        const priority = node === activeSection ? 2 : body ? 0 : 1;
         const depth = node.sectionDepth ?? 0;
         const directDepth = direct ? (direct.node.sectionDepth ?? 0) : 0;
         if (
@@ -687,7 +676,7 @@ export class MindMapDrag {
           const rect = visible.get(child);
           return rect ? [rect] : [];
         });
-        const hit = getInsertionDistance(ghost, targetRect, children, side, tolerance);
+        const hit = getInsertionDistance(world, targetRect, children, side, tolerance);
         if (
           hit &&
           (!nearby ||
@@ -698,17 +687,26 @@ export class MindMapDrag {
         }
       }
     }
-    // A ghost in the gap between siblings may touch their perpendicular edges without targeting either sibling.
+    // A pointer in the gap between siblings may touch their perpendicular edges without targeting either sibling.
     const gapBetweenChildren =
       direct &&
       !direct.isBody &&
       nearby &&
       isHorizontal(direct.side) !== isHorizontal(nearby.contact.side) &&
       this.getSideChildren(edgesByParent.get(nearby.contact.node), nearby.contact.side).includes(direct.node);
-    if (direct && !gapBetweenChildren) preview.contact = { node: direct.node, side: direct.side };
-    else if (nearby) preview.contact = nearby.contact;
+    const innerCorridorBeatsContainer =
+      direct &&
+      activeSection !== null &&
+      direct.node === activeSection &&
+      nearby &&
+      isEntityInSection(nearby.contact.node, activeSection);
+    if (direct && !gapBetweenChildren && !innerCorridorBeatsContainer) {
+      preview.contact = { node: direct.node, side: direct.side };
+    } else if (nearby) {
+      preview.contact = nearby.contact;
+    }
     if (preview.contact) {
-      this.attachment = this.getAttachment(preview.contact, ghost.center, edgesByParent.get(preview.contact.node));
+      this.attachment = this.getAttachment(preview.contact, world, edgesByParent.get(preview.contact.node));
       preview.landing = this.getLandingPreview(this.attachment, visible);
     }
     return preview;
@@ -785,8 +783,7 @@ export class MindMapDrag {
     if (!isMovableBranch(branch)) return;
     if (!attachment) {
       if (offset.isZero()) return;
-      const ghostCenter = this.node.collisionBox.getRectangle().center.add(offset);
-      const targetSection = this.getDropSection(ghostCenter, branch);
+      const targetSection = this.getDropSection(world, branch);
       const oldParentSections = new Set<Section>();
       const prevCenters = new Map<string, Vector>();
       for (const root of this.roots) {
