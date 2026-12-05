@@ -320,6 +320,7 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
       this.rectangle.location.clone(),
       new Vector(this.rectangle.size.x, newTextSize.y + this.getPadding() * 2),
     );
+    this.project?.stageManager?.updateSpatialIndex?.(this);
     this.updateFatherSectionByMove();
   }
   /**

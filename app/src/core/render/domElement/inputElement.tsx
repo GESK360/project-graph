@@ -430,8 +430,9 @@ export class InputElement {
           textareaElement.selectionStart = start + 1;
           textareaElement.selectionEnd = start + 1;
           // 调整
-          adjustSize(); // 调整textarea
+          this.project.controller.resetCountdownTimer();
           onChange(textareaElement.value, textareaElement); // 调整canvas渲染上去的框大小
+          adjustSize(); // 调整textarea
         };
 
         const exitEditMode = () => {

@@ -37,6 +37,7 @@ vi.mock("@/core/service/Settings", () => ({
     mouseLeftMode: "selectAndMove",
     persistentDragToConnectMindMap: false,
     persistentDragToConnectMindMapAligned: false,
+    textNodeAutoFormatTreeWhenInput: true,
   },
 }));
 vi.mock("@/core/service/controlService/shortcutKeysEngine/KeyBindsUI", () => ({
@@ -69,6 +70,7 @@ vi.mock("@/core/render/canvas2d/renderer", () => ({ Renderer: { FONT_SIZE: 32, N
 vi.mock("@/utils/font", () => ({
   getMultiLineTextSize: () => Vector.getZero(),
   getTextSize: () => new Vector(20, 20),
+  resolveFontFamily: () => "sans-serif",
 }));
 
 function setup() {
@@ -657,6 +659,7 @@ describe("mind-map drag", () => {
 
         const parentRects = [firstParent, secondParent].map((item) => item.collisionBox.getRectangle());
         const childBeforeEdit = firstChild.collisionBox.getRectangle();
+        const inputEl = { style: {} as CSSStyleDeclaration } as HTMLInputElement;
         let submit!: (text: string) => void;
         Object.assign(project, {
           camera: { currentScale: 1, stopImmediately: vi.fn() },
@@ -670,8 +673,14 @@ describe("mind-map drag", () => {
             input: (_location: Vector, _text: string, onChange: (text: string, element: HTMLInputElement) => void) =>
               new Promise<string>((resolve) => {
                 submit = (text) => {
-                  onChange(text, { style: {} } as HTMLInputElement);
-                  expect(firstChild.collisionBox.getRectangle()).toEqual(childBeforeEdit);
+                  onChange(text, inputEl);
+                  expect(firstChild.collisionBox.getRectangle()).not.toEqual(childBeforeEdit);
+                  expect(firstChild.collisionBox.getRectangle().left - group!.rectangle.right).toBeGreaterThanOrEqual(
+                    150,
+                  );
+                  expect(inputEl.style.left).toBeDefined();
+                  expect(inputEl.style.top).toBeDefined();
+                  expect(inputEl.style.width).toBeDefined();
                   resolve(text);
                 };
               }),
@@ -2525,6 +2534,251 @@ describe("persistent drag mode collapse and expand reflow", () => {
         tallChild.collisionBox.getRectangle().bottom + 20,
       );
     } finally {
+      Settings.persistentDragToConnectMindMap = false;
+    }
+  });
+});
+
+describe("section drag-connect outer tree reflow", () => {
+  function setupStageWithSections() {
+    const stage: object[] = [];
+    const nodes: ConnectableEntity[] = [];
+    const recordStep = vi.fn();
+    const color = { clone: () => color };
+    const project = {
+      stage,
+      sectionMoveDepth: 0,
+      camera: { currentScale: 1 },
+      controller: {
+        camera: {},
+        pressingKeySet: new Set<string>(),
+        rectangleSelect: {},
+        cutting: {},
+        setCursorName: vi.fn(),
+        isMouseDown: [false, false, false],
+      },
+      renderer: {
+        transformWorld2View: (p: Vector) => p,
+        transformView2World: (p: Vector) => p,
+      },
+      effects: { addMoveShadow: vi.fn(), addEffect: vi.fn() },
+      historyManager: { recordStep },
+      stageUtils: { replaceAutoNameTemplate: () => "Section_0" },
+      stageStyleManager: { currentStyle: { effects: { successShadow: color }, StageObjectBorder: color } },
+      edgeRenderer: { getConnectedEffects: () => [] },
+    } as unknown as Project;
+
+    const stageManager = new StageManager(project);
+    Object.assign(project, {
+      stageManager,
+      graphMethods: new GraphMethods(project),
+      autoLayoutFastTree: new AutoLayoutFastTree(project),
+      entityMoveManager: new EntityMoveManager(project),
+      sectionMethods: new SectionMethods(project),
+      sectionInOutManager: new SectionInOutManager(project),
+      sectionPackManager: new SectionPackManager(project),
+      nodeConnector: {
+        connectConnectableEntity: (
+          source: ConnectableEntity,
+          target: ConnectableEntity,
+          _text: string,
+          targetRate: [number, number],
+          sourceRate: [number, number],
+        ) => {
+          stageManager.add(
+            new LineEdge(project, {
+              associationList: [source, target],
+              sourceRectangleRate: new Vector(...sourceRate),
+              targetRectangleRate: new Vector(...targetRate),
+            }),
+          );
+        },
+      },
+    });
+
+    const node = (x: number, y: number, size = new Vector(60, 40)) => {
+      const rect = new Rectangle(new Vector(x, y), size);
+      const collisionBox = new CollisionBox([rect]);
+      const entity = Object.assign(Object.create(ConnectableEntity.prototype), {
+        uuid: `sec-reflow-node-${nodes.length}`,
+        collisionBox,
+        move: (offset: Vector) => {
+          rect.location = rect.location.add(offset);
+        },
+        moveTo: (location: Vector) => {
+          rect.location = location.clone();
+        },
+        parentSection: null,
+        sectionDepth: 0,
+        isHiddenBySectionCollapse: false,
+        isSelected: false,
+        unknown: false,
+      }) as ConnectableEntity;
+      nodes.push(entity);
+      stageManager.add(entity);
+      return entity;
+    };
+
+    const section = (...children: ConnectableEntity[]) => {
+      const group = new Section(project, { text: "Group", children });
+      stageManager.add(group);
+      return group;
+    };
+
+    const connectRight = (source: ConnectableEntity, target: ConnectableEntity) => {
+      const edge = new LineEdge(project, {
+        associationList: [source, target],
+        sourceRectangleRate: mindMapPorts.right.source.clone(),
+        targetRectangleRate: mindMapPorts.right.target.clone(),
+      });
+      stageManager.add(edge);
+      return edge;
+    };
+
+    return { project, stageManager, node, section, connectRight };
+  }
+
+  function expectNoOverlap(items: ConnectableEntity[]) {
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        expect(items[i].collisionBox.getRectangle().isCollideWith(items[j].collisionBox.getRectangle())).toBe(false);
+      }
+    }
+  }
+
+  it.each(["preserve", "align"] as const)(
+    "reflows the outer tree when drag-connecting two nodes inside a Section (%s mode)",
+    (mode) => {
+      const { project, node, section, connectRight } = setupStageWithSections();
+      const outerRoot = node(0, 0, new Vector(80, 40));
+      const outerSib1 = node(200, -140, new Vector(60, 40));
+      const innerA = node(200, 0, new Vector(80, 40));
+      const innerB = node(200, 80, new Vector(100, 40));
+      const group = section(innerA, innerB);
+      const outerChild = node(500, 0, new Vector(60, 40));
+      const outerSib2 = node(200, 240, new Vector(60, 40));
+
+      connectRight(outerRoot, outerSib1);
+      connectRight(outerRoot, group);
+      connectRight(group, outerChild);
+      connectRight(outerRoot, outerSib2);
+
+      Settings.persistentDragToConnectMindMap = mode === "preserve";
+      Settings.persistentDragToConnectMindMapAligned = mode === "align";
+      try {
+        reflowMindMapTreesForEntities(project, [outerRoot]);
+        const groupBefore = group.rectangle.clone();
+        const outerChildBefore = outerChild.collisionBox.getRectangle();
+
+        const start = innerB.collisionBox.getRectangle().center;
+        const release = innerA.collisionBox.getRectangle().rightCenter.add(new Vector(10, 0));
+        const drag = new MindMapDrag(project, innerB, start, mode);
+        drag.update(release);
+        expect(drag.preview?.contact).toEqual({ node: innerA, side: "right" });
+        drag.drop(release);
+
+        expect(innerB.parentSection).toBe(group);
+        expect(group.rectangle.width).toBeGreaterThan(groupBefore.width);
+        const outerChildAfter = outerChild.collisionBox.getRectangle();
+        const sib1After = outerSib1.collisionBox.getRectangle();
+        const sib2After = outerSib2.collisionBox.getRectangle();
+        expect(outerChildAfter.left).toBeGreaterThan(outerChildBefore.left);
+        expect(outerChildAfter.left - group.rectangle.right).toBeGreaterThanOrEqual(150);
+        expect(sib1After.bottom).toBeLessThanOrEqual(group.rectangle.top - 20);
+        expect(sib2After.top).toBeGreaterThanOrEqual(group.rectangle.bottom + 20);
+        expectNoOverlap([outerRoot, outerSib1, group, outerChild, outerSib2]);
+      } finally {
+        Settings.persistentDragToConnectMindMap = false;
+        Settings.persistentDragToConnectMindMapAligned = false;
+      }
+    },
+  );
+
+  it("reflows both source and target Section outer trees when drag-connecting across Sections", () => {
+    const { project, node, section, connectRight } = setupStageWithSections();
+    const rootA = node(0, 0, new Vector(80, 40));
+    const stayA = node(200, 0, new Vector(60, 40));
+    const movingNode = node(400, 0, new Vector(180, 40));
+    const groupA = section(stayA, movingNode);
+    const outChildA = node(760, 0, new Vector(60, 40));
+    connectRight(rootA, groupA);
+    connectRight(groupA, outChildA);
+
+    const rootB = node(0, 500, new Vector(80, 40));
+    const targetB = node(200, 500, new Vector(80, 40));
+    const groupB = section(targetB);
+    const outChildB = node(500, 500, new Vector(60, 40));
+    connectRight(rootB, groupB);
+    connectRight(groupB, outChildB);
+
+    Settings.persistentDragToConnectMindMap = true;
+    try {
+      reflowMindMapTreesForEntities(project, [rootA, rootB]);
+      const groupABefore = groupA.rectangle.clone();
+      const groupBBefore = groupB.rectangle.clone();
+      const outChildABefore = outChildA.collisionBox.getRectangle();
+      const outChildBBefore = outChildB.collisionBox.getRectangle();
+
+      const start = movingNode.collisionBox.getRectangle().center;
+      const release = targetB.collisionBox.getRectangle().rightCenter.add(new Vector(10, 0));
+      const drag = new MindMapDrag(project, movingNode, start, "preserve");
+      drag.update(release);
+      expect(drag.preview?.contact).toEqual({ node: targetB, side: "right" });
+      drag.drop(release);
+
+      expect(movingNode.parentSection).toBe(groupB);
+      expect(groupA.rectangle.width).toBeLessThan(groupABefore.width);
+      expect(groupB.rectangle.width).toBeGreaterThan(groupBBefore.width);
+      expect(outChildA.collisionBox.getRectangle().left).toBeLessThan(outChildABefore.left);
+      expect(outChildB.collisionBox.getRectangle().left).toBeGreaterThan(outChildBBefore.left);
+      expect(outChildB.collisionBox.getRectangle().left - groupB.rectangle.right).toBeGreaterThanOrEqual(150);
+      expectNoOverlap([rootA, groupA, outChildA]);
+      expectNoOverlap([rootB, groupB, outChildB]);
+    } finally {
+      Settings.persistentDragToConnectMindMap = false;
+    }
+  });
+
+  it("reflows the outer tree after right-click drag-connecting two nodes inside a Section", () => {
+    const { project, node, section, connectRight } = setupStageWithSections();
+    const outerRoot = node(0, 0, new Vector(80, 40));
+    const outerSib1 = node(200, -140, new Vector(60, 40));
+    const innerA = node(200, 0, new Vector(80, 40));
+    const innerB = node(280, 30, new Vector(100, 40));
+    const group = section(innerA, innerB);
+    const outerChild = node(600, 0, new Vector(60, 40));
+    const outerSib2 = node(200, 240, new Vector(60, 40));
+
+    connectRight(outerRoot, outerSib1);
+    connectRight(outerRoot, group);
+    connectRight(group, outerChild);
+    connectRight(outerRoot, outerSib2);
+
+    Settings.persistentDragToConnectMindMap = true;
+    vi.stubGlobal("window", new EventTarget());
+    const conn = new ControllerNodeConnectionClass(project);
+    try {
+      reflowMindMapTreesForEntities(project, [outerRoot]);
+      const groupBefore = group.rectangle.clone();
+      const outerChildBefore = outerChild.collisionBox.getRectangle();
+
+      const fromPt = innerA.collisionBox.getRectangle().center;
+      const toPt = innerB.collisionBox.getRectangle().center;
+      conn.mousedown({ button: 2, clientX: fromPt.x, clientY: fromPt.y } as MouseEvent);
+      conn.mouseup({ button: 2, clientX: toPt.x, clientY: toPt.y } as MouseEvent);
+
+      expect(innerA.parentSection).toBe(group);
+      expect(innerB.parentSection).toBe(group);
+      expect(group.rectangle.width).toBeGreaterThan(groupBefore.width);
+      const outerChildAfter = outerChild.collisionBox.getRectangle();
+      expect(outerChildAfter.left).toBeGreaterThan(outerChildBefore.left);
+      expect(outerChildAfter.left - group.rectangle.right).toBeGreaterThanOrEqual(150);
+      expect(outerSib1.collisionBox.getRectangle().bottom).toBeLessThanOrEqual(group.rectangle.top - 20);
+      expect(outerSib2.collisionBox.getRectangle().top).toBeGreaterThanOrEqual(group.rectangle.bottom + 20);
+      expectNoOverlap([outerRoot, outerSib1, group, outerChild, outerSib2]);
+    } finally {
+      conn.dispose();
+      vi.unstubAllGlobals();
       Settings.persistentDragToConnectMindMap = false;
     }
   });

@@ -219,12 +219,71 @@ export function reflowMindMapTree(project: Project, node: ConnectableEntity, pre
   }
 }
 
-export function reflowMindMapTreesForEntities(
+export function collectTreeCenters(
   project: Project,
   entities: Iterable<Entity | null | undefined>,
-  previousCenters?: Map<string, Vector>,
-) {
-  if (!isPersistentMindMapDragEnabled()) return;
+): Map<string, Vector> {
+  const centers = new Map<string, Vector>();
+  const seeds = new Set<ConnectableEntity>();
+
+  const recordCenter = (entity: Entity) => {
+    if (!centers.has(entity.uuid)) {
+      centers.set(entity.uuid, entity.collisionBox.getRectangle().center);
+    }
+  };
+
+  for (const entity of entities) {
+    if (!entity) continue;
+    const live = project.stageManager.getConnectableEntityByUUID?.(entity.uuid) ?? entity;
+    recordCenter(live);
+    if (live instanceof ConnectableEntity) {
+      seeds.add(live);
+    }
+    for (let sec = live.parentSection; sec; sec = sec.parentSection) {
+      const liveSec = project.stageManager.getConnectableEntityByUUID?.(sec.uuid) ?? sec;
+      recordCenter(liveSec);
+      if (liveSec instanceof ConnectableEntity) {
+        seeds.add(liveSec);
+      }
+    }
+  }
+
+  const visitedTrees = new Set<ConnectableEntity>();
+  for (const seed of seeds) {
+    const [root] = project.graphMethods.getRoots(seed, true);
+    const treeKey = root ?? seed;
+    if (!visitedTrees.has(treeKey)) {
+      visitedTrees.add(treeKey);
+      for (const member of project.graphMethods.getSuccessorSet(treeKey, true, true)) {
+        recordCenter(member);
+      }
+    }
+    if (seed instanceof Section && !visitedTrees.has(seed)) {
+      visitedTrees.add(seed);
+      for (const member of project.graphMethods.getSuccessorSet(seed, true, true)) {
+        recordCenter(member);
+      }
+    }
+  }
+
+  return centers;
+}
+
+function getSectionDepth(entity: Entity): number {
+  let depth = 0;
+  for (let current = entity.parentSection; current; current = current.parentSection) {
+    depth++;
+  }
+  return depth;
+}
+
+export function reflowTreesForEntities(
+  project: Project,
+  entities: Iterable<Entity | null | undefined>,
+  previousCenters?: ReadonlyMap<string, Vector>,
+  options?: { anchorUnanchoredEdges?: boolean },
+): boolean {
+  const anchorUnanchoredEdges = options?.anchorUnanchoredEdges ?? true;
   const candidates = new Set<ConnectableEntity>();
   for (const entity of entities) {
     if (!entity) continue;
@@ -239,9 +298,9 @@ export function reflowMindMapTreesForEntities(
       }
     }
   }
-  if (candidates.size === 0) return;
+  if (candidates.size === 0) return false;
 
-  const orderedCandidates = [...candidates].sort((a, b) => (b.sectionDepth ?? 0) - (a.sectionDepth ?? 0));
+  const orderedCandidates = [...candidates].sort((a, b) => getSectionDepth(b) - getSectionDepth(a));
   for (const candidate of orderedCandidates) {
     if (candidate instanceof Section) {
       candidate.adjustLocationAndSize();
@@ -256,14 +315,24 @@ export function reflowMindMapTreesForEntities(
     const [root] = project.graphMethods.getRoots(candidate, true);
     const treeKey = root ?? candidate;
     if (reflowedRoots.has(treeKey)) continue;
-    if (reflowBranch(project, treeKey, candidate, previousCenters)) {
+    if (reflowBranch(project, treeKey, candidate, previousCenters, false, anchorUnanchoredEdges)) {
       reflowedRoots.add(treeKey);
     } else if (candidate instanceof Section && !reflowedRoots.has(candidate)) {
-      if (reflowBranch(project, candidate, candidate, previousCenters, true)) {
+      if (reflowBranch(project, candidate, candidate, previousCenters, true, anchorUnanchoredEdges)) {
         reflowedRoots.add(candidate);
       }
     }
   }
+  return reflowedRoots.size > 0;
+}
+
+export function reflowMindMapTreesForEntities(
+  project: Project,
+  entities: Iterable<Entity | null | undefined>,
+  previousCenters?: ReadonlyMap<string, Vector>,
+) {
+  if (!isPersistentMindMapDragEnabled()) return;
+  reflowTreesForEntities(project, entities, previousCenters, { anchorUnanchoredEdges: true });
 }
 
 function reflowBranch(
@@ -272,6 +341,7 @@ function reflowBranch(
   node: ConnectableEntity,
   previousCenters: ReadonlyMap<string, Vector> | undefined,
   allowExternalParents = false,
+  anchorUnanchoredEdges = true,
 ): boolean {
   const { graphMethods, autoLayoutFastTree, stageManager } = project;
   const tree = graphMethods.getSuccessorSet(root, true, true);
@@ -294,18 +364,23 @@ function reflowBranch(
     if (edge.isUnknownDirection()) unanchored.push(edge);
   }
 
-  const centerOf = (member: ConnectableEntity) =>
-    previousCenters?.get(member.uuid) ?? member.collisionBox.getRectangle().center;
-  // Resolve center-to-center edges once so densely spaced siblings keep their sides on later edits.
-  for (const edge of unanchored) {
-    const { source, target } = mindMapPorts[getMindMapSide(centerOf(edge.target).subtract(centerOf(edge.source)))];
-    edge.sourceRectangleRate = source.clone();
-    edge.targetRectangleRate = target.clone();
+  if (anchorUnanchoredEdges) {
+    const centerOf = (member: ConnectableEntity) =>
+      previousCenters?.get(member.uuid) ?? member.collisionBox.getRectangle().center;
+    // Resolve center-to-center edges once so densely spaced siblings keep their sides on later edits.
+    for (const edge of unanchored) {
+      const { source, target } = mindMapPorts[getMindMapSide(centerOf(edge.target).subtract(centerOf(edge.source)))];
+      edge.sourceRectangleRate = source.clone();
+      edge.targetRectangleRate = target.clone();
+    }
   }
   moveWithoutSectionReflow(project, () =>
     autoLayoutFastTree.autoLayoutFastTreeMode(root, undefined, undefined, previousCenters),
   );
-  if (unanchored.length || tree.some((member) => member instanceof Section || member.parentSection)) {
+  if (
+    (anchorUnanchoredEdges && unanchored.length > 0) ||
+    tree.some((member) => member instanceof Section || member.parentSection)
+  ) {
     stageManager.updateReferences();
   }
   return true;
@@ -786,27 +861,27 @@ export class MindMapDrag {
     if (this.roots.some((root) => !stageManager.isEntityExists(root.uuid))) return;
     const branch = [...new Set(this.roots.flatMap((root) => graphMethods.getSuccessorSet(root, true, true)))];
     if (!isMovableBranch(branch)) return;
+    const collectChangedContainers = (section: Section | null) => {
+      const changed = new Set<Section>();
+      const branchNodes = new Set(branch);
+      for (const member of branch) {
+        if (member.parentSection && !branchNodes.has(member.parentSection)) {
+          changed.add(member.parentSection);
+        }
+      }
+      if (section) changed.add(section);
+      return changed;
+    };
     if (!attachment) {
       if (offset.isZero()) return;
       const targetSection = this.getDropSection(world, branch);
-      const oldParentSections = new Set<Section>();
-      const prevCenters = new Map<string, Vector>();
-      for (const root of this.roots) {
-        if (root.parentSection && root.parentSection !== targetSection) {
-          oldParentSections.add(root.parentSection);
-          prevCenters.set(root.parentSection.uuid, root.parentSection.collisionBox.getRectangle().center);
-        }
-      }
-      if (targetSection) {
-        prevCenters.set(targetSection.uuid, targetSection.collisionBox.getRectangle().center);
-      }
+      const changedContainers = collectChangedContainers(targetSection);
+      const prevCenters = changedContainers.size > 0 ? collectTreeCenters(this.project, changedContainers) : undefined;
       const refreshSections = targetSection || branch.some((node) => node instanceof Section || node.parentSection);
       moveWithoutSectionReflow(this.project, () => entityMoveManager.moveWithChildrenOf(this.roots, offset, true));
       if (targetSection || this.roots.some((root) => root.parentSection)) this.setBranchSection(branch, targetSection);
       if (refreshSections) stageManager.updateReferences();
-      const changedContainers: Section[] = [...oldParentSections];
-      if (targetSection) changedContainers.push(targetSection);
-      if (changedContainers.length > 0) {
+      if (changedContainers.size > 0) {
         reflowMindMapTreesForEntities(this.project, changedContainers, prevCenters);
       }
       historyManager.recordStep();
@@ -826,8 +901,13 @@ export class MindMapDrag {
       )
     )
       return;
+    const changedContainers = collectChangedContainers(targetSection);
+    const prevCenters = changedContainers.size > 0 ? collectTreeCenters(this.project, changedContainers) : undefined;
     this.attach(attachment);
     stageManager.updateReferences();
+    if (changedContainers.size > 0) {
+      reflowTreesForEntities(this.project, changedContainers, prevCenters, { anchorUnanchoredEdges: true });
+    }
     historyManager.recordStep();
   }
 

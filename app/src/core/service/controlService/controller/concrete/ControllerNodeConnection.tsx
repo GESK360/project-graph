@@ -18,6 +18,7 @@ import { ProgressNumber, Vector } from "@graphif/data-structures";
 import { Line } from "@graphif/shapes";
 import {
   alignMindMapSubtreeEdges,
+  collectTreeCenters,
   getMindMapSide,
   isPersistentMindMapDragEnabled,
   mindMapPorts,
@@ -460,13 +461,13 @@ export class ControllerNodeConnectionClass extends ControllerClass {
           ]
         : null;
       const ancestorSections: Section[] = [];
-      const prevSectionCenters = new Map<string, Vector>();
       if (alignedParent) {
         for (let sec = alignedParent.parentSection; sec; sec = sec.parentSection) {
           ancestorSections.push(sec);
-          prevSectionCenters.set(sec.uuid, sec.collisionBox.getRectangle().center);
         }
       }
+      const prevSectionCenters =
+        ancestorSections.length > 0 ? collectTreeCenters(this.project, ancestorSections) : undefined;
 
       this.project.controllerUtils.addTextNodeByLocation(releaseWorldLocation, true).then((uuid) => {
         const createdNode = this.project.stageManager.getTextNodeByUUID(uuid);
@@ -828,6 +829,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
       isPersistentMindMapDragEnabled() &&
       Settings.defaultEdgeLineType !== "dashed" &&
       !this.isExactPointConnectEntity(source);
+    const prevCenters = shouldAlignInDragMode ? collectTreeCenters(this.project, [source, ...targets]) : undefined;
     let reflowTarget: ConnectableEntity | null = null;
 
     for (const target of targets) {
@@ -863,7 +865,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
     }
 
     if (reflowTarget) {
-      reflowMindMapTree(this.project, reflowTarget);
+      reflowMindMapTreesForEntities(this.project, [source, ...targets], prevCenters);
     }
 
     this.project.historyManager.recordStep();
@@ -945,6 +947,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
 
     if (shouldAlignSingleTreeEdge) {
       const source = this.connectFromEntities[0];
+      const prevCenters = collectTreeCenters(this.project, [source, connectToEntity]);
       const side = this.resolveMindMapConnectSide(source, connectToEntity, sourceDirection, targetDirection);
       const ports = mindMapPorts[side];
       sourceRectRate = [ports.source.x, ports.source.y];
@@ -956,7 +959,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
       ) {
         alignMindMapSubtreeEdges(this.project, connectToEntity, side);
       }
-      reflowMindMapTree(this.project, connectToEntity);
+      reflowMindMapTreesForEntities(this.project, [source, connectToEntity], prevCenters);
       this.project.historyManager.recordStep();
     } else {
       // 连线

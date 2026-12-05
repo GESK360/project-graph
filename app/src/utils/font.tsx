@@ -211,7 +211,6 @@ export function textToTextArray(
       const remainingText = remaining.join("");
       if (getTextSize(remainingText, fontSize, fontFamily, fontWeight).x <= limitWidth) {
         lines.push(remainingText);
-        start = characters.length;
         break;
       }
 
@@ -238,10 +237,8 @@ export function textToTextArray(
       isFirstWrappedLine = false;
     }
 
-    if (paragraphIndex < paragraphs.length - 1 && paragraph.length === 0) {
+    if (paragraph.length === 0) {
       lines.push("");
-    } else if (paragraphIndex < paragraphs.length - 1 && start === 0) {
-      lines.push(paragraph);
     }
   }
 

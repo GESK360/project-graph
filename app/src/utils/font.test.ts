@@ -6,10 +6,17 @@ vi.mock("@/core/service/ProjectToolSettingsSchema", () => ({
   MAC_DEFAULT_FONT_FAMILY: "sans-serif",
 }));
 vi.hoisted(() => {
-  vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      getContext: () => ({
+        font: "10px sans-serif",
+        measureText: (text: string) => ({ width: text.length * 50 }),
+      }),
+    }),
+  });
 });
 
-import { isBundledCanvasFont, resolveFont, setCanvasFont } from "./font";
+import { isBundledCanvasFont, resolveFont, setCanvasFont, textToTextArray } from "./font";
 
 function context() {
   let actual = "10px sans-serif";
@@ -78,4 +85,12 @@ it("keeps the configured system font on desktop instead of swapping in the MSDF 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe("textToTextArray", () => {
+  it("preserves empty string and trailing newline paragraphs", () => {
+    expect(textToTextArray("", 20, 100)).toEqual([""]);
+    expect(textToTextArray("a\n", 20, 100)).toEqual(["a", ""]);
+    expect(textToTextArray("a\n\nb", 20, 100)).toEqual(["a", "", "b"]);
+  });
 });

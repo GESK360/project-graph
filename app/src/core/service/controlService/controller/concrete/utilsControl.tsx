@@ -20,7 +20,8 @@ import { colorInvert, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 import { toast } from "sonner";
 import { prepareImageBlobForImport } from "@/core/service/dataManageService/imageUtils";
-import { isPersistentMindMapDragEnabled, reflowMindMapTreesForEntities } from "./MindMapDrag";
+import { resolveFontFamily } from "@/utils/font";
+import { collectTreeCenters, isPersistentMindMapDragEnabled, reflowTreesForEntities } from "./MindMapDrag";
 import {
   autoChangeTextNodeToLatexNode,
   autoChangeTextNodeToReferenceBlock,
@@ -37,6 +38,10 @@ export class ControllerUtils {
   private readonly autoComplete: AutoCompleteManager;
   constructor(private readonly project: Project) {
     this.autoComplete = new AutoCompleteManager(project);
+  }
+
+  private shouldAutoFormatTreeWhileEditing(): boolean {
+    return Settings.textNodeAutoFormatTreeWhenInput || isPersistentMindMapDragEnabled();
   }
 
   private viewRectangleToClient(rectangle: Rectangle) {
@@ -59,11 +64,8 @@ export class ControllerUtils {
     this.project.entityMoveManager.stopImmediately();
     const rectWorld = clickedNode.collisionBox.getRectangle();
     const sizeBeforeEdit = rectWorld.size.clone();
-    const prevCenters = new Map<string, Vector>([[clickedNode.uuid, rectWorld.center]]);
     const fatherSectionsBefore = this.project.sectionMethods.getFatherSectionsList(clickedNode);
-    for (const sec of fatherSectionsBefore) {
-      prevCenters.set(sec.uuid, sec.collisionBox.getRectangle().center);
-    }
+    const prevCenters = collectTreeCenters(this.project, [clickedNode, ...fatherSectionsBefore]);
     const rectView = this.project.renderer.transformWorld2View(rectWorld);
     const rectClient = this.viewRectangleToClient(rectView);
     const clientScale = this.project.canvas.viewToClientScale();
@@ -94,20 +96,6 @@ export class ControllerUtils {
         ele.style.width = `${currentRectClient.width.toFixed(2)}px`;
       }
     };
-    const relayoutTreeWhileEditing = () => {
-      const rootNodes = this.project.graphMethods.getRoots(clickedNode, true);
-      if (rootNodes.length !== 1) {
-        return;
-      }
-      const rootNode = rootNodes[0];
-      const validationResult = this.project.graphMethods.validateTreeStructure(rootNode, true);
-      if (!validationResult.isValid) {
-        return;
-      }
-      this.project.autoLayoutFastTree.autoLayoutFastTreeMode(rootNode);
-      rootNode.isSelected = false;
-      clickedNode.isSelected = true;
-    };
     let lastAutoCompleteTabId: string;
     // 实时 LaTeX 预览管理器（输入 $...$ 时在节点上方显示）
     const latexPreview = new LatexPreviewManager();
@@ -122,11 +110,15 @@ export class ControllerUtils {
           }
           if (clickedNode.text !== text) {
             clickedNode.rename(text);
-            if (Settings.textNodeAutoFormatTreeWhenInput) {
-              relayoutTreeWhileEditing();
-            }
-            for (const section of this.project.sectionMethods.getFatherSectionsList(clickedNode)) {
-              section.adjustLocationAndSize();
+            const fatherSections = this.project.sectionMethods.getFatherSectionsList(clickedNode);
+            if (this.shouldAutoFormatTreeWhileEditing()) {
+              reflowTreesForEntities(this.project, [clickedNode, ...fatherSections], prevCenters, {
+                anchorUnanchoredEdges: isPersistentMindMapDragEnabled(),
+              });
+            } else {
+              for (const section of fatherSections) {
+                section.adjustLocationAndSize();
+              }
             }
           }
           syncTextareaPositionWithNode(ele);
@@ -162,8 +154,9 @@ export class ControllerUtils {
           resize: "none",
           boxSizing: "border-box",
           overflow: "hidden",
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-all",
+          whiteSpace: clickedNode.sizeAdjust === "manual" ? "pre-wrap" : "pre",
+          wordBreak: clickedNode.sizeAdjust === "manual" ? "break-all" : "normal",
+          lineHeight: "1.5",
           left: `${rectClient.left.toFixed(2)}px`,
           top: `${rectClient.top.toFixed(2)}px`,
           // ====
@@ -175,6 +168,8 @@ export class ControllerUtils {
           height: `${rectClient.height.toFixed(2)}px`,
           padding: `${clickedNode.getPadding() * this.project.camera.currentScale * clientScale.x}px`,
           fontSize: `${clickedNode.getFontSize() * this.project.camera.currentScale * clientScale.x}px`,
+          fontFamily: resolveFontFamily(clickedNode.fontFamily, clickedNode.fontWeight),
+          fontWeight: clickedNode.fontWeight || "normal",
           backgroundColor: "transparent",
           color: (clickedNode.color.a === 1
             ? colorInvert(clickedNode.color)
@@ -208,8 +203,10 @@ export class ControllerUtils {
         const sizeChanged =
           Math.abs(sizeAfterEdit.x - sizeBeforeEdit.x) > 0.5 || Math.abs(sizeAfterEdit.y - sizeBeforeEdit.y) > 0.5;
         if (clickedNode.text !== textBeforeEdit || sizeChanged) {
-          if (isPersistentMindMapDragEnabled()) {
-            reflowMindMapTreesForEntities(this.project, [clickedNode, ...fatherSections], prevCenters);
+          if (this.shouldAutoFormatTreeWhileEditing()) {
+            reflowTreesForEntities(this.project, [clickedNode, ...fatherSections], prevCenters, {
+              anchorUnanchoredEdges: isPersistentMindMapDragEnabled(),
+            });
           }
           if (clickedNode.text !== textBeforeEdit) {
             this.project.historyManager.recordStep();
@@ -221,8 +218,10 @@ export class ControllerUtils {
         await autoChangeTextNodeToLatexNode(this.project, clickedNode);
         const liveAfterConvert = this.project.stageManager.get(clickedNode.uuid);
         if (liveAfterConvert && liveAfterConvert !== clickedNode) {
-          if (isPersistentMindMapDragEnabled()) {
-            reflowMindMapTreesForEntities(this.project, [liveAfterConvert as Entity, ...fatherSections], prevCenters);
+          if (this.shouldAutoFormatTreeWhileEditing()) {
+            reflowTreesForEntities(this.project, [liveAfterConvert as Entity, ...fatherSections], prevCenters, {
+              anchorUnanchoredEdges: isPersistentMindMapDragEnabled(),
+            });
           }
           this.project.emit("document-commit");
         }
@@ -507,26 +506,46 @@ export class ControllerUtils {
     this.project.controller.isCameraLocked = true;
     this.project.camera.stopImmediately();
     const textBeforeEdit = section.text;
-    const prevCenters = new Map<string, Vector>([[section.uuid, section.rectangle.center]]);
     const ancestorsBefore: Section[] = [];
     for (let parent = section.parentSection; parent; parent = parent.parentSection) {
-      prevCenters.set(parent.uuid, parent.rectangle.center);
       ancestorsBefore.push(parent);
     }
+    const prevCenters = collectTreeCenters(this.project, [section, ...ancestorsBefore]);
     section.isEditingTitle = true;
-    const inputViewLocation = this.project.renderer
-      .transformWorld2View(section.rectangle.location)
-      .add(Vector.same(Renderer.NODE_PADDING).multiply(this.project.camera.currentScale));
     const clientScale = this.project.canvas.viewToClientScale();
+    const getInputClientLocation = () => {
+      const inputViewLocation = this.project.renderer
+        .transformWorld2View(section.rectangle.location)
+        .add(Vector.same(Renderer.NODE_PADDING).multiply(this.project.camera.currentScale));
+      return this.project.canvas.viewToClient(inputViewLocation);
+    };
     const titleWidth = () =>
       `${Math.max(1, section.rectangle.size.x - Renderer.NODE_PADDING * 2) * this.project.camera.currentScale * clientScale.x}px`;
+    const syncInputPositionWithSection = (element: HTMLInputElement) => {
+      const loc = getInputClientLocation();
+      element.style.left = `${loc.x.toFixed(2)}px`;
+      element.style.top = `${loc.y.toFixed(2)}px`;
+      element.style.width = titleWidth();
+    };
     return this.project.inputElement
       .input(
-        this.project.canvas.viewToClient(inputViewLocation),
+        getInputClientLocation(),
         section.text,
         (text, element) => {
-          section.rename(text);
-          element.style.width = titleWidth();
+          if (section.text !== text) {
+            section.rename(text);
+            const ancestors: Section[] = [];
+            for (let parent = section.parentSection; parent; parent = parent.parentSection) {
+              parent.adjustLocationAndSize();
+              ancestors.push(parent);
+            }
+            if (this.shouldAutoFormatTreeWhileEditing()) {
+              reflowTreesForEntities(this.project, [section, ...ancestors], prevCenters, {
+                anchorUnanchoredEdges: isPersistentMindMapDragEnabled(),
+              });
+            }
+          }
+          syncInputPositionWithSection(element);
         },
         {
           position: "fixed",
@@ -553,8 +572,10 @@ export class ControllerUtils {
             parent.adjustLocationAndSize();
           }
         }
-        if (isPersistentMindMapDragEnabled()) {
-          reflowMindMapTreesForEntities(this.project, [section, ...ancestorsBefore], prevCenters);
+        if (this.shouldAutoFormatTreeWhileEditing()) {
+          reflowTreesForEntities(this.project, [section, ...ancestorsBefore], prevCenters, {
+            anchorUnanchoredEdges: isPersistentMindMapDragEnabled(),
+          });
         }
         this.project.historyManager.recordStep();
       });

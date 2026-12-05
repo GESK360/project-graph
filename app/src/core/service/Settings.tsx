@@ -274,7 +274,7 @@ export const settingsSchema = z.object({
   autoLayoutWhenSectionCollapseToggle: z.boolean().default(false),
   enableTreeGenerateConnectByProbe: z.boolean().default(false),
   treeGenerateInheritParentColor: z.boolean().default(false),
-  textNodeAutoFormatTreeWhenInput: z.boolean().default(false),
+  textNodeAutoFormatTreeWhenInput: z.boolean().default(true),
   treeGenerateCameraBehavior: z
     .union([z.literal("none"), z.literal("moveToNewNode"), z.literal("resetToTree")])
     .default("none"),
