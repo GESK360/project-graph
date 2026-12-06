@@ -424,7 +424,12 @@ export class SectionMethods {
    * @complexity O(N)，N 为该 Section 子树内的后代 Section 总数
    */
   private getDeepestSectionsAtLocation(section: Section, location: Vector, excluded?: ReadonlySet<Entity>): Section[] {
-    if (excluded?.has(section) || section.isCollapsed || section.isHiddenBySectionCollapse) {
+    if (
+      excluded?.has(section) ||
+      section.isCollapsed ||
+      section.isHiddenBySectionCollapse ||
+      this.project.stageManager?.isHiddenByBranchCollapse?.(section)
+    ) {
       return [];
     }
     if (!section.collisionBox.getRectangle().isPointIn(location)) {

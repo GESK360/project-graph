@@ -56,4 +56,55 @@ describe("hover coalescing", () => {
     expect(interaction.hoverEdges).toEqual([edge]);
     expect(interaction.firstHoverEdge).toBe(edge);
   });
+
+  it("suppresses edge hover while nodeConnection is using", () => {
+    const edge = { collisionBox: { isContainsPoint: () => true } };
+    const nodeConnection = { isUsing: true };
+    const project = {
+      controller: { nodeConnection },
+      stageManager: {
+        isHiddenByBranchCollapse: () => false,
+        getEdges: () => [edge],
+        getAssociations: () => [],
+        getSections: () => [],
+        getConnectPoints: () => [],
+      },
+      sectionMethods: { isAssociationCoveredByBigTitleSection: () => false },
+    };
+    const interaction = new MouseInteraction(project as never);
+    interaction.updateByMouseMove(new Vector(10, 10));
+    expect(interaction.hoverEdges).toEqual([]);
+    expect(interaction.firstHoverEdge).toBeUndefined();
+
+    nodeConnection.isUsing = false;
+    interaction.updateByMouseMove(new Vector(10, 10));
+    expect(interaction.hoverEdges).toEqual([edge]);
+    expect(interaction.firstHoverEdge).toBe(edge);
+  });
+
+  it("ignores branch-collapsed sections and section/branch-collapsed connect points", () => {
+    const visibleSection = { isHiddenBySectionCollapse: false, collisionBox: { isContainsPoint: () => true } };
+    const branchCollapsedSection = { isHiddenBySectionCollapse: false, collisionBox: { isContainsPoint: () => true } };
+    const visiblePoint = { isHiddenBySectionCollapse: false, collisionBox: { isContainsPoint: () => true } };
+    const sectionCollapsedPoint = { isHiddenBySectionCollapse: true, collisionBox: { isContainsPoint: () => true } };
+    const branchCollapsedPoint = { isHiddenBySectionCollapse: false, collisionBox: { isContainsPoint: () => true } };
+    const hiddenByBranch = new Set<unknown>([branchCollapsedSection, branchCollapsedPoint]);
+    const project = {
+      stageManager: {
+        isHiddenByBranchCollapse: (obj: unknown) => hiddenByBranch.has(obj),
+        getEdges: () => [],
+        getAssociations: () => [],
+        getSections: () => [visibleSection, branchCollapsedSection],
+        getConnectPoints: () => [visiblePoint, sectionCollapsedPoint, branchCollapsedPoint],
+      },
+      sectionMethods: {
+        isAssociationCoveredByBigTitleSection: () => false,
+        isEntityCoveredByBigTitleSection: () => false,
+      },
+    };
+    const interaction = new MouseInteraction(project as never);
+    interaction.updateByMouseMove(new Vector(10, 10));
+    expect(interaction.hoverSections).toEqual([visibleSection]);
+    expect(interaction.hoverConnectPoints).toEqual([visiblePoint]);
+  });
 });

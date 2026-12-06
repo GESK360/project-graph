@@ -21,6 +21,7 @@ vi.mock("@/utils/font", () => ({
 }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 
+import { SectionMethods } from "./basicMethods/SectionMethods";
 import { StageManager } from "./StageManager";
 import { VerticalPolyEdgeRenderer } from "@/core/render/canvas2d/entityRenderer/edge/concrete/VerticalPolyEdgeRenderer";
 import { Settings } from "@/core/service/Settings";
@@ -673,5 +674,67 @@ describe("big-title section interaction isolation", () => {
     expect(outer.isSelected).toBe(true);
     expect(inner.isSelected).toBe(false);
     expect(child.isSelected).toBe(false);
+  });
+
+  it("skips branch-collapsed nodes and respects exclude predicate in findConnectableEntityByLocation and SectionMethods", () => {
+    const root = textNode("root", 0, 0);
+    const collapsedBranchNode = textNode("collapsed-branch", 400, 100);
+    const collapsedBranchSectionChild = textNode("collapsed-branch-sec-child", 410, 310);
+    const collapsedBranchSection = section("collapsed-branch-sec", [collapsedBranchSectionChild]);
+    Object.assign(collapsedBranchSection, {
+      _collisionBoxNormal: new CollisionBox([new Rectangle(new Vector(380, 280), new Vector(200, 150))]),
+    });
+    const foldEdge = lineEdge([root, collapsedBranchNode]);
+    foldEdge.isBranchCollapsed = true;
+    const sectionFoldEdge = lineEdge([root, collapsedBranchSection]);
+    sectionFoldEdge.isBranchCollapsed = true;
+
+    const innerSource = textNode("inner-source", 50, 50);
+    const innerSibling = textNode("inner-sibling", 160, 50);
+    const parentSection = section("parent-sec", [innerSource, innerSibling]);
+    const parentTitleBox = new CollisionBox([
+      ...new Rectangle(new Vector(20, 20), new Vector(280, 140)).getBoundingLines(),
+      new Rectangle(new Vector(20, 20), new Vector(280, 50)),
+    ]);
+    Object.assign(parentSection, {
+      _collisionBoxNormal: parentTitleBox,
+    });
+    const externalUnderTitle = textNode("external-under-title", 40, 25);
+
+    const project: Record<string, unknown> = {
+      stage: [
+        root,
+        collapsedBranchNode,
+        collapsedBranchSection,
+        collapsedBranchSectionChild,
+        foldEdge,
+        sectionFoldEdge,
+        externalUnderTitle,
+        parentSection,
+        innerSource,
+        innerSibling,
+      ],
+    };
+    const manager = new StageManager(project as never);
+    const sectionMethods = new SectionMethods(project as never);
+    Object.assign(project, { stageManager: manager, sectionMethods });
+    manager.updateReferences();
+
+    // 分支折叠隐藏的节点和隐藏分支节点后面重叠的可见节点均应正确过滤
+    expect(manager.findConnectableEntityByLocation(new Vector(420, 120))).toBeNull();
+    expect(manager.findConnectableEntityByLocation(new Vector(420, 330))).toBeNull();
+    expect(sectionMethods.getSectionsByInnerLocation(new Vector(420, 330))).toEqual([]);
+
+    // 排除祖先 Section 时，应穿透祖先标题栏命中其背后的外部节点，同时仍能命中框内子节点
+    const hitThroughAncestor = manager.findConnectableEntityByLocation(
+      new Vector(50, 35),
+      (entity) => entity === parentSection,
+    );
+    expect(hitThroughAncestor).toBe(externalUnderTitle);
+    const hitInnerSibling = manager.findConnectableEntityByLocation(
+      new Vector(180, 70),
+      (entity) => entity === parentSection,
+    );
+    expect(hitInnerSibling).toBe(innerSibling);
   });
 });

@@ -28,7 +28,10 @@ export class MouseInteraction {
   private _hoverMultiTargetEdges: MultiTargetUndirectedEdge[] = [];
 
   private isEdgeHoverSuppressed(): boolean {
-    return Boolean(this.project.controller?.entityClickSelectAndMove?.isMindMapDragging);
+    return Boolean(
+      this.project.controller?.entityClickSelectAndMove?.isMindMapDragging ||
+      this.project.controller?.nodeConnection?.isUsing,
+    );
   }
 
   get hoverEdges(): Edge[] {
@@ -118,7 +121,7 @@ export class MouseInteraction {
     const sections = this.project.stageManager.getSections();
 
     for (const section of sections) {
-      if (section.isHiddenBySectionCollapse) {
+      if (section.isHiddenBySectionCollapse || this.project.stageManager.isHiddenByBranchCollapse(section)) {
         continue;
       }
       if (this.project.sectionMethods.isEntityCoveredByBigTitleSection(section)) {
@@ -132,6 +135,9 @@ export class MouseInteraction {
     // 更新质点的状态
     this._hoverConnectPoints = [];
     for (const connectPoint of this.project.stageManager.getConnectPoints()) {
+      if (connectPoint.isHiddenBySectionCollapse || this.project.stageManager.isHiddenByBranchCollapse(connectPoint)) {
+        continue;
+      }
       if (this.project.sectionMethods.isEntityCoveredByBigTitleSection(connectPoint)) {
         continue;
       }

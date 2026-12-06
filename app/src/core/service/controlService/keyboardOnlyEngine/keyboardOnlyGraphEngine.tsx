@@ -215,12 +215,6 @@ export class KeyboardOnlyGraphEngine {
    * @returns
    */
   isTargetLocationHaveEntity(): boolean {
-    const entities = this.project.stageManager.getConnectableEntity();
-    for (const entity of entities) {
-      if (entity.collisionBox.isContainsPoint(this.virtualTargetLocation())) {
-        return true;
-      }
-    }
-    return false;
+    return this.project.stageManager.findConnectableEntityByLocation(this.virtualTargetLocation()) !== null;
   }
 }

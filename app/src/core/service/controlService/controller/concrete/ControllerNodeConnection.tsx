@@ -204,8 +204,8 @@ export class ControllerNodeConnectionClass extends ControllerClass {
       return;
     }
 
-    // 检查点击的实体是否是背景图片
-    if (clickedConnectableEntity instanceof ImageNode && (clickedConnectableEntity as ImageNode).isBackground) {
+    // 检查点击的实体是否是可见的有效目标（非背景图片/非隐藏）
+    if (!this.isConnectableTargetVisible(clickedConnectableEntity)) {
       return;
     }
 
@@ -226,7 +226,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
     // 右键点击了某个节点
     this.connectFromEntities = [];
     for (const node of this.project.stageManager.getConnectableEntity()) {
-      if (node.isSelected) {
+      if (node.isSelected && this.isConnectableTargetVisible(node)) {
         this.connectFromEntities.push(node);
       }
     }
@@ -247,17 +247,15 @@ export class ControllerNodeConnectionClass extends ControllerClass {
     if (this.connectFromEntities.includes(clickedConnectableEntity)) {
       this.selectedDragTargets = [];
       // 多重连接
-      for (const node of this.project.stageManager.getConnectableEntity()) {
-        if (node.isSelected) {
-          // 特效
-          this.project.effects.addEffect(
-            new RectangleNoteEffect(
-              new ProgressNumber(0, 15),
-              node.collisionBox.getRectangle().clone(),
-              this.project.stageStyleManager.currentStyle.effects.successShadow.clone(),
-            ),
-          );
-        }
+      for (const node of this.connectFromEntities) {
+        // 特效
+        this.project.effects.addEffect(
+          new RectangleNoteEffect(
+            new ProgressNumber(0, 15),
+            node.collisionBox.getRectangle().clone(),
+            this.project.stageStyleManager.currentStyle.effects.successShadow.clone(),
+          ),
+        );
       }
     } else {
       this.selectedDragTargets = this.connectFromEntities;
@@ -300,48 +298,43 @@ export class ControllerNodeConnectionClass extends ControllerClass {
 
   private mouseMove(event: MouseEvent) {
     const worldLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
+    let shouldUpdatePreview = false;
     // 添加轨迹
     if (
       this.mouseLocations.length === 0 ||
       this.mouseLocations[this.mouseLocations.length - 1].distance(worldLocation) > 5
     ) {
       this.mouseLocations.push(worldLocation.clone());
+      shouldUpdatePreview = true;
     }
-    // 连接线
-    let isFindConnectToNode = false;
-    for (const entity of this.project.stageManager.getConnectableEntity()) {
-      // 检查实体是否是背景图片
-      if (entity instanceof ImageNode && (entity as ImageNode).isBackground) {
-        continue;
+    // 连接线：复用层级与可见性一致的命中查找，跳过折叠/隐藏/大标题覆盖实体及祖先 Section
+    const prevTarget = this.connectToEntity;
+    const targetEntity = this.findConnectTargetEntity(worldLocation);
+    if (targetEntity) {
+      // 找到了连接的节点，吸附上去
+      this.connectToEntity = targetEntity;
+      this._hoverImageLocation = null;
+      if (targetEntity instanceof ImageNode || targetEntity.constructor.name === "ReferenceBlockNode") {
+        const rect = targetEntity.collisionBox.getRectangle();
+        const relativeX = (worldLocation.x - rect.location.x) / rect.size.x;
+        const relativeY = (worldLocation.y - rect.location.y) / rect.size.y;
+        this._hoverImageLocation = new Vector(relativeX, relativeY);
       }
-      // 从框内节点拖出连线时，不吸附到包含起点的祖先 Section 边框/标题栏
-      if (this.isAncestorSectionOfSources(entity)) {
-        continue;
+      if (!this.isMouseHoverOnTarget) {
+        SoundService.play.connectFindTarget();
       }
-      if (entity.collisionBox.isContainsPoint(worldLocation)) {
-        // 找到了连接的节点，吸附上去
-        this.connectToEntity = entity;
-        isFindConnectToNode = true;
-        this._hoverImageLocation = null;
-        if (entity instanceof ImageNode || entity.constructor.name === "ReferenceBlockNode") {
-          const rect = entity.collisionBox.getRectangle();
-          const relativeX = (worldLocation.x - rect.location.x) / rect.size.x;
-          const relativeY = (worldLocation.y - rect.location.y) / rect.size.y;
-          this._hoverImageLocation = new Vector(relativeX, relativeY);
-        }
-        if (!this.isMouseHoverOnTarget) {
-          SoundService.play.connectFindTarget();
-        }
-        this.isMouseHoverOnTarget = true;
-        break;
-      }
-    }
-    if (!isFindConnectToNode) {
+      this.isMouseHoverOnTarget = true;
+    } else {
       this.connectToEntity = null;
       this.isMouseHoverOnTarget = false;
       this._hoverImageLocation = null;
     }
-    this.updatePreviewDirections();
+    if (prevTarget !== this.connectToEntity) {
+      shouldUpdatePreview = true;
+    }
+    if (shouldUpdatePreview) {
+      this.updatePreviewDirections();
+    }
     // 由于连接线要被渲染器绘制，所以需要更新总控制里的lastMoveLocation
     this.project.controller.lastMoveLocation = worldLocation.clone();
   }
@@ -383,19 +376,35 @@ export class ControllerNodeConnectionClass extends ControllerClass {
     );
   }
 
+  private isConnectableTargetVisible(entity: ConnectableEntity): boolean {
+    if (entity instanceof ImageNode && entity.isBackground) {
+      return false;
+    }
+    if (entity.isHiddenBySectionCollapse) {
+      return false;
+    }
+    if (this.project.stageManager.isHiddenByBranchCollapse?.(entity)) {
+      return false;
+    }
+    if (this.project.sectionMethods?.isEntityCoveredByBigTitleSection?.(entity)) {
+      return false;
+    }
+    return true;
+  }
+
+  private findConnectTargetEntity(worldLocation: Vector): ConnectableEntity | null {
+    const target = this.project.stageManager.findConnectableEntityByLocation(worldLocation, (entity) =>
+      this.isAncestorSectionOfSources(entity),
+    );
+    if (!target || !this.isConnectableTargetVisible(target) || this.isAncestorSectionOfSources(target)) {
+      return null;
+    }
+    return target;
+  }
+
   private mouseUp(event: MouseEvent) {
     const releaseWorldLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
-    let releaseTargetEntity = this.project.stageManager.findConnectableEntityByLocation(releaseWorldLocation);
-    if (releaseTargetEntity && this.isAncestorSectionOfSources(releaseTargetEntity)) {
-      releaseTargetEntity = null;
-    }
-
-    // 检查释放的实体是否是背景图片
-    if (releaseTargetEntity instanceof ImageNode && (releaseTargetEntity as ImageNode).isBackground) {
-      this.clear();
-      this.project.controller.setCursorName(CursorNameEnum.Default);
-      return;
-    }
+    const releaseTargetEntity = this.findConnectTargetEntity(releaseWorldLocation);
 
     // 记录结束点在图片或引用块上的精确位置
     this._endImageLocation = null;
@@ -538,22 +547,28 @@ export class ControllerNodeConnectionClass extends ControllerClass {
   private getConnectDirectionByMouseTrack(
     targetEntity: ConnectableEntity | null = this.connectToEntity,
   ): [Direction | null, Direction | null] {
+    if (this.mouseLocations.length < 2) {
+      return [null, null];
+    }
     const lines = [];
     for (let i = 0; i < this.mouseLocations.length - 1; i++) {
       const start = this.mouseLocations[i];
       const end = this.mouseLocations[i + 1];
       lines.push(new Line(start, end));
     }
+    const fromRects = this.connectFromEntities.map((fromEntity) =>
+      fromEntity.collisionBox.getRectangle().expandFromCenter(fromEntity instanceof Section ? 15 : 0),
+    );
+    const toRect = targetEntity
+      ? targetEntity.collisionBox.getRectangle().expandFromCenter(targetEntity instanceof Section ? 15 : 0)
+      : null;
     // 根据折线段，判断，从选中的实体到目标实体经过的折线段与其交点位置
     let sourceDirection: Direction | null = null;
     let targetDirection: Direction | null = null;
 
     for (const line of lines) {
       // 寻找源头端点位置
-      for (const fromEntity of this.connectFromEntities) {
-        const fromRect = fromEntity.collisionBox
-          .getRectangle()
-          .expandFromCenter(fromEntity instanceof Section ? 15 : 0);
+      for (const fromRect of fromRects) {
         // 起点在矩形内、且线段与矩形边界有交点（即从内部穿出）
         if (fromRect.isPointIn(line.start) && fromRect.isCollideWithLine(line)) {
           // 找到了出去的一小段线段
@@ -587,10 +602,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
         }
       }
       // 寻找目标端点位置
-      if (targetEntity) {
-        const toRect = targetEntity.collisionBox
-          .getRectangle()
-          .expandFromCenter(targetEntity instanceof Section ? 15 : 0);
+      if (toRect) {
         // 起点不在矩形内、且线段与矩形边界有交点（即从外部穿入，包括终点刚好在边框上的情况）
         if (!toRect.isPointIn(line.start) && toRect.isCollideWithLine(line)) {
           // 找到了入来的一小段线段
@@ -657,16 +669,14 @@ export class ControllerNodeConnectionClass extends ControllerClass {
     }
 
     // 右键点击位置和抬起位置重叠，说明是右键单击事件，没有发生拖拽现象
-    const releaseTargetEntity = this.project.stageManager.findConnectableEntityByLocation(releaseWorldLocation);
+    const releaseTargetEntity = this.findConnectTargetEntity(releaseWorldLocation);
     if (!releaseTargetEntity) {
       return;
     }
 
-    // 检查目标实体是否是背景图片
-    if (releaseTargetEntity instanceof ImageNode && (releaseTargetEntity as ImageNode).isBackground) {
-      return;
-    }
-    const selectedEntities = this.project.stageManager.getConnectableEntity().filter((entity) => entity.isSelected);
+    const selectedEntities = this.project.stageManager
+      .getConnectableEntity()
+      .filter((entity) => entity.isSelected && this.isConnectableTargetVisible(entity));
     // 还要保证当前舞台有节点被选中
     // 连线
     const isArcEdge = Settings.rightClickConnectEdgeType === "arc";

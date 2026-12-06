@@ -1460,11 +1460,14 @@ export class StageManager {
     return null;
   }
 
-  findConnectableEntityByLocation(location: Vector): ConnectableEntity | null {
+  findConnectableEntityByLocation(
+    location: Vector,
+    exclude?: (entity: ConnectableEntity) => boolean,
+  ): ConnectableEntity | null {
     return this.findEntityInHierarchyByLocation(
       this.topLevelEntities,
       location,
-      (entity): entity is ConnectableEntity => entity instanceof ConnectableEntity,
+      (entity): entity is ConnectableEntity => entity instanceof ConnectableEntity && !exclude?.(entity),
       false,
       false,
     );
@@ -1573,7 +1576,7 @@ export class StageManager {
 
       if (entity instanceof Section) {
         if (entity.rectangle.isPointIn(location)) {
-          const isBigTitleActive = this.project.sectionMethods.isSectionBigTitleActive(entity);
+          const isBigTitleActive = this.project.sectionMethods?.isSectionBigTitleActive?.(entity) ?? false;
           if (isBigTitleActive && accept(entity)) {
             return entity;
           }
