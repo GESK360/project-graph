@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod device;
 pub mod fs;
 #[cfg(target_os = "macos")]

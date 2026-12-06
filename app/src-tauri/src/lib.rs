@@ -93,6 +93,7 @@ pub fn run() {
         .manage(Arc::clone(&sqlite_migration_sessions))
         .manage(Arc::clone(&workspace_engine))
         .manage(cmd::mcp::McpStdioManager::default())
+        .manage(cmd::clipboard::SharedStageClipboard::default())
         .register_uri_scheme_protocol("flux-media", move |_ctx, request| {
             sqlite_engine::media_protocol::handle_flux_media_request_with_workspace(
                 &media_pool,
@@ -280,6 +281,9 @@ pub fn run() {
             sqlite_engine::ws_reissue_copied_doc_ids,
             sqlite_engine::ws_list_backlinks,
             cmd::shell::run_command,
+            cmd::clipboard::clipboard_set_stage,
+            cmd::clipboard::clipboard_get_stage,
+            cmd::clipboard::clipboard_clear_stage,
             cmd::device::get_distribution,
             #[cfg(desktop)]
             cmd::mcp::mcp_stdio_start,

@@ -1,41 +1,52 @@
 import { Project, service } from "@/core/Project";
 import { Settings } from "@/core/service/Settings";
-import { isLinux, isMac, isWindows } from "@/utils/platform";
-import { ConnectableAssociation } from "@/core/stage/stageObject/abstract/Association";
+import {
+  hydrateStageSubgraphFromV3,
+  serializeAssociationToV3Record,
+  serializeEdgeToV3Record,
+  serializeEntityToV3Record,
+  type StageClipboardDocument,
+  type StageClipboardEntityItem,
+} from "@/core/sqlite/V3Serializer";
+import type { V3AssociationRecord, V3EdgeRecord } from "@/core/sqlite/DocClient";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
-import { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
-import { Edge } from "@/core/stage/stageObject/association/Edge";
+import { ArcEdge } from "@/core/stage/stageObject/association/ArcEdge";
+import { CubicCatmullRomSplineEdge } from "@/core/stage/stageObject/association/CubicCatmullRomSplineEdge";
+import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/MutiTargetUndirectedEdge";
-import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
+import { SyncAssociation } from "@/core/stage/stageObject/association/SyncAssociation";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
-import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
-import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { Serialized } from "@/types/node";
 import { cloneTableFields } from "@/types/table";
+import { isLinux, isMac, isWindows } from "@/utils/platform";
 import { Color, ProgressNumber, Vector } from "@graphif/data-structures";
-import { deserialize, serialize } from "@graphif/serializer";
 import { Rectangle } from "@graphif/shapes";
+import { isTauri } from "@tauri-apps/api/core";
 import { Image as TauriImage } from "@tauri-apps/api/image";
 import { readText, writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { toast } from "sonner";
-import { v4 } from "uuid";
+import { MouseLocation } from "../../controlService/MouseLocation";
 import { RectangleNoteEffect } from "../../feedbackService/effectEngine/concrete/RectangleNoteEffect";
 import { RectangleNoteReversedEffect } from "../../feedbackService/effectEngine/concrete/RectangleNoteReversedEffect";
-import { VirtualClipboard } from "./VirtualClipboard";
+import { VirtualClipboard, type StageClipboardState } from "./VirtualClipboard";
 import { CopyEngineImage } from "./copyEngineImage";
 import { CopyEngineText } from "./copyEngineText";
 import { CopyEngineUtils } from "./copyEngineUtils";
 
 /**
- * 专门用来管理节点复制的引擎
+ * 专门用来管理节点复制粘贴的引擎：
+ * - 支持跨标签页与跨窗口（Rust `SharedStageClipboard`）
+ * - 支持粘贴到当前鼠标世界坐标（含右键菜单锚点与画布外视口中心回退）
+ * - 完整保留连线、超边、同步关系、分组框层级与分支折叠状态
  */
 @service("copyEngine")
 export class CopyEngine {
   private copyEngineImage: CopyEngineImage;
   private copyEngineText: CopyEngineText;
   private lastContextMenuTargetUuid: string | null = null;
+  private lastContextMenuWorldLocation: Vector | null = null;
 
   constructor(private readonly project: Project) {
     this.copyEngineImage = new CopyEngineImage(project);
@@ -43,62 +54,133 @@ export class CopyEngine {
   }
 
   /**
-   * 用户按下了ctrl+c，
-   * 将当前选中的节点复制到虚拟粘贴板
-   * 也要将选中的部分复制到系统粘贴板
+   * 将当前选中的实体（连同其框内子节点、折叠分支及内部所有关系）复制到跨窗口舞台剪贴板，
+   * 并同步写入系统剪贴板。
    */
-  async copy() {
-    // 获取所有选中的实体，不能包含关系
+  copy(): Promise<void> {
+    const task = this.performCopy();
+    VirtualClipboard.trackPendingCopy(task);
+    return task;
+  }
+
+  private async performCopy(): Promise<void> {
     const selectedEntities = this.project.stageManager.getSelectedEntities();
     if (selectedEntities.length === 0) {
-      // 如果没有选中东西，就是清空虚拟粘贴板
-      VirtualClipboard.clear();
-      toast.info("当前没有选中任何实体，已清空了虚拟剪贴板");
+      await VirtualClipboard.clearStageClipboard();
+      toast.info("当前没有选中任何实体，已清空了剪贴板");
       return;
     }
-    const copiedStageObjects = CopyEngineUtils.getAllStageObjectFromEntities(this.project, selectedEntities);
 
-    // 收集所有需要复制的附件（ImageNode 和 SvgNode 的附件）
+    const selectionRect = Rectangle.getBoundingRectangle(selectedEntities.map((it) => it.collisionBox.getRectangle()));
+    const anchorCenter: [number, number] = [selectionRect.center.x, selectionRect.center.y];
+
+    const copiedStageObjects = CopyEngineUtils.getAllStageObjectFromEntities(this.project, selectedEntities, {
+      includeCollapsedBranches: true,
+    });
     const attachmentMap = await CopyEngineUtils.collectAttachmentFromStageObjects(this.project, copiedStageObjects);
 
-    // 深拷贝一下数据，只有在粘贴的时候才刷新uuid
-    const serializedCopiedStageObjects = serialize(copiedStageObjects);
+    const entities: StageClipboardEntityItem[] = [];
+    const edges: V3EdgeRecord[] = [];
+    const associations: V3AssociationRecord[] = [];
+    const usedColumnIds = new Set<string>();
 
-    // 将舞台对象和附件一起存储到虚拟粘贴板
-    VirtualClipboard.copy({
-      stageObjects: serialize(serializedCopiedStageObjects),
-      attachments: Object.fromEntries(attachmentMap),
-    });
+    for (let idx = 0; idx < copiedStageObjects.length; idx++) {
+      const obj = copiedStageObjects[idx];
+      const stageIdx = Array.isArray(this.project.stage) ? this.project.stage.indexOf(obj) : -1;
+      const sortOrder = stageIdx >= 0 ? stageIdx : idx;
 
-    const rect = Rectangle.getBoundingRectangle(selectedEntities.map((it) => it.collisionBox.getRectangle()));
-    this.project.effects.addEffect(new RectangleNoteReversedEffect(new ProgressNumber(0, 100), rect, Color.Green));
-
-    // 更新系统剪贴板
-    // 如果只有一张图片就直接复制图片
-    if (selectedEntities.length === 1 && selectedEntities[0] instanceof ImageNode) {
-      const imageNode = selectedEntities[0] as ImageNode;
-      const blob = this.project.attachments.get(imageNode.attachmentId);
-      if (blob) {
-        blob.arrayBuffer().then(TauriImage.fromBytes).then(writeImage);
-        toast.success("已将选中的图片复制到系统剪贴板");
-      }
-    } else {
-      // 否则复制全部文本节点，用两个换行分割
-      const textNodes = selectedEntities.filter((it) => it instanceof TextNode) as TextNode[];
-      if (textNodes.length > 0) {
-        const text = textNodes.map((it) => it.text).join("\n\n");
-        writeText(text);
-        toast.success("已将选中的文本复制到系统剪贴板");
+      if (obj instanceof Entity) {
+        const record = serializeEntityToV3Record(obj, sortOrder);
+        if (!record) continue;
+        const tableFields = cloneTableFields(obj.tableFields);
+        for (const colId of Object.keys(tableFields)) {
+          usedColumnIds.add(colId);
+        }
+        entities.push({ record, tableFields });
+      } else if (obj instanceof LineEdge || obj instanceof ArcEdge || obj instanceof CubicCatmullRomSplineEdge) {
+        const record = serializeEdgeToV3Record(obj, sortOrder);
+        if (record) {
+          edges.push(record);
+        }
+      } else if (obj instanceof MultiTargetUndirectedEdge || obj instanceof SyncAssociation) {
+        associations.push(serializeAssociationToV3Record(obj, sortOrder));
       }
     }
-    // 最后清空所有选择
-    this.project.stageManager.clearSelectAll();
+
+    const sourceColumns = (this.project.table?.columns ?? [])
+      .filter((col) => usedColumnIds.has(col.id))
+      .map((col) => structuredClone(col));
+
+    const document: StageClipboardDocument = {
+      version: 2,
+      sourceDocId: this.project.v3DocId ?? this.project.docId ?? null,
+      anchorCenter,
+      entities,
+      edges,
+      associations,
+      sourceColumns,
+    };
+
+    this.project.effects.addEffect(
+      new RectangleNoteReversedEffect(new ProgressNumber(0, 100), selectionRect, Color.Green),
+    );
+
+    let expectedSystemText: string | null = null;
+    let expectedSystemKind: StageClipboardState["expectedSystemKind"] = "none";
+
+    if (selectedEntities.length === 1 && selectedEntities[0] instanceof ImageNode) {
+      const imageNode = selectedEntities[0];
+      const att = attachmentMap.get(imageNode.attachmentId);
+      if (att && isTauri()) {
+        try {
+          const tauriImage = await TauriImage.fromBytes(att.data);
+          await writeImage(tauriImage);
+        } catch (err) {
+          toast.warning(`写入系统图片剪贴板失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      expectedSystemKind = "image";
+      toast.success("已将选中的图片复制到剪贴板");
+    } else {
+      const textNodes = copiedStageObjects.filter((it): it is TextNode => it instanceof TextNode);
+      if (textNodes.length > 0) {
+        const text = textNodes.map((it) => it.text).join("\n\n");
+        expectedSystemText = text;
+        expectedSystemKind = "text";
+        if (isTauri()) {
+          try {
+            await writeText(text);
+          } catch (err) {
+            toast.warning(`写入系统文本剪贴板失败：${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        toast.success("已复制选中内容（含系统文本剪贴板）");
+      } else {
+        if (isTauri()) {
+          try {
+            expectedSystemText = await readText();
+          } catch {
+            expectedSystemText = null;
+          }
+        }
+        toast.success("已复制选中内容");
+      }
+    }
+
+    // 必须在系统剪贴板写入完成后再写入共享舞台剪贴板，避免自身的 writeText/writeImage 递增系统剪贴板序号导致刚写入的记录被判定为过期。
+    await VirtualClipboard.setStageClipboard({
+      document,
+      attachments: Object.fromEntries(attachmentMap),
+      expectedSystemText,
+      expectedSystemKind,
+    });
   }
 
   /**
-   * 记录右键菜单打开瞬间命中的目标节点，避免鼠标移到菜单项上点击时位置偏移丢失目标
+   * 记录右键菜单打开瞬间命中的目标节点与世界坐标，避免鼠标移到菜单项上点击时位置偏移丢失目标。
    */
   captureContextMenuTargetAtWorldLocation(worldLocation: Vector): void {
+    this.lastContextMenuWorldLocation = worldLocation.clone();
     const hovered = this.project.stageManager.findEntityByLocation(worldLocation);
     if (hovered instanceof TextNode || hovered instanceof Section) {
       this.lastContextMenuTargetUuid = hovered.uuid;
@@ -110,6 +192,44 @@ export class CopyEngine {
     }
     const containingSections = this.project.sectionMethods.getSectionsByInnerLocation(worldLocation);
     this.lastContextMenuTargetUuid = containingSections.length > 0 ? containingSections[0].uuid : null;
+  }
+
+  clearContextMenuState(): void {
+    this.lastContextMenuWorldLocation = null;
+    this.lastContextMenuTargetUuid = null;
+  }
+
+  /**
+   * 解析本次粘贴的目标世界坐标：
+   * 1. 若刚通过画布右键菜单打开，优先使用右键点击瞬间的世界坐标（消费后清空）；
+   * 2. 若指针曾在窗口内移动且当前位于画布内，转换为鼠标对应的画布世界坐标；
+   * 3. 指针未进入画布或位于菜单栏等外部区域时，回退为当前视野中心；
+   * 4. 无 DOM 矩形（测试/无头环境）回退为 `MouseLocation.vector()` 对应的世界坐标。
+   */
+  resolvePasteWorldLocation(): Vector {
+    if (this.lastContextMenuWorldLocation) {
+      const captured = this.lastContextMenuWorldLocation;
+      this.lastContextMenuWorldLocation = null;
+      return captured;
+    }
+
+    const canvasEl = this.project.canvas?.element;
+    const rect = canvasEl?.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      if (
+        MouseLocation.hasPointerMoved &&
+        MouseLocation.clientX >= rect.left &&
+        MouseLocation.clientX <= rect.right &&
+        MouseLocation.clientY >= rect.top &&
+        MouseLocation.clientY <= rect.bottom
+      ) {
+        const viewLocation = this.project.canvas.clientToView(MouseLocation.clientX, MouseLocation.clientY);
+        return this.project.renderer.transformView2World(viewLocation);
+      }
+      return this.project.camera.location.clone();
+    }
+
+    return this.project.renderer.transformView2World(MouseLocation.vector());
   }
 
   /**
@@ -131,31 +251,39 @@ export class CopyEngine {
   }
 
   /**
-   * 从虚拟剪贴板（单张 ImageNode）或系统剪贴板读取图片 Blob 列表
+   * 从跨窗口舞台剪贴板（单张 ImageNode）或系统剪贴板读取图片 Blob 列表
    */
   async readClipboardImageBlobs(): Promise<Blob[]> {
-    const virtualBlob = this.extractSingleImageBlobFromVirtualClipboard();
+    await VirtualClipboard.waitPendingCopy();
+    const virtualBlob = await this.extractSingleImageBlobFromStageClipboard();
     if (virtualBlob) {
       return [virtualBlob];
     }
     return await this.copyEngineImage.readImageBlobsFromSystemClipboard();
   }
 
-  private extractSingleImageBlobFromVirtualClipboard(): Blob | null {
-    if (!VirtualClipboard.hasData()) return null;
-    const clipboardData = VirtualClipboard.paste();
-    if (!clipboardData || typeof clipboardData !== "object" || !("stageObjects" in clipboardData)) {
+  private async extractSingleImageBlobFromStageClipboard(state?: StageClipboardState | null): Promise<Blob | null> {
+    const clipboardState = state !== undefined ? state : await VirtualClipboard.getStageClipboard();
+    if (!clipboardState) return null;
+    const { document, attachments } = clipboardState;
+    if (document.entities.length !== 1 || document.edges.length > 0 || document.associations.length > 0) {
       return null;
     }
-    const attachments = clipboardData.attachments as Record<string, { data: ArrayBuffer; type: string }> | undefined;
-    if (!attachments) return null;
-    const objects: StageObject[] = deserialize(clipboardData.stageObjects, this.project);
-    if (objects.length !== 1 || !(objects[0] instanceof ImageNode)) {
+    const onlyRecord = document.entities[0].record;
+    if (onlyRecord.kind !== "image") return null;
+    let attachmentId = "";
+    try {
+      const props = JSON.parse(onlyRecord.propsJson) as { attachmentId?: unknown };
+      if (typeof props.attachmentId === "string") {
+        attachmentId = props.attachmentId;
+      }
+    } catch {
       return null;
     }
-    const info = attachments[objects[0].attachmentId];
+    if (!attachmentId) return null;
+    const info = attachments[attachmentId];
     if (!info) return null;
-    return new Blob([info.data], { type: info.type });
+    return new Blob([info.data.slice(0)], { type: info.type });
   }
 
   /**
@@ -163,18 +291,15 @@ export class CopyEngine {
    */
   async pasteImageIntoNode(explicitTarget?: TextNode | Section | null): Promise<boolean> {
     const target = explicitTarget ?? this.getPasteImageTargetNode(true);
-    this.lastContextMenuTargetUuid = null;
+    this.clearContextMenuState();
     if (!target) {
       toast.warning("请先选中或右键点击一个节点或分组框");
       return false;
     }
-    const virtualBlob = this.extractSingleImageBlobFromVirtualClipboard();
+    await VirtualClipboard.waitPendingCopy();
+    const virtualBlob = await this.extractSingleImageBlobFromStageClipboard();
     if (virtualBlob) {
-      const ok = await this.copyEngineImage.pasteImageBlobsIntoNode(target, [virtualBlob]);
-      if (ok) {
-        VirtualClipboard.clear();
-      }
-      return ok;
+      return await this.copyEngineImage.pasteImageBlobsIntoNode(target, [virtualBlob]);
     }
     const blobs = await this.copyEngineImage.readImageBlobsFromSystemClipboard();
     if (blobs.length === 0) {
@@ -185,171 +310,113 @@ export class CopyEngine {
   }
 
   /**
-   * 用户按下了ctrl+v，将粘贴板数据粘贴到画布上
+   * 粘贴入口：支持粘贴到鼠标当前位置，或按原画布坐标粘贴（`preserveOriginLocation: true`）。
    */
-  paste() {
-    // 如果虚拟剪贴板中是单张图片且画布上选中了单个节点/分组框，直接贴入该节点
-    if (VirtualClipboard.hasData()) {
-      const target = this.copyEngineImage.resolveTargetNodeForImagePaste(false);
-      const virtualImageBlob = target ? this.extractSingleImageBlobFromVirtualClipboard() : null;
-      if (target && virtualImageBlob) {
-        void this.copyEngineImage.pasteImageBlobsIntoNode(target, [virtualImageBlob]).then((ok) => {
-          if (ok) VirtualClipboard.clear();
-        });
-        return;
+  async paste(options: { preserveOriginLocation?: boolean; targetWorldLocation?: Vector } = {}): Promise<void> {
+    const targetWorldLocation = options.targetWorldLocation ?? this.resolvePasteWorldLocation();
+    await VirtualClipboard.waitPendingCopy();
+    let stageClipboard = await VirtualClipboard.getStageClipboard();
+
+    // 非 Windows 平台无系统剪贴板序列号，通过比对文本兜底检测外部是否覆盖了系统剪贴板
+    if (stageClipboard && isTauri() && !isWindows && stageClipboard.expectedSystemKind === "text") {
+      try {
+        const currentSystemText = await readText();
+        if (currentSystemText !== (stageClipboard.expectedSystemText ?? "")) {
+          await VirtualClipboard.clearStageClipboard();
+          stageClipboard = null;
+        }
+      } catch {
+        // 系统剪贴板非文本或不可读时保留舞台剪贴板
       }
-      this.virtualClipboardPaste();
-    } else {
-      void this.readSystemClipboardAndPaste();
     }
+
+    if (stageClipboard) {
+      if (!options.preserveOriginLocation) {
+        const target = this.copyEngineImage.resolveTargetNodeForImagePaste(false);
+        if (target) {
+          const virtualImageBlob = await this.extractSingleImageBlobFromStageClipboard(stageClipboard);
+          if (virtualImageBlob) {
+            await this.copyEngineImage.pasteImageBlobsIntoNode(target, [virtualImageBlob]);
+            return;
+          }
+        }
+      }
+      this.pasteStageClipboard(stageClipboard, {
+        preserveOriginLocation: Boolean(options.preserveOriginLocation),
+        targetWorldLocation,
+      });
+      return;
+    }
+
+    await this.readSystemClipboardAndPaste(targetWorldLocation);
   }
 
-  virtualClipboardPaste() {
-    // 获取虚拟粘贴板上数据的外接矩形
-    const clipboardData = VirtualClipboard.paste();
-
-    // 兼容旧格式：如果直接是序列化数据，则没有附件
-    let pastDataSerialized: any;
-    let attachmentsData: Record<string, { data: ArrayBuffer; type: string }> | undefined;
-
-    if (clipboardData && typeof clipboardData === "object" && "stageObjects" in clipboardData) {
-      // 新格式：包含附件数据
-      pastDataSerialized = clipboardData.stageObjects;
-      attachmentsData = clipboardData.attachments;
-    } else {
-      // 旧格式：只有序列化数据
-      pastDataSerialized = clipboardData;
+  private pasteStageClipboard(
+    clipboardState: StageClipboardState,
+    options: { preserveOriginLocation: boolean; targetWorldLocation: Vector },
+  ): boolean {
+    const { document: doc, attachments } = clipboardState;
+    if (doc.entities.length === 0) {
+      return false;
     }
 
-    const pasteData: StageObject[] = deserialize(pastDataSerialized, this.project);
-
-    // 处理附件：将附件添加到新项目中，并建立 oldAttachmentId -> newAttachmentId 的映射
     const attachmentIdMap = new Map<string, string>();
-    if (attachmentsData) {
-      for (const [oldAttachmentId, attachmentInfo] of Object.entries(attachmentsData)) {
-        // 将 ArrayBuffer 转换回 Blob
-        const blob = new Blob([attachmentInfo.data], { type: attachmentInfo.type });
-        // 添加到新项目并生成新的 UUID
-        const newAttachmentId = this.project.addAttachment(blob);
-        attachmentIdMap.set(oldAttachmentId, newAttachmentId);
+    for (const [oldAttachmentId, attachmentInfo] of Object.entries(attachments)) {
+      const blob = new Blob([attachmentInfo.data.slice(0)], { type: attachmentInfo.type });
+      const newAttachmentId = this.project.addAttachment(blob);
+      attachmentIdMap.set(oldAttachmentId, newAttachmentId);
+    }
+
+    const delta = options.preserveOriginLocation
+      ? Vector.getZero()
+      : options.targetWorldLocation.subtract(new Vector(doc.anchorCenter[0], doc.anchorCenter[1]));
+
+    const { objects, entities, topLevelEntities } = hydrateStageSubgraphFromV3(this.project, doc, {
+      delta,
+      attachmentIdMap,
+      pasteTimestamp: Date.now(),
+    });
+
+    if (objects.length === 0) {
+      return false;
+    }
+
+    this.project.stageManager.clearSelectAll();
+
+    for (const obj of objects) {
+      this.project.stageManager.add(obj, true);
+    }
+
+    // 重建 Section 父子层级树、LineEdge 几何组偏移与空间索引，不篡改已有或手动调整的 Section 尺寸
+    this.project.stageManager.updateReferences({ skipSectionAdjust: true });
+
+    for (const entity of entities) {
+      if (entity instanceof ImageNode) {
+        entity.ensureBitmapLoaded();
       }
     }
 
-    // 粘贴的时候刷新UUID
-    const pasteTimestamp = Date.now();
-    for (const stageObject of pasteData) {
-      if (stageObject instanceof Entity) {
-        // @ts-expect-error 没办法，只能这么做了，否则会出现移动速度2倍甚至n倍的bug
-        stageObject.project = this.project;
-        const newUUID = v4();
-        const oldUUID = stageObject.uuid;
-        stageObject.uuid = newUUID;
-        stageObject.createdAt = pasteTimestamp;
-        stageObject.updatedAt = pasteTimestamp;
-        stageObject.tableFields = cloneTableFields(stageObject.tableFields);
+    const isHiddenBranch = (entity: Entity): boolean =>
+      typeof this.project.stageManager.isHiddenByBranchCollapse === "function" &&
+      this.project.stageManager.isHiddenByBranchCollapse(entity);
 
-        // 更新附件ID（如果是 ImageNode 或 SvgNode）
-        if (stageObject instanceof ImageNode) {
-          const oldAttachmentId = stageObject.attachmentId;
-          if (oldAttachmentId && attachmentIdMap.has(oldAttachmentId)) {
-            const newAttachmentId = attachmentIdMap.get(oldAttachmentId)!;
-            stageObject.attachmentId = newAttachmentId;
-            // 重新加载图片附件
-            const blob = this.project.attachments.get(newAttachmentId);
-            if (blob) {
-              createImageBitmap(blob).then((bitmap) => {
-                stageObject.bitmap = bitmap;
-                stageObject.state = "success";
-                // 设置碰撞箱
-                stageObject.scaleUpdate(0);
-              });
-            }
-          }
-        } else if (stageObject instanceof SvgNode) {
-          const oldAttachmentId = stageObject.attachmentId;
-          if (oldAttachmentId && attachmentIdMap.has(oldAttachmentId)) {
-            const newAttachmentId = attachmentIdMap.get(oldAttachmentId)!;
-            stageObject.attachmentId = newAttachmentId;
-            // 重新加载 SVG 附件
-            const blob = this.project.attachments.get(newAttachmentId);
-            if (blob) {
-              const url = URL.createObjectURL(blob);
-              stageObject.image = new Image();
-              stageObject.image.src = url;
-              stageObject.image.onload = () => {
-                stageObject.originalSize = new Vector(stageObject.image.naturalWidth, stageObject.image.naturalHeight);
-                stageObject.collisionBox = new CollisionBox([
-                  new Rectangle(
-                    stageObject.collisionBox.getRectangle().location,
-                    stageObject.originalSize.multiply(stageObject.scale),
-                  ),
-                ]);
-              };
-            }
-          }
-        } else if (stageObject instanceof MediaNode) {
-          const oldAttachmentId = stageObject.attachmentId;
-          if (oldAttachmentId && attachmentIdMap.has(oldAttachmentId)) {
-            const newAttachmentId = attachmentIdMap.get(oldAttachmentId)!;
-            stageObject.attachmentId = newAttachmentId;
-            stageObject.reload();
-          }
-        }
-
-        // 开始遍历所有关联，更新uuid
-        for (const stageObject2 of pasteData) {
-          if (stageObject2 instanceof ConnectableAssociation) {
-            // 更新这个关系对象本身的uuid,因为目前还没有关系的关系，所以可以直接更新。
-            stageObject2.uuid = v4();
-
-            if (stageObject2 instanceof Edge) {
-              if (stageObject2.source.uuid === oldUUID) {
-                stageObject2.source.uuid = newUUID;
-              }
-              if (stageObject2.target.uuid === oldUUID) {
-                stageObject2.target.uuid = newUUID;
-              }
-            } else if (stageObject2 instanceof MultiTargetUndirectedEdge) {
-              for (const associationListItem of stageObject2.associationList) {
-                if (associationListItem.uuid === oldUUID) {
-                  associationListItem.uuid = newUUID;
-                }
-              }
-            }
-          }
-        }
+    const visibleTopLevel: Entity[] = [];
+    for (const entity of topLevelEntities) {
+      if (!entity.isHiddenBySectionCollapse && !isHiddenBranch(entity)) {
+        entity.isSelected = true;
+        visibleTopLevel.push(entity);
       }
     }
-    // 将pasteData设为选中状态
-    const shouldSelectedEntities = this.project.sectionMethods.shallowerNotSectionEntities(
-      pasteData.filter((it) => it instanceof Entity) as Entity[],
-    );
-    shouldSelectedEntities.forEach((it) => (it.isSelected = true));
-    // 粘贴到舞台上（必须先粘贴到舞台上，再运行选择标准化、移动函数）
-    this.project.stage.push(...pasteData);
-    // 粘贴出的 Section / Edge 需要先重建运行时引用和层级树，否则后续点选与拖拽会失效。
-    this.project.stageManager.updateReferences();
-    // 选中标准化
     this.project.controllerUtils.selectedEntityNormalizing();
 
-    // 将所有选中的实体，往右下角移动一点
-    const rect = Rectangle.getBoundingRectangle(pasteData.map((it: StageObject) => it.collisionBox.getRectangle()));
-    this.project.entityMoveManager.moveSelectedEntities(new Vector(0, rect.height));
-    // 加特效
-    const effectRect = Rectangle.getBoundingRectangle(
-      shouldSelectedEntities.map((it) => it.collisionBox.getRectangle()),
-    );
-    this.project.effects.addEffect(new RectangleNoteEffect(new ProgressNumber(0, 50), effectRect, Color.Green));
-    toast.success(
-      <div>
-        <h2 className="text-lg">粘贴成功</h2>
-        <p className="text-xs">粘贴位置在{effectRect.leftTop.toString()}，如果您是跨文档粘贴，请注意调整位置</p>
-        <p className="text-xs">已帮您自动选中该内容，按下默认快捷键 `F` 即可快速聚焦到该内容</p>
-      </div>,
-    );
+    this.project.historyManager.recordStep("paste");
 
-    // 清空虚拟粘贴板
-    VirtualClipboard.clear(); // TODO: 先暂时清空吧。连续两次ctrl + v会导致重叠问题，待排查
+    const rectTargets = visibleTopLevel.length > 0 ? visibleTopLevel : entities;
+    const effectRect = Rectangle.getBoundingRectangle(rectTargets.map((it) => it.collisionBox.getRectangle()));
+    this.project.effects.addEffect(new RectangleNoteEffect(new ProgressNumber(0, 50), effectRect, Color.Green));
+
+    toast.success(options.preserveOriginLocation ? "已按原位置粘贴" : "已粘贴到鼠标位置");
+    return true;
   }
 
   /**
@@ -361,38 +428,32 @@ export class CopyEngine {
     this.project.stageManager.deleteSelectedStageObjects();
   }
 
-  async readSystemClipboardAndPaste() {
+  async readSystemClipboardAndPaste(targetWorldLocation?: Vector) {
     const mode = Settings.clipboardPasteMode;
     if (mode === "webview") {
-      await this.pasteFromWebClipboard();
+      await this.pasteFromWebClipboard(targetWorldLocation);
     } else if (mode === "tauri") {
-      await this.pasteFromTauriClipboard();
+      await this.pasteFromTauriClipboard(targetWorldLocation);
     } else {
-      // AUTO模式
       if (isMac) {
-        // mac优先用web模式，比较安全不容易崩溃
-        await this.pasteFromWebClipboard();
-      } else if (isWindows) {
-        // windows优先用tauri，因为不需要申请权限
-        await this.pasteFromTauriClipboard();
-      } else if (isLinux) {
-        // 待排查
-        await this.pasteFromTauriClipboard();
+        await this.pasteFromWebClipboard(targetWorldLocation);
+      } else if (isWindows || isLinux) {
+        await this.pasteFromTauriClipboard(targetWorldLocation);
       } else {
-        // 未知系统，先随便了
-        await this.pasteFromTauriClipboard();
+        await this.pasteFromTauriClipboard(targetWorldLocation);
       }
     }
   }
 
-  private async pasteFromWebClipboard() {
+  private async pasteFromWebClipboard(targetWorldLocation?: Vector) {
     try {
-      await this.copyEngineImage.pasteImageFromWebClipboard();
+      const pastedImage = await this.copyEngineImage.pasteImageFromWebClipboard(targetWorldLocation);
+      if (pastedImage) return;
 
       try {
         const text = await navigator.clipboard.readText();
         if (text && text.length > 0) {
-          this.copyEngineText.copyEnginePastePlainText(text);
+          await this.copyEngineText.copyEnginePastePlainText(text, targetWorldLocation);
         }
       } catch {
         toast.error("无法读取系统剪贴板");
@@ -404,8 +465,7 @@ export class CopyEngine {
     }
   }
 
-  private async pasteFromTauriClipboard() {
-    // 处理粘贴文字
+  private async pasteFromTauriClipboard(targetWorldLocation?: Vector) {
     let text = "";
     try {
       text = await readText();
@@ -414,16 +474,14 @@ export class CopyEngine {
     }
 
     if (text && text.length > 0) {
-      this.copyEngineText.copyEnginePastePlainText(text);
+      await this.copyEngineText.copyEnginePastePlainText(text, targetWorldLocation);
     } else {
-      // 没有文字，应该是有图片，处理粘贴图片
       try {
-        await this.copyEngineImage.pasteImageFromTauriClipboard();
+        await this.copyEngineImage.pasteImageFromTauriClipboard(targetWorldLocation);
       } catch (err) {
         if (err instanceof Error) {
           toast.error(`Tauri模式粘贴图片失败，可尝试在设置中换用webview粘贴模式。报错信息：${err.message}`);
         } else if (typeof err === "string") {
-          // tauri 给的报错信息是个string
           toast.error(`Tauri模式粘贴图片失败，可尝试在设置中换用webview粘贴模式。报错信息：${err}`);
         } else {
           toast.error(`Tauri模式粘贴图片失败，可尝试在设置中换用webview粘贴模式。报错信息：${err}, ${typeof err}`);
@@ -444,14 +502,10 @@ export function getRectangleFromSerializedEntities(serializedEntities: Serialize
       Serialized.isPortalNode(node) ||
       Serialized.isSvgNode(node)
     ) {
-      // 比较常规的矩形
       rectangles.push(new Rectangle(new Vector(...node.location), new Vector(...node.size)));
     }
     if (node.type === "core:connect_point") {
       rectangles.push(new Rectangle(new Vector(...node.location), new Vector(1, 1)));
-    } else if (node.type === "core:pen_stroke") {
-      // rectangles.push(new Rectangle(new Vector(...node.location), new Vector(1, 1)));
-      // TODO: 画笔粘贴板矩形暂时不考虑
     }
   }
   return Rectangle.getBoundingRectangle(rectangles);

@@ -610,7 +610,19 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
           </div>
 
           {/* 右键菜单 */}
-          <ContextMenu modal={false}>
+          <ContextMenu
+            modal={false}
+            onOpenChange={(open) => {
+              if (!open) {
+                setTimeout(() => {
+                  const currentTab = store.get(activeResourceTabAtom);
+                  if (currentTab instanceof Project) {
+                    currentTab.copyEngine?.clearContextMenuState?.();
+                  }
+                }, 0);
+              }
+            }}
+          >
             <ContextMenuTrigger>
               <div ref={contextMenuTriggerRef} />
             </ContextMenuTrigger>

@@ -5,7 +5,7 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { isMac } from "@/utils/platform";
-import { Color, ProgressNumber } from "@graphif/data-structures";
+import { Color, ProgressNumber, Vector } from "@graphif/data-structures";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { toast } from "sonner";
 import { MouseLocation } from "../../controlService/MouseLocation";
@@ -165,10 +165,10 @@ export class CopyEngineImage {
     }
   }
 
-  public async pasteImageFromTauriClipboard() {
+  public async pasteImageFromTauriClipboard(targetWorldLocation?: Vector) {
     const blob = await this.readImageBlobFromTauriClipboard();
     if (!blob) return;
-    await this.pasteImageBlob(blob);
+    await this.pasteImageBlob(blob, undefined, targetWorldLocation);
   }
 
   public async pasteImageBlobsIntoNode(target: TextNode | Section, blobs: Blob[]): Promise<boolean> {
@@ -187,19 +187,19 @@ export class CopyEngineImage {
     return ok;
   }
 
-  private async pasteImageBlob(blob: Blob, explicitTarget?: TextNode | Section | null) {
+  private async pasteImageBlob(blob: Blob, explicitTarget?: TextNode | Section | null, targetWorldLocation?: Vector) {
     const target = explicitTarget !== undefined ? explicitTarget : this.resolveTargetNodeForImagePaste(false);
     if (target) {
       const ok = await this.pasteImageBlobsIntoNode(target, [blob]);
       if (ok) return;
     }
-    const location = this.project.renderer.transformView2World(MouseLocation.vector());
+    const location = targetWorldLocation ?? this.project.renderer.transformView2World(MouseLocation.vector());
     await createImageNodeFromBlob(this.project, blob, {
       location,
     });
   }
 
-  public async pasteImageFromWebClipboard() {
+  public async pasteImageFromWebClipboard(targetWorldLocation?: Vector) {
     const blobs = await this.readImageBlobsFromWebClipboard();
     if (blobs.length === 0) return false;
     const target = this.resolveTargetNodeForImagePaste(false);
@@ -208,7 +208,7 @@ export class CopyEngineImage {
       if (ok) return true;
     }
     for (const blob of blobs) {
-      await this.pasteImageBlob(blob, null);
+      await this.pasteImageBlob(blob, null, targetWorldLocation);
     }
     return true;
   }

@@ -1945,7 +1945,7 @@ export const allKeyBinds: KeyBindItem[] = [
     when: whenKeyboardOnlyOpenWithSelectedStageObjects,
     onPress: (project) => {
       if (!project!.keyboardOnlyEngine.isOpenning()) return;
-      project!.copyEngine.copy();
+      void project!.copyEngine.copy();
     },
   },
   {
@@ -1955,7 +1955,7 @@ export const allKeyBinds: KeyBindItem[] = [
     when: whenKeyboardOnlyOpen,
     onPress: (project) => {
       if (!project!.keyboardOnlyEngine.isOpenning()) return;
-      project!.copyEngine.paste();
+      void project!.copyEngine.paste();
     },
   },
   {
@@ -1971,8 +1971,11 @@ export const allKeyBinds: KeyBindItem[] = [
     id: "pasteWithOriginLocation",
     defaultKey: "C-S-v",
     icon: Clipboard,
-    when: whenAlways,
-    onPress: () => toast("todo"),
+    when: whenKeyboardOnlyOpen,
+    onPress: (project) => {
+      if (!project!.keyboardOnlyEngine.isOpenning()) return;
+      void project!.copyEngine.paste({ preserveOriginLocation: true });
+    },
   },
   {
     id: "changeTagBySelected",

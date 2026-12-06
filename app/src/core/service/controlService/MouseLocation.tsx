@@ -5,8 +5,10 @@ export const MouseLocation = {
   y: 0,
   clientX: 0,
   clientY: 0,
+  hasPointerMoved: false,
   init() {
-    window.addEventListener("pointermove", (event) => {
+    const updateFromPointerEvent = (event: PointerEvent) => {
+      MouseLocation.hasPointerMoved = true;
       MouseLocation.clientX = event.clientX;
       MouseLocation.clientY = event.clientY;
       if (event.target instanceof HTMLCanvasElement) {
@@ -16,22 +18,9 @@ export const MouseLocation = {
           MouseLocation.y = ((event.clientY - rect.top) * event.target.clientHeight) / rect.height;
         }
       }
-      // this.project.controller.recordManipulate();
-      // 检测是否超出范围
-      // TODO: 优化，给每个 Controller 加一个 pointerMoveOutWindowForcedShutdown 方法
-      // if (this.x < 0 || this.x > window.innerWidth || this.y < 0 || this.y > window.innerHeight) {
-      //   if (this.project.controller.cutting.isUsing) {
-      //     this.project.controller.cutting.pointerMoveOutWindowForcedShutdown(this.vectorObject);
-      //   }
-      //   if (this.project.controller.camera.isUsingMouseGrabMove) {
-      //     this.project.controller.camera.pointerMoveOutWindowForcedShutdown(this.vectorObject);
-      //   }
-      //   if (this.project.controller.rectangleSelect.isUsing) {
-      //     this.project.controller.rectangleSelect.pointerMoveOutWindowForcedShutdown(this.vectorObject);
-      //   }
-      //   this.project.controller.entityClickSelectAndMove.pointerMoveOutWindowForcedShutdown(this.vectorObject);
-      // }
-    });
+    };
+    window.addEventListener("pointermove", updateFromPointerEvent);
+    window.addEventListener("pointerdown", updateFromPointerEvent);
   },
   /**
    * 返回视野坐标系中的鼠标位置

@@ -28,6 +28,7 @@ import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import type { PrgMetadata } from "@/types/metadata";
 import {
+  cloneTableFields,
   createDefaultTableData,
   normalizeTableData,
   type CustomColumnType,
@@ -777,6 +778,8 @@ export function instantiateEdgeFromV3Record(
       targetRectRate: encodeVector(decodeVector(props.targetRectangleRate)),
     });
     cr.associationList = [src, dst];
+    (cr as unknown as { _source: ConnectableEntity; _target: ConnectableEntity })._source = src;
+    (cr as unknown as { _source: ConnectableEntity; _target: ConnectableEntity })._target = dst;
     return cr;
   }
   return new LineEdge(project, {
@@ -1507,6 +1510,8 @@ function instantiateEdgeFromHydration(
       targetRectRate: encodeVector(decodeVector(props.targetRectangleRate)),
     });
     cr.associationList = [src, dst];
+    (cr as unknown as { _source: ConnectableEntity; _target: ConnectableEntity })._source = src;
+    (cr as unknown as { _source: ConnectableEntity; _target: ConnectableEntity })._target = dst;
     return cr;
   }
   return new LineEdge(project, {
@@ -2097,5 +2102,415 @@ export function hydrateV3OpenResult(project: Project, opened: V3AnyDocumentOpenR
     metadata,
     table,
     readme: opened.readme ?? undefined,
+  };
+}
+
+export interface StageClipboardEntityItem {
+  record: V3EntityRecord;
+  tableFields: TableFields;
+}
+
+export interface StageClipboardDocument {
+  version: 2;
+  sourceDocId: string | null;
+  anchorCenter: [number, number];
+  entities: StageClipboardEntityItem[];
+  edges: V3EdgeRecord[];
+  associations: V3AssociationRecord[];
+  sourceColumns: TableColumnSchema[];
+}
+
+export interface HydratedClipboardSubgraph {
+  objects: StageObject[];
+  entities: Entity[];
+  topLevelEntities: Entity[];
+  edges: StageObject[];
+  associations: StageObject[];
+}
+
+function findMatchingTargetColumn(
+  srcCol: TableColumnSchema,
+  targetColumns: readonly TableColumnSchema[],
+): TableColumnSchema | undefined {
+  const sameType = targetColumns.filter((t) => t.type === srcCol.type && t.type !== "formula");
+  if (sameType.length === 0) return undefined;
+
+  const byId = sameType.find((t) => t.id === srcCol.id);
+  if (byId) return byId;
+
+  if (srcCol.protectedRole) {
+    const byRole = sameType.find((t) => t.protectedRole === srcCol.protectedRole);
+    if (byRole) return byRole;
+  }
+
+  if (srcCol.canonicalKey?.startsWith("ws:")) {
+    const byCanonical = sameType.find((t) => t.canonicalKey === srcCol.canonicalKey);
+    if (byCanonical) return byCanonical;
+  }
+
+  const normalizedSrcName = srcCol.name.trim().toLowerCase();
+  return sameType.find((t) => t.name.trim().toLowerCase() === normalizedSrcName);
+}
+
+function mapTableFieldsForTargetProject(
+  rawFields: TableFields,
+  sourceColumns: readonly TableColumnSchema[],
+  targetColumns: readonly TableColumnSchema[],
+  isSameDoc: boolean,
+): TableFields {
+  if (!rawFields || typeof rawFields !== "object") return {};
+
+  if (isSameDoc) {
+    if (targetColumns.length === 0) {
+      return cloneTableFields(rawFields);
+    }
+    const validTargetCols = new Map(targetColumns.map((col) => [col.id, col]));
+    const sameDocFields: TableFields = {};
+    for (const [colId, val] of Object.entries(rawFields)) {
+      const targetCol = validTargetCols.get(colId);
+      if (!targetCol || targetCol.type === "formula" || val === null || val === undefined) continue;
+      sameDocFields[colId] = Array.isArray(val) ? [...val] : val;
+    }
+    return sameDocFields;
+  }
+
+  const srcColById = new Map(sourceColumns.map((col) => [col.id, col]));
+  const targetColById = new Map(targetColumns.map((col) => [col.id, col]));
+  const mapped: TableFields = {};
+
+  for (const [srcColId, val] of Object.entries(rawFields)) {
+    if (val === null || val === undefined) continue;
+    const srcCol = srcColById.get(srcColId);
+    if (!srcCol) {
+      const fallbackTarget = targetColById.get(srcColId);
+      if (fallbackTarget && fallbackTarget.type !== "formula") {
+        mapped[srcColId] = Array.isArray(val) ? [...val] : val;
+      }
+      continue;
+    }
+    if (srcCol.type === "formula") continue;
+
+    const targetCol = findMatchingTargetColumn(srcCol, targetColumns);
+    if (!targetCol) continue;
+
+    if (targetCol.id === srcCol.id) {
+      mapped[targetCol.id] = Array.isArray(val) ? [...val] : val;
+      continue;
+    }
+
+    if (srcCol.type === "select" && typeof val === "string") {
+      const srcOpt = srcCol.options?.find((opt) => opt.id === val);
+      if (!srcOpt) continue;
+      const dstOpt = targetCol.options?.find((opt) => opt.name.trim() === srcOpt.name.trim());
+      if (dstOpt) {
+        mapped[targetCol.id] = dstOpt.id;
+      }
+      continue;
+    }
+
+    if (srcCol.type === "multi_select" && Array.isArray(val)) {
+      const mappedOptIds: string[] = [];
+      for (const optId of val) {
+        const srcOpt = srcCol.options?.find((opt) => opt.id === optId);
+        if (!srcOpt) continue;
+        const dstOpt = targetCol.options?.find((opt) => opt.name.trim() === srcOpt.name.trim());
+        if (dstOpt) {
+          mappedOptIds.push(dstOpt.id);
+        }
+      }
+      if (mappedOptIds.length > 0) {
+        mapped[targetCol.id] = mappedOptIds;
+      }
+      continue;
+    }
+
+    mapped[targetCol.id] = Array.isArray(val) ? [...val] : val;
+  }
+
+  return mapped;
+}
+
+function shiftPenStrokeSegmentsRaw(raw: unknown, delta: Vector): unknown {
+  if (!Array.isArray(raw) || raw.length === 0) return raw;
+  if (typeof raw[0] === "number") {
+    const shifted = new Array<number>(raw.length);
+    for (let i = 0; i < raw.length; i += 3) {
+      shifted[i] = (Number(raw[i]) || 0) + delta.x;
+      if (i + 1 < raw.length) {
+        shifted[i + 1] = (Number(raw[i + 1]) || 0) + delta.y;
+      }
+      if (i + 2 < raw.length) {
+        shifted[i + 2] = raw[i + 2] as number;
+      }
+    }
+    return shifted;
+  }
+  return raw.map((seg) => {
+    if (!seg || typeof seg !== "object") return seg;
+    const item = seg as { x?: unknown; y?: unknown; pressure?: unknown };
+    return {
+      ...item,
+      x: (Number(item.x) || 0) + delta.x,
+      y: (Number(item.y) || 0) + delta.y,
+    };
+  });
+}
+
+/**
+ * 将剪贴板中的 V3 子图快照水合为目标 Project 的独立舞台对象（重签发 UUID、平移坐标、映射附件与表格字段）。
+ * 不直接改写 `project.stage` 或输入的 `doc`。
+ */
+export function hydrateStageSubgraphFromV3(
+  project: Project,
+  doc: StageClipboardDocument,
+  options: {
+    delta: Vector;
+    attachmentIdMap: ReadonlyMap<string, string>;
+    pasteTimestamp?: number;
+    createUuid?: () => string;
+  },
+): HydratedClipboardSubgraph {
+  const generateUuid = options.createUuid ?? (() => crypto.randomUUID());
+  const pasteTimestamp = Math.trunc(options.pasteTimestamp ?? Date.now());
+  const targetDocId = project.v3DocId ?? project.docId ?? null;
+  const isSameDoc = Boolean(doc.sourceDocId && targetDocId && doc.sourceDocId === targetDocId);
+  const targetColumns = project.table?.columns ?? [];
+
+  const entityUuidMap = new Map<string, string>();
+  for (const item of doc.entities) {
+    entityUuidMap.set(item.record.uuid, generateUuid());
+  }
+
+  const orderedEntries: Array<{ sortOrder: number; obj: StageObject }> = [];
+  const entities: Entity[] = [];
+  const topLevelEntities: Entity[] = [];
+  const edges: StageObject[] = [];
+  const associations: StageObject[] = [];
+  const newEntityByUuid = new Map<string, Entity>();
+  const newObjectByUuid = new Map<string, StageObject>();
+  const objectUuidMap = new Map<string, string>(entityUuidMap);
+  const sectionRecords: Array<{
+    newUuid: string;
+    mappedParentUuid: string | null;
+    childOrder: string[] | null;
+    section: Section;
+  }> = [];
+  const childrenByParentSection = new Map<string, Entity[]>();
+
+  for (const item of doc.entities) {
+    const rec = item.record;
+    const newUuid = entityUuidMap.get(rec.uuid)!;
+    const props = structuredClone(safeJsonParse<Record<string, unknown>>(rec.propsJson, EMPTY_PROPS));
+    const details = structuredClone(safeJsonParse<Value>(rec.detailsJson, []));
+
+    if (
+      (rec.kind === "image" || rec.kind === "svg" || rec.kind === "media" || rec.kind === "reference") &&
+      typeof props.attachmentId === "string" &&
+      props.attachmentId.length > 0
+    ) {
+      props.attachmentId = options.attachmentIdMap.get(props.attachmentId) ?? props.attachmentId;
+    }
+
+    let mappedChildOrder: string[] | null = null;
+    if (rec.kind === "section" && Array.isArray(props.childOrder)) {
+      mappedChildOrder = props.childOrder
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => entityUuidMap.get(id))
+        .filter((id): id is string => Boolean(id));
+      props.childOrder = mappedChildOrder;
+    }
+
+    if (rec.kind === "pen_stroke") {
+      props.segments = shiftPenStrokeSegmentsRaw(props.segments, options.delta);
+    }
+
+    const mappedTableFields = mapTableFieldsForTargetProject(
+      item.tableFields,
+      doc.sourceColumns ?? [],
+      targetColumns,
+      isSameDoc,
+    );
+
+    const { entity, section } = instantiateEntityFromHydration(
+      project,
+      rec.kind,
+      newUuid,
+      rec.text,
+      rec.x + options.delta.x,
+      rec.y + options.delta.y,
+      rec.w,
+      rec.h,
+      pasteTimestamp,
+      pasteTimestamp,
+      props,
+      details,
+      mappedTableFields,
+    );
+
+    if (!entity) continue;
+    entities.push(entity);
+    newEntityByUuid.set(newUuid, entity);
+    newObjectByUuid.set(newUuid, entity);
+    orderedEntries.push({ sortOrder: rec.sortOrder, obj: entity });
+
+    const mappedParentUuid = rec.parentSectionUuid ? (entityUuidMap.get(rec.parentSectionUuid) ?? null) : null;
+    if (mappedParentUuid === null) {
+      topLevelEntities.push(entity);
+    } else {
+      let list = childrenByParentSection.get(mappedParentUuid);
+      if (!list) {
+        list = [];
+        childrenByParentSection.set(mappedParentUuid, list);
+      }
+      list.push(entity);
+    }
+
+    if (section) {
+      sectionRecords.push({
+        newUuid,
+        mappedParentUuid,
+        childOrder: mappedChildOrder,
+        section,
+      });
+    }
+  }
+
+  for (const rec of doc.edges) {
+    const newSourceUuid = entityUuidMap.get(rec.sourceUuid);
+    const newTargetUuid = entityUuidMap.get(rec.targetUuid);
+    if (!newSourceUuid || !newTargetUuid) continue;
+    const src = newEntityByUuid.get(newSourceUuid);
+    const dst = newEntityByUuid.get(newTargetUuid);
+    if (!(src instanceof ConnectableEntity) || !(dst instanceof ConnectableEntity)) continue;
+
+    const newEdgeUuid = generateUuid();
+    const props = structuredClone(safeJsonParse<Record<string, unknown>>(rec.propsJson, EMPTY_PROPS));
+    if (rec.kind === "cr_spline" && Array.isArray(props.controlPoints)) {
+      props.controlPoints = props.controlPoints.map((pt) =>
+        Array.isArray(pt) && pt.length >= 2 ? [Number(pt[0]) + options.delta.x, Number(pt[1]) + options.delta.y] : pt,
+      );
+    }
+
+    const edge = instantiateEdgeFromHydration(project, rec.kind, newEdgeUuid, src, dst, rec.text, props);
+    objectUuidMap.set(rec.uuid, newEdgeUuid);
+    newObjectByUuid.set(newEdgeUuid, edge);
+    edges.push(edge);
+    orderedEntries.push({ sortOrder: rec.sortOrder, obj: edge });
+  }
+
+  for (const rec of doc.associations) {
+    const props = structuredClone(safeJsonParse<Record<string, unknown>>(rec.propsJson, EMPTY_PROPS));
+    const oldMemberUuids = safeJsonParse<string[]>(rec.memberUuidsJson, []);
+
+    if (rec.kind === "multi_target") {
+      const members = oldMemberUuids
+        .map((oldId) => {
+          const newId = entityUuidMap.get(oldId);
+          return newId ? newEntityByUuid.get(newId) : undefined;
+        })
+        .filter((m): m is ConnectableEntity => m instanceof ConnectableEntity);
+      if (members.length < 2) continue;
+
+      const rectRatesRaw = Array.isArray(props.rectRates) ? props.rectRates : [];
+      const rectRates =
+        rectRatesRaw.length === members.length
+          ? rectRatesRaw.map((r) => decodeVector(r))
+          : members.map(() => Vector.same(0.5));
+      const newAssocUuid = generateUuid();
+      const hyper = new MultiTargetUndirectedEdge(project, {
+        uuid: newAssocUuid,
+        associationList: members,
+        text: typeof props.text === "string" ? props.text : "",
+        color: decodeColor(props.color),
+        rectRates,
+        centerRate: decodeVector(props.centerRate),
+        arrow: (typeof props.arrow === "string" ? props.arrow : "none") as UndirectedEdgeArrowType,
+        arrowType: (typeof props.arrowType === "string" ? props.arrowType : "default") as UndirectedEdgeArrowShape,
+        renderType: (typeof props.renderType === "string"
+          ? props.renderType
+          : "line") as MultiTargetUndirectedEdgeRenderType,
+        lineType: (typeof props.lineType === "string" ? props.lineType : "solid") as UndirectedEdgeLineType,
+        padding: typeof props.padding === "number" ? props.padding : 10,
+      });
+      objectUuidMap.set(rec.uuid, newAssocUuid);
+      newObjectByUuid.set(newAssocUuid, hyper);
+      associations.push(hyper);
+      orderedEntries.push({ sortOrder: rec.sortOrder, obj: hyper });
+    } else if (rec.kind === "sync") {
+      const members = oldMemberUuids
+        .map((oldId) => {
+          const newId = objectUuidMap.get(oldId);
+          return newId ? newObjectByUuid.get(newId) : undefined;
+        })
+        .filter((m): m is StageObject => m !== undefined);
+      if (members.length < 2) continue;
+
+      const keys = Array.isArray(props.keys)
+        ? props.keys.filter((k): k is SyncableKey => k === "text" || k === "color" || k === "details")
+        : (["text", "color", "details"] as SyncableKey[]);
+      const newSyncUuid = generateUuid();
+      const sync = new SyncAssociation(project, {
+        uuid: newSyncUuid,
+        keys,
+        associationList: members,
+        color: decodeColor(props.color),
+      });
+      objectUuidMap.set(rec.uuid, newSyncUuid);
+      newObjectByUuid.set(newSyncUuid, sync);
+      associations.push(sync);
+      orderedEntries.push({ sortOrder: rec.sortOrder, obj: sync });
+    }
+  }
+
+  for (const item of sectionRecords) {
+    const { newUuid, childOrder, section } = item;
+    const byParent = childrenByParentSection.get(newUuid) ?? [];
+    if (!childOrder || childOrder.length === 0) {
+      section.children = byParent;
+    } else {
+      const seen = new Set<string>();
+      const children: Entity[] = [];
+      for (const childId of childOrder) {
+        if (seen.has(childId) || childId === newUuid) continue;
+        const child = newEntityByUuid.get(childId);
+        if (child) {
+          seen.add(childId);
+          children.push(child);
+        }
+      }
+      for (const child of byParent) {
+        if (seen.has(child.uuid) || child.uuid === newUuid) continue;
+        seen.add(child.uuid);
+        children.push(child);
+      }
+      section.children = children;
+    }
+    for (const child of section.children) {
+      child.parentSection = section;
+    }
+  }
+
+  if (sectionRecords.some((item) => item.section.isCollapsed)) {
+    const prevSuppress = project.docCommandBus?.isSuppressingTracking ?? false;
+    project.docCommandBus?.setSuppressTracking(true);
+    try {
+      for (const { mappedParentUuid, section } of sectionRecords) {
+        if (mappedParentUuid === null) {
+          section.adjustChildrenStateByCollapse();
+        }
+      }
+    } finally {
+      project.docCommandBus?.setSuppressTracking(prevSuppress);
+    }
+  }
+
+  orderedEntries.sort((a, b) => a.sortOrder - b.sortOrder);
+
+  return {
+    objects: orderedEntries.map((entry) => entry.obj),
+    entities,
+    topLevelEntities,
+    edges,
+    associations,
   };
 }

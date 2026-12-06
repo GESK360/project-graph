@@ -20,11 +20,10 @@ import { Settings } from "@/core/service/Settings";
 export class CopyEngineText {
   constructor(private project: Project) {}
 
-  async copyEnginePastePlainText(item: string) {
+  async copyEnginePastePlainText(item: string, targetWorldLocation?: Vector) {
+    const pasteLocation = targetWorldLocation ?? this.project.renderer.transformView2World(MouseLocation.vector());
     let entity: Entity;
-    const collisionBox = new CollisionBox([
-      new Rectangle(this.project.renderer.transformView2World(MouseLocation.vector()), Vector.getZero()),
-    ]);
+    const collisionBox = new CollisionBox([new Rectangle(pasteLocation.clone(), Vector.getZero())]);
 
     if (isSvgString(item)) {
       // 是SVG类型
@@ -38,9 +37,7 @@ export class CopyEngineText {
       entity = new UrlNode(this.project, {
         title: "链接",
         url: item,
-        collisionBox: new CollisionBox([
-          new Rectangle(this.project.renderer.transformView2World(MouseLocation.vector()), new Vector(300, 150)),
-        ]),
+        collisionBox: new CollisionBox([new Rectangle(pasteLocation.clone(), new Vector(300, 150))]),
       });
       entity.move(
         new Vector(-entity.collisionBox.getRectangle().width / 2, -entity.collisionBox.getRectangle().height / 2),
@@ -61,9 +58,7 @@ export class CopyEngineText {
           title: text,
           uuid: crypto.randomUUID(),
           url: url,
-          collisionBox: new CollisionBox([
-            new Rectangle(this.project.renderer.transformView2World(MouseLocation.vector()), new Vector(300, 150)),
-          ]),
+          collisionBox: new CollisionBox([new Rectangle(pasteLocation.clone(), new Vector(300, 150))]),
         });
         entity.move(
           new Vector(-entity.collisionBox.getRectangle().width / 2, -entity.collisionBox.getRectangle().height / 2),
@@ -82,9 +77,7 @@ export class CopyEngineText {
 
         // 是绝对文件路径类型
         const { emoji, name } = PathString.getEmojiAndNameByPath(processedItem);
-        const collisionBox = new CollisionBox([
-          new Rectangle(this.project.renderer.transformView2World(MouseLocation.vector()), Vector.getZero()),
-        ]);
+        const collisionBox = new CollisionBox([new Rectangle(pasteLocation.clone(), Vector.getZero())]);
         entity = new TextNode(this.project, {
           text: `${emoji}${name}`,
           details: DetailsManager.markdownToDetails(processedItem),
@@ -106,9 +99,7 @@ export class CopyEngineText {
             details: DetailsManager.markdownToDetails(item),
           });
         } else {
-          let collisionBox = new CollisionBox([
-            new Rectangle(this.project.renderer.transformView2World(MouseLocation.vector()), Vector.getZero()),
-          ]);
+          let collisionBox = new CollisionBox([new Rectangle(pasteLocation.clone(), Vector.getZero())]);
           const threshold = Settings.textNodeBigContentThresholdWhenPaste;
           const pasteMode = Settings.textNodePasteSizeAdjustMode;
 
@@ -116,9 +107,7 @@ export class CopyEngineText {
           switch (pasteMode) {
             case "manual":
               sizeAdjust = "manual";
-              collisionBox = new CollisionBox([
-                new Rectangle(this.project.renderer.transformView2World(MouseLocation.vector()), new Vector(400, 100)),
-              ]);
+              collisionBox = new CollisionBox([new Rectangle(pasteLocation.clone(), new Vector(400, 100))]);
               break;
             case "auto":
               sizeAdjust = "auto";
@@ -128,12 +117,7 @@ export class CopyEngineText {
               const isBigContent = item.length > threshold;
               sizeAdjust = isBigContent ? "manual" : "auto";
               if (isBigContent) {
-                collisionBox = new CollisionBox([
-                  new Rectangle(
-                    this.project.renderer.transformView2World(MouseLocation.vector()),
-                    new Vector(400, 100),
-                  ),
-                ]);
+                collisionBox = new CollisionBox([new Rectangle(pasteLocation.clone(), new Vector(400, 100))]);
               }
               break;
             }
@@ -162,9 +146,7 @@ export class CopyEngineText {
       this.project.stageManager.add(entity);
       // 添加到section
 
-      const mouseSections = this.project.sectionMethods.getSectionsByInnerLocation(
-        this.project.renderer.transformView2World(MouseLocation.vector()),
-      );
+      const mouseSections = this.project.sectionMethods.getSectionsByInnerLocation(pasteLocation);
 
       if (mouseSections.length > 0) {
         this.project.stageManager.goInSection([entity], mouseSections[0]);
