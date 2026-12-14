@@ -3614,7 +3614,7 @@ export class StageTableService implements Service {
    */
   public selectRowsOnCanvas(
     uuids: string[],
-    options: { focusCamera?: boolean; alwaysCenterSingle?: boolean; panelWidthPx?: number } = {},
+    options: { focusCamera?: boolean; alwaysCenterSingle?: boolean; panelWidthPx?: number; instant?: boolean } = {},
   ): void {
     const seen = new Set<string>();
     const targets: ConnectableEntity[] = [];
@@ -3660,6 +3660,7 @@ export class StageTableService implements Service {
       options.focusCamera !== undefined ? options.focusCamera : (Settings.stageTableAutoFocusCanvasOnSelect ?? true);
 
     if (shouldFocusCamera && targets.length > 0) {
+      this.project.camera.skipResetOnOpen?.();
       const rects = targets.map((entity) => entity.collisionBox.getRectangle());
       const boundingRect = Rectangle.getBoundingRectangle(rects);
       const scale = this.project.camera.currentScale || 1;
@@ -3673,7 +3674,15 @@ export class StageTableService implements Service {
           boundingRect.center.x + effectivePanelWidth / (2 * scale),
           boundingRect.center.y,
         );
-        this.project.camera.bombMove(cameraTarget, 24);
+        if (options.instant) {
+          this.project.camera.stopImmediately?.();
+          this.project.camera.location = cameraTarget;
+          if (viewWidth > 0 && viewHeight > 0) {
+            this.project.renderer?.tick?.(true);
+          }
+        } else {
+          this.project.camera.bombMove(cameraTarget, 24);
+        }
       } else {
         const fitsCurrentScale =
           viewWidth > 0 &&
@@ -3685,7 +3694,15 @@ export class StageTableService implements Service {
             boundingRect.center.x + effectivePanelWidth / (2 * scale),
             boundingRect.center.y,
           );
-          this.project.camera.bombMove(cameraTarget, 24);
+          if (options.instant) {
+            this.project.camera.stopImmediately?.();
+            this.project.camera.location = cameraTarget;
+            if (viewWidth > 0 && viewHeight > 0) {
+              this.project.renderer?.tick?.(true);
+            }
+          } else {
+            this.project.camera.bombMove(cameraTarget, 24);
+          }
         } else {
           this.project.camera.resetByRectangle(boundingRect);
         }
@@ -3704,13 +3721,14 @@ export class StageTableService implements Service {
   /**
    * 将画布镜头聚焦到指定行对应的节点，并按扣除右侧表格宽度后的左侧可视区中心对齐。
    */
-  public focusRowOnCanvas(uuid: string, panelWidthPx: number = 0): void {
+  public focusRowOnCanvas(uuid: string, panelWidthPx: number = 0, options?: { instant?: boolean }): void {
     const entity = this.project.stageManager.get(uuid);
     if (!entity || !isTableRowEntity(entity)) return;
     this.selectRowsOnCanvas([uuid], {
       focusCamera: true,
       alwaysCenterSingle: true,
       panelWidthPx,
+      instant: options?.instant,
     });
     this.scheduleCanvasSelectionSync();
   }

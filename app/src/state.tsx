@@ -47,6 +47,9 @@ export const workspaceReopeningAtom = atom(false);
 
 export const isClassroomModeAtom = atom(false);
 export const stageTableOpenAtom = atom(false);
+export type StageTableDockScopeMode = "current_doc" | "current_folder" | "workspace";
+export const stageTableDockScopeAtom = atom<StageTableDockScopeMode>("current_doc");
+export const stageTableDockFolderPathAtom = atom<string | null>(null);
 // export const isPrivacyModeAtom = atom(false);
 export const nextProjectIdAtom = atom(1);
 export const isWindowAlwaysOnTopAtom = atom<boolean>(false);

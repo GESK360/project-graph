@@ -372,4 +372,25 @@ describe("TabWorkspace", () => {
     expect(findTabGroupByTabId(rootAfterDock, sidebar.id)?.tabIds).toEqual([sidebar.id]);
     expect(findTabGroupByTabId(rootAfterDock, floating.id)?.id).not.toBe(FIXED_SIDE_GROUP_IDS.workspace);
   });
+
+  it("focuses docked tabs without cloning tabsAtom and skips redundant updates when already focused", () => {
+    const first = TabWorkspace.open(Object.assign(new TestTab({}), { uri: URI.file("/first.prg") }));
+    const second = TabWorkspace.open(Object.assign(new TestTab({}), { uri: URI.file("/second.prg") }));
+    const tabsBefore = store.get(tabsAtom);
+
+    TabWorkspace.focus(first.id);
+    expect(store.get(activeTabAtom)).toBe(first);
+    expect(store.get(activeResourceTabAtom)).toBe(first);
+    expect(findTabGroupByTabId(store.get(tabGroupRootAtom), first.id)?.activeTabId).toBe(first.id);
+    expect(store.get(tabsAtom)).toBe(tabsBefore);
+
+    const rootAfterFirst = store.get(tabGroupRootAtom);
+    TabWorkspace.focus(first.id);
+    expect(store.get(tabGroupRootAtom)).toBe(rootAfterFirst);
+    expect(store.get(tabsAtom)).toBe(tabsBefore);
+
+    TabWorkspace.focus(second.id);
+    expect(store.get(activeTabAtom)).toBe(second);
+    expect(store.get(tabsAtom)).toBe(tabsBefore);
+  });
 });

@@ -80,6 +80,16 @@ function safeParseJson<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
+function scopesEqual(a: WorkspaceTableScope | null, b: WorkspaceTableScope | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.kind !== b.kind || a.paths.length !== b.paths.length) return false;
+  for (let i = 0; i < a.paths.length; i += 1) {
+    if (a.paths[i] !== b.paths[i]) return false;
+  }
+  return true;
+}
+
 interface WorkspaceStoredView extends TableViewSchema {
   scope: WorkspaceTableScope;
 }
@@ -181,6 +191,7 @@ export class WorkspaceTableSource implements TableDataSource {
   private defaultCreateDocId: string | null;
   private initialViewType: TableViewType | null;
   private disposed = false;
+  private lastJumpAt = 0;
   private unlistenIndex: (() => void) | null = null;
   private readonly rowDocIdMap = new Map<string, string>();
   private readonly rowCacheByKey = new Map<string, StageTableRow>();
@@ -334,6 +345,7 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   public setOverrideScope(scope: WorkspaceTableScope | null): void {
+    if (scopesEqual(this.overrideScope, scope)) return;
     this.overrideScope = scope;
     this.notifyChange();
   }
@@ -1498,6 +1510,10 @@ export class WorkspaceTableSource implements TableDataSource {
     }
   }
 
+  public getLastJumpTimestamp(): number {
+    return this.lastJumpAt;
+  }
+
   /**
    * 跨文件行跳转：自动打开/聚焦目标 `.prg` Tab 并平滑移动摄像机选中该节点。
    */
@@ -1506,6 +1522,7 @@ export class WorkspaceTableSource implements TableDataSource {
     if (!resolvedDocId) return;
     const doc = this.docsById.get(resolvedDocId);
     if (!doc) return;
+    this.lastJumpAt = Date.now();
     void jumpToWorkspaceNodeByPath(doc.absPath, uuid, panelWidthPx);
   }
 
@@ -1535,6 +1552,32 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 }
 
+let jumpDepsPromise:
+  | Promise<
+      [
+        typeof import("@/core/Project"),
+        typeof import("@/core/TabWorkspace"),
+        typeof import("@/core/service/workspace/WorkspaceManager"),
+        typeof import("@/core/service/workspace/WorkspacePageOps"),
+        typeof import("@/state"),
+      ]
+    >
+  | undefined;
+let jumpRequestSeq = 0;
+
+function loadJumpDeps() {
+  if (!jumpDepsPromise) {
+    jumpDepsPromise = Promise.all([
+      import("@/core/Project"),
+      import("@/core/TabWorkspace"),
+      import("@/core/service/workspace/WorkspaceManager"),
+      import("@/core/service/workspace/WorkspacePageOps"),
+      import("@/state"),
+    ]);
+  }
+  return jumpDepsPromise;
+}
+
 /**
  * 通用跨文件节点跳转辅助函数（供跨文件表格与全局 FTS5 搜索复用）：
  * 自动打开或聚焦目标 `.prg` 标签页，待舞台就绪后平滑移动摄像机并选中节点。
@@ -1544,27 +1587,62 @@ export async function jumpToWorkspaceNodeByPath(
   nodeUuid: string,
   panelWidthPx?: number,
 ): Promise<boolean> {
-  const [{ Project }, { WorkspacePaths }, { openWorkspacePage }, { store, tabsAtom }] = await Promise.all([
-    import("@/core/Project"),
-    import("@/core/service/workspace/WorkspaceManager"),
-    import("@/core/service/workspace/WorkspacePageOps"),
-    import("@/state"),
-  ]);
+  const seq = ++jumpRequestSeq;
+  const [
+    { Project },
+    { TabWorkspace },
+    { WorkspacePaths },
+    { openWorkspacePage },
+    { activeResourceTabAtom, store, tabsAtom },
+  ] = await loadJumpDeps();
+  if (seq !== jumpRequestSeq) return false;
   const normalized = WorkspacePaths.normalize(absPath);
-  await openWorkspacePage(normalized);
-  const project = store
-    .get(tabsAtom)
-    .find(
-      (tab): tab is InstanceType<typeof Project> =>
-        tab instanceof Project &&
-        !tab.closing &&
-        tab.uri.scheme === "file" &&
-        WorkspacePaths.normalize(tab.uri.fsPath) === normalized,
-    );
+
+  const findOpen = () =>
+    store
+      .get(tabsAtom)
+      .find(
+        (tab): tab is InstanceType<typeof Project> =>
+          tab instanceof Project &&
+          !tab.closing &&
+          tab.uri.scheme === "file" &&
+          WorkspacePaths.normalize(tab.uri.fsPath) === normalized,
+      );
+
+  const existing = findOpen();
+  if (existing) {
+    const isSameCanvas = store.get(activeResourceTabAtom) === existing;
+    if (isSameCanvas) {
+      existing.stageTable?.focusRowOnCanvas?.(nodeUuid, panelWidthPx);
+      return true;
+    }
+    // 切换前先将目标画布相机定位到目标节点，避免 Canvas.mount() 在旧坐标额外渲染一帧或解码旧视口位图。
+    existing.camera?.skipResetOnOpen?.();
+    existing.stageTable?.focusRowOnCanvas?.(nodeUuid, panelWidthPx, { instant: true });
+    TabWorkspace.focus(existing.id);
+    if (panelWidthPx && !(existing.renderer?.w > 0)) {
+      requestAnimationFrame(() => {
+        if (seq === jumpRequestSeq && !existing.closing) {
+          existing.stageTable?.focusRowOnCanvas?.(nodeUuid, panelWidthPx, { instant: true });
+        }
+      });
+    }
+    return true;
+  }
+
+  await openWorkspacePage(normalized, { silent: true });
+  if (seq !== jumpRequestSeq) return false;
+  const project = findOpen();
   if (!project) return false;
-  requestAnimationFrame(() => {
-    project.stageTable?.focusRowOnCanvas?.(nodeUuid, panelWidthPx);
-  });
+  project.camera?.skipResetOnOpen?.();
+  project.stageTable?.focusRowOnCanvas?.(nodeUuid, panelWidthPx, { instant: true });
+  if (panelWidthPx && !(project.renderer?.w > 0)) {
+    requestAnimationFrame(() => {
+      if (seq === jumpRequestSeq && !project.closing) {
+        project.stageTable?.focusRowOnCanvas?.(nodeUuid, panelWidthPx, { instant: true });
+      }
+    });
+  }
   return true;
 }
 

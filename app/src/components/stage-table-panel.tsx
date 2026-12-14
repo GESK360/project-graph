@@ -139,6 +139,8 @@ import {
   UnfoldVertical,
   X,
 } from "lucide-react";
+import { stageTableDockFolderPathAtom, stageTableDockScopeAtom } from "@/state";
+import { useAtom, useAtomValue } from "jotai";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -999,6 +1001,23 @@ function NonTableViewBridge({
   );
 }
 
+function resolveProjectRelFolder(
+  project: Project | null | undefined,
+  workspaceRoot: string | null,
+): { isInsideWorkspace: boolean; currentRelFolder: string } {
+  if (!project || !workspaceRoot || project.uri?.scheme !== "file") {
+    return { isInsideWorkspace: false, currentRelFolder: "" };
+  }
+  const normRoot = workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+  const normFile = project.uri.fsPath.replace(/\\/g, "/");
+  if (!normFile.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) {
+    return { isInsideWorkspace: false, currentRelFolder: "" };
+  }
+  const rel = normFile.slice(normRoot.length + 1);
+  const idx = rel.lastIndexOf("/");
+  return { isInsideWorkspace: true, currentRelFolder: idx > 0 ? rel.slice(0, idx) : "" };
+}
+
 export default function StageTablePanel({
   project,
   dataSource: externalDataSource,
@@ -1006,26 +1025,13 @@ export default function StageTablePanel({
   project?: Project | null;
   dataSource?: TableDataSource;
 }) {
-  const { t } = useTranslation("stageTable");
-  const [revision, setRevision] = useState(0);
-  const [propertySearch, setPropertySearch] = useState("");
-  const [collapsedPropertyGroups, setCollapsedPropertyGroups] = useState<Set<"system" | "custom">>(() => new Set());
-  const [groupPopoverOpen, setGroupPopoverOpen] = useState(false);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const tableGridRef = useRef<HTMLTableElement | null>(null);
-
-  // 单例共享图片上传 input（避免 5,000 行每行挂载 1 个 input[type=file]）
-  const rowImageUploadRef = useRef<HTMLInputElement>(null);
-  const rowImageUploadTargetRef = useRef<{ rowUuid: string; docId?: string } | null>(null);
-
-  // 入口 1：画布分屏顶部「范围切换」（当前画布 / 当前文件夹 / 整个工作空间）
-  const [dockScopeMode, setDockScopeMode] = useState<"current_doc" | "current_folder" | "workspace">("current_doc");
-  const [dockWorkspaceSource, setDockWorkspaceSource] = useState<WorkspaceTableSource | null>(null);
-  const [workspaceColumnsDialogOpen, setWorkspaceColumnsDialogOpen] = useState(false);
-  const [scopeSearch, setScopeSearch] = useState("");
-
+  const dockScopeMode = useAtomValue(stageTableDockScopeAtom);
+  const [, setDockFolderPath] = useAtom(stageTableDockFolderPathAtom);
   const [workspaceRoot, setWorkspaceRoot] = useState<string | null>(null);
+  const activeProjectRef = useRef<Project | null>(project ?? null);
+  activeProjectRef.current = project ?? null;
+  const dockWorkspaceSourceRef = useRef<WorkspaceTableSource | null>(null);
+
   useEffect(() => {
     if (!WorkspaceClient.isAvailable()) {
       setWorkspaceRoot(null);
@@ -1047,48 +1053,139 @@ export default function StageTablePanel({
       unsubscribe?.();
     };
   }, []);
-  const canSwitchDockScope = Boolean(project && !externalDataSource && workspaceRoot && WorkspaceClient.isAvailable());
-
-  const currentRelFolder = useMemo(() => {
-    if (!project || !workspaceRoot || project.uri?.scheme !== "file") return "";
-    const normRoot = workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
-    const normFile = project.uri.fsPath.replace(/\\/g, "/");
-    if (!normFile.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) return "";
-    const rel = normFile.slice(normRoot.length + 1);
-    const idx = rel.lastIndexOf("/");
-    return idx > 0 ? rel.slice(0, idx) : "";
-  }, [project, workspaceRoot]);
 
   useEffect(() => {
-    setDockScopeMode("current_doc");
-  }, [project]);
+    dockWorkspaceSourceRef.current?.setDefaultCreateDocId(project?.v3DocId ?? null);
+  }, [project?.v3DocId]);
+
+  const { isInsideWorkspace, currentRelFolder } = useMemo(
+    () => resolveProjectRelFolder(project, workspaceRoot),
+    [project, workspaceRoot],
+  );
+
+  const prevProjectRef = useRef(project);
+  useEffect(() => {
+    const prevProject = prevProjectRef.current;
+    prevProjectRef.current = project;
+    if (prevProject === project) return;
+    if (dockScopeMode !== "current_folder" || !isInsideWorkspace) return;
+    const ws = dockWorkspaceSourceRef.current;
+    const isRecentJump = Boolean(ws && Date.now() - ws.getLastJumpTimestamp() < 2000);
+    if (!isRecentJump) {
+      setDockFolderPath(currentRelFolder);
+    }
+  }, [project, dockScopeMode, isInsideWorkspace, currentRelFolder, setDockFolderPath]);
+
+  const isDockedMode = Boolean(project && !externalDataSource);
+  const canUseDockWorkspace = Boolean(isDockedMode && workspaceRoot && WorkspaceClient.isAvailable());
+  const effectiveProject = canUseDockWorkspace && dockScopeMode !== "current_doc" ? null : (project ?? null);
+
+  return (
+    <StageTablePanelInner
+      project={effectiveProject}
+      isDockedMode={isDockedMode}
+      workspaceRoot={workspaceRoot}
+      activeProjectRef={activeProjectRef}
+      dockWorkspaceSourceRef={dockWorkspaceSourceRef}
+      dataSource={externalDataSource}
+    />
+  );
+}
+
+const StageTablePanelInner = React.memo(function StageTablePanelInner({
+  project,
+  isDockedMode,
+  workspaceRoot,
+  activeProjectRef,
+  dockWorkspaceSourceRef,
+  dataSource: externalDataSource,
+}: {
+  project?: Project | null;
+  isDockedMode: boolean;
+  workspaceRoot: string | null;
+  activeProjectRef: React.RefObject<Project | null>;
+  dockWorkspaceSourceRef: React.MutableRefObject<WorkspaceTableSource | null>;
+  dataSource?: TableDataSource;
+}) {
+  const { t } = useTranslation("stageTable");
+  const [revision, setRevision] = useState(0);
+  const [propertySearch, setPropertySearch] = useState("");
+  const [collapsedPropertyGroups, setCollapsedPropertyGroups] = useState<Set<"system" | "custom">>(() => new Set());
+  const [groupPopoverOpen, setGroupPopoverOpen] = useState(false);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const tableGridRef = useRef<HTMLTableElement | null>(null);
+
+  // 单例共享图片上传 input（避免 5,000 行每行挂载 1 个 input[type=file]）
+  const rowImageUploadRef = useRef<HTMLInputElement>(null);
+  const rowImageUploadTargetRef = useRef<{ rowUuid: string; docId?: string } | null>(null);
+
+  // 入口 1：画布分屏顶部「范围切换」（当前画布 / 当前文件夹 / 整个工作空间）
+  const [dockScopeMode, setDockScopeMode] = useAtom(stageTableDockScopeAtom);
+  const [dockFolderPath, setDockFolderPath] = useAtom(stageTableDockFolderPathAtom);
+  const [dockWorkspaceSource, setDockWorkspaceSource] = useState<WorkspaceTableSource | null>(null);
+  dockWorkspaceSourceRef.current = dockWorkspaceSource;
+  const [workspaceColumnsDialogOpen, setWorkspaceColumnsDialogOpen] = useState(false);
+  const [scopeSearch, setScopeSearch] = useState("");
+
+  const canSwitchDockScope = Boolean(
+    isDockedMode && !externalDataSource && workspaceRoot && WorkspaceClient.isAvailable(),
+  );
+
+  const { currentRelFolder } = useMemo(
+    () => resolveProjectRelFolder(project ?? activeProjectRef.current, workspaceRoot),
+    [project, activeProjectRef, workspaceRoot],
+  );
+
+  const effectiveDockFolderPath = dockFolderPath ?? currentRelFolder;
+  const isDockWorkspaceMode = canSwitchDockScope && dockScopeMode !== "current_doc";
+  const desiredDockWorkspaceScope = useMemo<WorkspaceTableScope>(
+    () =>
+      dockScopeMode === "current_folder" && effectiveDockFolderPath
+        ? { kind: "folders", paths: [effectiveDockFolderPath] }
+        : { kind: "all", paths: [] },
+    [dockScopeMode, effectiveDockFolderPath],
+  );
+  const desiredDockWorkspaceScopeRef = useRef(desiredDockWorkspaceScope);
+  desiredDockWorkspaceScopeRef.current = desiredDockWorkspaceScope;
 
   useEffect(() => {
-    if (!canSwitchDockScope || dockScopeMode === "current_doc") {
+    if (!isDockWorkspaceMode) {
       setDockWorkspaceSource(null);
       return;
     }
-    const scope: WorkspaceTableScope =
-      dockScopeMode === "current_folder" && currentRelFolder
-        ? { kind: "folders", paths: [currentRelFolder] }
-        : { kind: "all", paths: [] };
     const ws = createWorkspaceTableSource({
-      overrideScope: scope,
-      defaultCreateDocId: project?.v3DocId ?? null,
+      overrideScope: desiredDockWorkspaceScopeRef.current,
+      defaultCreateDocId: activeProjectRef.current?.v3DocId ?? null,
     });
     setDockWorkspaceSource(ws);
     return () => {
       ws.dispose();
     };
-  }, [canSwitchDockScope, dockScopeMode, currentRelFolder, project?.v3DocId]);
+  }, [isDockWorkspaceMode, workspaceRoot, activeProjectRef]);
 
-  const singleDocSource = useMemo(() => (project ? createSingleFileTableSource(project) : null), [project]);
-  const dataSource = useMemo<TableDataSource | null>(
+  useEffect(() => {
+    if (!dockWorkspaceSource || !isDockWorkspaceMode) return;
+    dockWorkspaceSource.setDefaultCreateDocId(activeProjectRef.current?.v3DocId ?? null);
+    dockWorkspaceSource.setOverrideScope(desiredDockWorkspaceScope);
+  }, [dockWorkspaceSource, isDockWorkspaceMode, desiredDockWorkspaceScope, activeProjectRef]);
+
+  const singleDocSource = useMemo(
     () =>
-      externalDataSource ??
-      (dockScopeMode === "current_doc" ? singleDocSource : dockWorkspaceSource) ??
-      singleDocSource,
-    [externalDataSource, dockScopeMode, singleDocSource, dockWorkspaceSource],
+      !externalDataSource && dockScopeMode === "current_doc" && project ? createSingleFileTableSource(project) : null,
+    [externalDataSource, dockScopeMode, project],
+  );
+  const lastDockDataSourceRef = useRef<TableDataSource | null>(null);
+  const rawDataSource =
+    externalDataSource ?? (dockScopeMode === "current_doc" ? singleDocSource : dockWorkspaceSource) ?? singleDocSource;
+  if (rawDataSource) {
+    lastDockDataSourceRef.current = rawDataSource;
+  } else if (!isDockWorkspaceMode) {
+    lastDockDataSourceRef.current = null;
+  }
+  const dataSource = useMemo<TableDataSource | null>(
+    () => rawDataSource ?? (isDockWorkspaceMode ? lastDockDataSourceRef.current : null),
+    [rawDataSource, isDockWorkspaceMode],
   );
 
   // 原子化外部选中态 Store（彻底避免顶层 selection state 引发全表重渲染）
@@ -1182,7 +1279,9 @@ export default function StageTablePanel({
   }, []);
 
   const isWorkspaceMode = dataSource?.scopeKind === "workspace";
-  const hasStageTableService = Boolean(dataSource && (isWorkspaceMode || project?.getService?.("stageTable")));
+  const hasStageTableService = Boolean(
+    dataSource && (isWorkspaceMode || (project ?? activeProjectRef.current)?.getService?.("stageTable")),
+  );
 
   // 计算视图配置与表结构（仅在 revision/dataSource 变化时更新）
   const activeView = hasStageTableService && dataSource ? dataSource.getActiveView() : null;
@@ -2903,7 +3002,7 @@ export default function StageTablePanel({
     });
   }
 
-  const layoutDepsKey = `${project?.uri?.toString?.() ?? dataSource.scopeKind}:${effectiveTotalRowCount}:${tableRowHeight}:${activeSort ? `${activeSort.columnId}:${activeSort.direction}` : ""}:${activeFilters.length}:${activeFilterConditionCount}:${frozenColumnId ?? ""}:${hasVisibleColumnGroups ? 1 : 0}:${visibleColumnIds.map((c) => `${c}=${getColumnWidth(c)}`).join(",")}`;
+  const layoutDepsKey = `${isWorkspaceMode ? dataSource.scopeKind : (project?.uri?.toString?.() ?? dataSource.scopeKind)}:${effectiveTotalRowCount}:${tableRowHeight}:${activeSort ? `${activeSort.columnId}:${activeSort.direction}` : ""}:${activeFilters.length}:${activeFilterConditionCount}:${frozenColumnId ?? ""}:${hasVisibleColumnGroups ? 1 : 0}:${visibleColumnIds.map((c) => `${c}=${getColumnWidth(c)}`).join(",")}`;
 
   const systemColumnLabels: Partial<Record<SystemColumnId, string>> = {
     name: t("columns.name"),
@@ -3500,77 +3599,65 @@ export default function StageTablePanel({
         {(canSwitchDockScope || isWorkspaceMode) && (
           <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
             {canSwitchDockScope && (
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    data-stage-table-dock-scope-trigger
-                    className={cn(
-                      "border-border/70 hover:bg-accent inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] transition-colors select-none",
-                      dockScopeMode !== "current_doc"
-                        ? "border-primary/50 bg-primary/10 text-primary font-medium"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {dockScopeMode === "current_doc" ? (
-                      <FileText className="size-3" />
-                    ) : dockScopeMode === "current_folder" ? (
-                      <Folder className="size-3" />
-                    ) : (
-                      <Globe className="size-3" />
-                    )}
-                    <span>
-                      {dockScopeMode === "current_doc"
-                        ? t("scope.currentDoc")
-                        : dockScopeMode === "current_folder"
-                          ? t("scope.currentFolder")
-                          : t("scope.allWorkspace")}
-                    </span>
-                    <ChevronDown className="size-3 opacity-70" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  className="w-44 p-1 text-xs select-none"
-                  onWheel={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                >
-                  {(
-                    [
-                      { id: "current_doc", label: t("scope.currentDoc"), icon: FileText },
-                      ...(currentRelFolder
-                        ? [{ id: "current_folder" as const, label: t("scope.currentFolder"), icon: Folder }]
-                        : []),
-                      { id: "workspace", label: t("scope.allWorkspace"), icon: Globe },
-                    ] as Array<{
-                      id: "current_doc" | "current_folder" | "workspace";
-                      label: string;
-                      icon: typeof FileText;
-                    }>
-                  ).map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setDockScopeMode(item.id);
-                          setActiveEditor(null);
-                          selectionStore.clear();
-                        }}
-                        className="hover:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left"
-                      >
-                        <Icon className="text-muted-foreground size-3.5" />
-                        <span className="flex-1 truncate">{item.label}</span>
-                        {dockScopeMode === item.id && <Check className="text-primary size-3.5" />}
-                      </button>
-                    );
-                  })}
-                </PopoverContent>
-              </Popover>
+              <div
+                role="group"
+                data-stage-table-dock-scope-group
+                className="border-border/70 inline-flex h-6 shrink-0 items-center overflow-hidden rounded-md border select-none"
+              >
+                {(
+                  [
+                    { id: "current_doc", label: t("scope.currentDoc"), icon: FileText },
+                    { id: "current_folder", label: t("scope.currentFolder"), icon: Folder },
+                    { id: "workspace", label: t("scope.allWorkspace"), icon: Globe },
+                  ] as const
+                ).map((item, idx) => {
+                  const Icon = item.icon;
+                  const active = dockScopeMode === item.id;
+                  return (
+                    <React.Fragment key={item.id}>
+                      {idx > 0 && (
+                        <div
+                          aria-hidden="true"
+                          data-stage-table-dock-scope-divider
+                          className="bg-border/70 h-3.5 w-px shrink-0"
+                        />
+                      )}
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            data-stage-table-dock-scope={item.id}
+                            aria-label={item.label}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setDockScopeMode(item.id);
+                              if (item.id === "current_folder") {
+                                setDockFolderPath(
+                                  resolveProjectRelFolder(activeProjectRef.current, workspaceRoot).currentRelFolder,
+                                );
+                              }
+                              setActiveEditor(null);
+                              selectionStore.clear();
+                            }}
+                            className={cn(
+                              "inline-flex h-full w-7 shrink-0 cursor-pointer items-center justify-center transition-colors",
+                              active
+                                ? "bg-primary/15 text-primary"
+                                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                            )}
+                          >
+                            <Icon className="size-3.5" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom">{item.label}</TooltipContent>
+                      </Tooltip>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
             )}
 
-            {isWorkspaceMode && !project && dataSource.setScope && (
+            {isWorkspaceMode && !isDockedMode && dataSource.setScope && (
               <Popover
                 onOpenChange={(open) => {
                   if (!open) setScopeSearch("");
@@ -5147,4 +5234,4 @@ export default function StageTablePanel({
       />
     </div>
   );
-}
+});

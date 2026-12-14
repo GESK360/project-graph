@@ -499,6 +499,36 @@ describe("StageTableService & .prg v2.8.0", () => {
     expect(node.isSelected).toBe(true);
   });
 
+  it("focuses instantly without bombMove and skips open camera reset when instant=true", () => {
+    const project = createTestHarness();
+    const node = new TextNode(project as never, {
+      uuid: "instant-target",
+      text: "Instant Target",
+      collisionBox: new CollisionBox([new Rectangle(new Vector(100, 200), new Vector(80, 40))]),
+    });
+    project.stage.push(node);
+    project.stageManager.updateReferences();
+    project.camera.currentScale = 2;
+    const skipResetSpy = vi.fn();
+    const stopSpy = vi.fn();
+    const tickSpy = vi.fn();
+    (project.camera as any).skipResetOnOpen = skipResetSpy;
+    (project.camera as any).stopImmediately = stopSpy;
+    (project.camera as any).location = new Vector(0, 0);
+    (project as any).renderer = { w: 1000, h: 700, tick: tickSpy };
+    const bombSpy = vi.spyOn(project.camera, "bombMove");
+
+    project.stageTable.focusRowOnCanvas("instant-target", 480, { instant: true });
+
+    expect(skipResetSpy).toHaveBeenCalledOnce();
+    expect(stopSpy).toHaveBeenCalledOnce();
+    expect(bombSpy).not.toHaveBeenCalled();
+    expect((project.camera as any).location.x).toBeCloseTo(260);
+    expect((project.camera as any).location.y).toBeCloseTo(225);
+    expect(tickSpy).toHaveBeenCalledWith(true);
+    expect(node.isSelected).toBe(true);
+  });
+
   it("syncs system Images property bidirectionally between canvas Section/TextNode and table (even when Images column is hidden)", async () => {
     const project = createTestHarness();
     const t0 = 1700000000000;

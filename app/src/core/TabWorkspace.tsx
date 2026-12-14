@@ -273,23 +273,45 @@ export namespace TabWorkspace {
   export function focus(id: string) {
     const tab = get(id);
     if (!tab) return;
+    if (tab.layout === "docked") {
+      const root = store.get(tabGroupRootAtom);
+      const group = findTabGroupByTabId(root, id);
+      const alreadyActiveTab = store.get(activeTabAtom) === tab;
+      const alreadyActiveInGroup = !group || group.activeTabId === id;
+      const alreadyDocked = store.get(activeDockedTabAtom) === tab;
+      const alreadyResource = !isResourceTab(tab) || store.get(activeResourceTabAtom) === tab;
+      if (alreadyActiveTab && alreadyActiveInGroup && alreadyDocked && alreadyResource) {
+        return;
+      }
+      tab.zIndex = maxZIndex() + 1;
+      if (!alreadyActiveTab) {
+        store.set(activeTabAtom, tab);
+      }
+      if (group) {
+        if (group.activeTabId !== id) {
+          store.set(
+            tabGroupRootAtom,
+            updateTabGroup(root, group.id, (candidate) => ({
+              ...candidate,
+              activeTabId: id,
+            })),
+          );
+        }
+        // 固定侧组只是“显示区”，不让它成为新标签的目标组
+        if (!isFixedSideGroupId(group.id) && store.get(activeGroupIdAtom) !== group.id) {
+          store.set(activeGroupIdAtom, group.id);
+        }
+      }
+      if (!alreadyDocked) {
+        store.set(activeDockedTabAtom, tab);
+      }
+      if (isResourceTab(tab) && !alreadyResource) {
+        store.set(activeResourceTabAtom, tab);
+      }
+      return;
+    }
     tab.zIndex = maxZIndex() + 1;
     store.set(activeTabAtom, tab);
-    if (tab.layout === "docked") {
-      const group = findTabGroupByTabId(store.get(tabGroupRootAtom), id);
-      if (group) {
-        store.set(
-          tabGroupRootAtom,
-          updateTabGroup(store.get(tabGroupRootAtom), group.id, (candidate) => ({
-            ...candidate,
-            activeTabId: id,
-          })),
-        );
-        // 固定侧组只是“显示区”，不让它成为新标签的目标组
-        if (!isFixedSideGroupId(group.id)) store.set(activeGroupIdAtom, group.id);
-      }
-      store.set(activeDockedTabAtom, tab);
-    }
     if (isResourceTab(tab)) store.set(activeResourceTabAtom, tab);
     store.set(tabsAtom, [...store.get(tabsAtom)]);
   }

@@ -151,7 +151,7 @@ async function saveIfNeeded(project: Project | undefined, options?: { checkpoint
 }
 
 /** 打开/聚焦页面；内部调 onOpenFile(URI.file(path), "工作空间文件树") */
-export async function openWorkspacePage(path: string): Promise<void> {
+export async function openWorkspacePage(path: string, options?: { silent?: boolean }): Promise<void> {
   const target = WorkspacePaths.normalize(path);
   if ([...deletingEntries.keys()].some((entry) => WorkspacePaths.isInside(target, entry))) return;
   const opened = findOpenProject(target);
@@ -159,7 +159,7 @@ export async function openWorkspacePage(path: string): Promise<void> {
     TabWorkspace.focus(opened.id);
     return;
   }
-  await onOpenFile(URI.file(target), OPEN_SOURCE);
+  await onOpenFile(URI.file(target), OPEN_SOURCE, options);
 }
 
 /** 删除：若该文件已打开 → TabWorkspace.close；确认框由 UI 负责 */

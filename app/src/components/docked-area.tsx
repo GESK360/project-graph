@@ -4,6 +4,7 @@ import { isResourceTab, Tab } from "@/core/Tab";
 import {
   attachMainGroupToRoot,
   createTabGroup,
+  findTabGroup,
   FIXED_SIDE_GROUP_IDS,
   hasMainTabGroup,
   TabGroupNode,
@@ -40,19 +41,74 @@ const MAX_WORKSPACE_WIDTH = 480;
 const STAGE_TABLE_WIDTH_KEY = "stage-table:sidebar-width";
 const DEFAULT_STAGE_TABLE_WIDTH = 480;
 const MIN_STAGE_TABLE_WIDTH = 320;
-const MAX_STAGE_TABLE_WIDTH = 960;
+const STAGE_TABLE_SEPARATOR_WIDTH = 4;
 
 const EMPTY_MAIN_GROUP_ID = "pg-empty-main-welcome";
 const EMPTY_MAIN_SPLIT_ID = "pg-empty-main-split";
+
+type TabBarExtension = {
+  leftPx: number;
+  leftSeps: number;
+  rightPx: number;
+  rightSeps: number;
+};
+
+function extendTabBar(
+  base: TabBarExtension | undefined,
+  side: "left" | "right",
+  px: number,
+  seps = 1,
+): TabBarExtension {
+  const prev = base ?? { leftPx: 0, leftSeps: 0, rightPx: 0, rightSeps: 0 };
+  if (side === "left") {
+    return { ...prev, leftPx: prev.leftPx + px, leftSeps: prev.leftSeps + seps };
+  }
+  return { ...prev, rightPx: prev.rightPx + px, rightSeps: prev.rightSeps + seps };
+}
+
+function getTabExtensionStyle(ext: TabBarExtension | undefined): React.CSSProperties | undefined {
+  if (!ext || (ext.leftPx === 0 && ext.leftSeps === 0 && ext.rightPx === 0 && ext.rightSeps === 0)) {
+    return undefined;
+  }
+  const style: React.CSSProperties = {};
+  if (ext.leftPx > 0 || ext.leftSeps > 0) {
+    style.marginLeft = `calc(-${ext.leftPx}px - ${ext.leftSeps * 0.25}rem)`;
+  }
+  if (ext.rightPx > 0 || ext.rightSeps > 0) {
+    style.marginRight = `calc(-${ext.rightPx}px - ${ext.rightSeps * 0.25}rem)`;
+  }
+  return style;
+}
 
 function clampWorkspaceWidth(width: number) {
   return Math.max(MIN_WORKSPACE_WIDTH, Math.min(MAX_WORKSPACE_WIDTH, Math.round(width)));
 }
 
-function clampStageTableWidth(width: number, hostWidth?: number) {
-  const dynamicMax =
-    hostWidth && hostWidth > 0 ? Math.max(MIN_STAGE_TABLE_WIDTH, Math.round(hostWidth * 0.75)) : MAX_STAGE_TABLE_WIDTH;
-  return Math.max(MIN_STAGE_TABLE_WIDTH, Math.min(MAX_STAGE_TABLE_WIDTH, dynamicMax, Math.round(width)));
+function getMaxStageTableWidth(hostWidth?: number, reservedLeftWidth = 0) {
+  if (hostWidth && hostWidth > 0) {
+    return Math.max(MIN_STAGE_TABLE_WIDTH, Math.round(hostWidth - reservedLeftWidth - STAGE_TABLE_SEPARATOR_WIDTH));
+  }
+  return Math.max(MIN_STAGE_TABLE_WIDTH, 4096);
+}
+
+function clampStageTableWidth(width: number, hostWidth?: number, reservedLeftWidth = 0) {
+  const rounded = Math.round(width);
+  if (hostWidth && hostWidth > 0) {
+    return Math.max(MIN_STAGE_TABLE_WIDTH, Math.min(getMaxStageTableWidth(hostWidth, reservedLeftWidth), rounded));
+  }
+  return Math.max(MIN_STAGE_TABLE_WIDTH, rounded);
+}
+
+function getTabGroupLayoutKey(node: TabGroupNode | null, tabs: Tab[]): string {
+  if (!node) return "none";
+  if (node.type === "split") {
+    return `split(${node.id}:${node.direction}:${node.sizes[0]}:${getTabGroupLayoutKey(node.children[0], tabs)}|${getTabGroupLayoutKey(node.children[1], tabs)})`;
+  }
+  if (node.id === FIXED_SIDE_GROUP_IDS.workspace) {
+    const dockedCount = node.tabIds.filter((id) => tabs.some((tab) => tab.id === id && tab.layout === "docked")).length;
+    return `group(${node.id}:${dockedCount > 1 ? "multi" : "single"})`;
+  }
+  return `group(${node.id})`;
 }
 
 function ProjectStatus({ project, isClassroomMode }: { project: Project; isClassroomMode: boolean }) {
@@ -263,6 +319,7 @@ export default function DockedArea({
   const workspaceReopening = useAtomValue(workspaceReopeningAtom);
   const [stageTableOpen, setStageTableOpen] = useAtom(stageTableOpenAtom);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [hostWidth, setHostWidth] = useState(0);
   const stageTableDragRef = useRef<{ id: number; startX: number; width: number; hostWidth: number } | null>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(() => {
     const saved = Number(localStorage.getItem(WORKSPACE_WIDTH_KEY));
@@ -284,6 +341,16 @@ export default function DockedArea({
       hasMainGroup ? root : attachMainGroupToRoot(root, createTabGroup([], EMPTY_MAIN_GROUP_ID), EMPTY_MAIN_SPLIT_ID),
     [hasMainGroup, root],
   );
+  const rootLayoutKey = useMemo(() => getTabGroupLayoutKey(root, tabs), [root, tabs]);
+  const hasWorkspaceSidebar = Boolean(displayRoot && findTabGroup(displayRoot, FIXED_SIDE_GROUP_IDS.workspace));
+  const reservedLeftWidth = hasWorkspaceSidebar ? workspaceWidth + STAGE_TABLE_SEPARATOR_WIDTH : 0;
+  const maxStageTableWidth = getMaxStageTableWidth(hostWidth, reservedLeftWidth);
+  const effectiveStageTableWidth =
+    hostWidth > 0
+      ? clampStageTableWidth(stageTableWidth, hostWidth, reservedLeftWidth)
+      : Math.max(MIN_STAGE_TABLE_WIDTH, Math.round(stageTableWidth));
+  const tableCoversFullWidth =
+    showStageTable && hostWidth > 0 && hostWidth - effectiveStageTableWidth - STAGE_TABLE_SEPARATOR_WIDTH < 24;
 
   useEffect(() => {
     localStorage.setItem(WORKSPACE_WIDTH_KEY, String(workspaceWidth));
@@ -299,6 +366,8 @@ export default function DockedArea({
     if (!container || !tabSpace) return;
     const topBars = container.querySelectorAll<HTMLElement>("[data-pg-window-top-tabs]");
     const update = () => {
+      const nextHostWidth = container.clientWidth;
+      setHostWidth((prev) => (prev === nextHostWidth ? prev : nextHostWidth));
       const space = tabSpace.getBoundingClientRect();
       const minimumWidth = 96 * (Number(getComputedStyle(container).getPropertyValue("--pg-ui-scale")) || 1);
       for (const bar of topBars) {
@@ -317,9 +386,9 @@ export default function DockedArea({
     for (const bar of topBars) observer.observe(bar);
     update();
     return () => observer.disconnect();
-  }, [root, showStageTable, stageTableWidth]);
+  }, [rootLayoutKey, showStageTable, effectiveStageTableWidth]);
 
-  const renderNode = (node: TabGroupNode, atWindowTop = true, extendTabs?: "left" | "right"): React.ReactNode => {
+  const renderNode = (node: TabGroupNode, atWindowTop = true, extendTabs?: TabBarExtension): React.ReactNode => {
     if (node.type === "split") {
       const hasWorkspaceChild =
         node.direction === "horizontal" &&
@@ -335,18 +404,33 @@ export default function DockedArea({
             const first = child === node.children[0];
             const top = atWindowTop && (node.direction === "horizontal" || first);
             if (!top || child.id === FIXED_SIDE_GROUP_IDS.workspace) return renderNode(child, false);
-            if (hasWorkspaceChild) return renderNode(child, true, first ? "right" : "left");
-            const onOuterEdge =
-              node.direction === "vertical" || (first ? extendTabs === "left" : extendTabs === "right");
-            return renderNode(child, true, onOuterEdge ? extendTabs : undefined);
+            if (hasWorkspaceChild) {
+              return renderNode(child, true, extendTabBar(extendTabs, first ? "right" : "left", workspaceWidth));
+            }
+            if (node.direction === "vertical") return renderNode(child, true, extendTabs);
+            if (first) {
+              return renderNode(
+                child,
+                true,
+                extendTabs && (extendTabs.leftPx > 0 || extendTabs.leftSeps > 0)
+                  ? { leftPx: extendTabs.leftPx, leftSeps: extendTabs.leftSeps, rightPx: 0, rightSeps: 0 }
+                  : undefined,
+              );
+            }
+            return renderNode(
+              child,
+              true,
+              extendTabs && (extendTabs.rightPx > 0 || extendTabs.rightSeps > 0)
+                ? { leftPx: 0, leftSeps: 0, rightPx: extendTabs.rightPx, rightSeps: extendTabs.rightSeps }
+                : undefined,
+            );
           }}
         />
       );
     }
-    // 文件树和分隔条仅占画布宽度，靠近它的标签栏仍可使用完整的标题栏。
-    const tabStyle: React.CSSProperties | undefined = extendTabs
-      ? { [extendTabs === "left" ? "marginLeft" : "marginRight"]: `calc(-${workspaceWidth}px - 0.25rem)` }
-      : undefined;
+    // 文件树、多维表格和分隔条仅占画布高度，靠近它们的标签栏仍可使用完整的标题栏。
+    const tabStyle = getTabExtensionStyle(extendTabs);
+    const hasTabExtension = Boolean(tabStyle);
     if (node.id === EMPTY_MAIN_GROUP_ID) {
       return (
         <section
@@ -354,7 +438,7 @@ export default function DockedArea({
           data-pg-empty-main-area=""
           className={cn(
             "bg-background relative flex size-full min-h-0 min-w-0 flex-col",
-            !extendTabs && "overflow-hidden",
+            !hasTabExtension && "overflow-hidden",
           )}
         >
           {atWindowTop && (
@@ -382,7 +466,7 @@ export default function DockedArea({
         data-pg-tab-group-id={node.id}
         className={cn(
           "relative flex size-full min-h-0 min-w-0 flex-col",
-          !extendTabs && "overflow-hidden",
+          !hasTabExtension && "overflow-hidden",
           activeTab &&
             !(activeTab instanceof Project) &&
             "bg-background has-[[data-pg-settings-view]]:bg-transparent has-[[data-pg-workspace-view]]:bg-transparent",
@@ -458,10 +542,27 @@ export default function DockedArea({
     );
   };
 
+  const stageTablePaneStyle: React.CSSProperties = {
+    alignSelf: "flex-end",
+    height: "calc(100% - var(--pg-stage-table-top))",
+  };
+
   return (
-    <div ref={containerRef} className="absolute inset-0 flex min-h-0 min-w-0 flex-row overflow-hidden">
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-        {displayRoot && renderNode(displayRoot)}
+    <div
+      ref={containerRef}
+      className={cn(
+        "absolute inset-0 flex min-h-0 min-w-0 flex-row overflow-hidden",
+        showStageTable &&
+          "[--pg-stage-table-top:var(--pg-titlebar-band-h)] has-[[data-pg-tabs-separate-row]]:[--pg-stage-table-top:calc(var(--pg-titlebar-band-h)+var(--pg-titlebar-tab-row-h))]",
+      )}
+    >
+      <div className={cn("relative min-h-0 min-w-0 flex-1", !showStageTable && "overflow-hidden")}>
+        {displayRoot &&
+          renderNode(
+            displayRoot,
+            true,
+            showStageTable ? { leftPx: 0, leftSeps: 0, rightPx: effectiveStageTableWidth, rightSeps: 1 } : undefined,
+          )}
         {activeProject && !isClassroomMode && !isWorkspaceTableFocused && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -470,12 +571,15 @@ export default function DockedArea({
                 data-stage-table-toggle
                 aria-label={stageTableOpen ? tTable("collapsePanel") : tTable("expandPanel")}
                 onClick={() => setStageTableOpen((prev) => !prev)}
-                className="bg-popover/95 hover:bg-accent text-foreground border-border/70 absolute top-1/2 right-0 z-30 flex h-14 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-l-xl border border-r-0 shadow-md transition-colors"
+                className={cn(
+                  "bg-popover/95 hover:bg-accent text-foreground border-border/70 absolute top-1/2 z-30 flex h-14 w-6 -translate-y-1/2 cursor-pointer items-center justify-center border shadow-md transition-colors",
+                  tableCoversFullWidth ? "left-0 rounded-r-xl border-l-0" : "right-0 rounded-l-xl border-r-0",
+                )}
               >
                 {stageTableOpen ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
               </button>
             </TooltipTrigger>
-            <TooltipContent side="left">
+            <TooltipContent side={tableCoversFullWidth ? "right" : "left"}>
               {stageTableOpen ? tTable("collapsePanel") : tTable("expandPanel")}
             </TooltipContent>
           </Tooltip>
@@ -485,20 +589,27 @@ export default function DockedArea({
       {showStageTable && activeProject && (
         <>
           <div
-            className="bg-background z-20 mt-[var(--pg-titlebar-band-h)] w-1 shrink-0 cursor-col-resize touch-none"
+            className="bg-border hover:bg-primary/50 z-20 w-1 shrink-0 cursor-col-resize touch-none transition-colors"
+            style={stageTablePaneStyle}
             role="separator"
             tabIndex={0}
             aria-label={tTable("expandPanel")}
             aria-orientation="vertical"
             aria-valuemin={MIN_STAGE_TABLE_WIDTH}
-            aria-valuemax={MAX_STAGE_TABLE_WIDTH}
-            aria-valuenow={stageTableWidth}
+            aria-valuemax={maxStageTableWidth}
+            aria-valuenow={effectiveStageTableWidth}
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               event.preventDefault();
               event.stopPropagation();
               const delta = event.key === "ArrowLeft" ? 16 : -16;
-              setStageTableWidth((prev) => clampStageTableWidth(prev + delta, containerRef.current?.clientWidth));
+              setStageTableWidth(
+                clampStageTableWidth(
+                  effectiveStageTableWidth + delta,
+                  containerRef.current?.clientWidth,
+                  reservedLeftWidth,
+                ),
+              );
             }}
             onPointerDown={(event) => {
               const handle = event.currentTarget;
@@ -507,7 +618,7 @@ export default function DockedArea({
               stageTableDragRef.current = {
                 id: event.pointerId,
                 startX: event.clientX,
-                width: stageTableWidth,
+                width: effectiveStageTableWidth,
                 hostWidth: containerRef.current?.clientWidth ?? window.innerWidth,
               };
             }}
@@ -515,7 +626,7 @@ export default function DockedArea({
               const start = stageTableDragRef.current;
               if (!start || start.id !== event.pointerId) return;
               const delta = start.startX - event.clientX;
-              setStageTableWidth(clampStageTableWidth(start.width + delta, start.hostWidth));
+              setStageTableWidth(clampStageTableWidth(start.width + delta, start.hostWidth, reservedLeftWidth));
             }}
             onLostPointerCapture={(event) => {
               if (stageTableDragRef.current?.id === event.pointerId) {
@@ -528,14 +639,9 @@ export default function DockedArea({
 
           <aside
             data-stage-table-docked-pane
-            style={{ flex: `0 0 ${stageTableWidth}px` }}
-            className="bg-background border-background outline-border relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden border outline-1 -outline-offset-1"
+            style={{ flex: `0 0 ${effectiveStageTableWidth}px`, ...stageTablePaneStyle }}
+            className="bg-background relative flex min-h-0 min-w-0 flex-col overflow-hidden"
           >
-            <div
-              aria-hidden="true"
-              className="border-border/60 bg-background h-[var(--pg-titlebar-band-h)] shrink-0 cursor-grab border-b active:cursor-grabbing"
-              onMouseDown={onTitleBarMouseDown}
-            />
             <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
               <StageTablePanel project={activeProject} />
             </div>

@@ -14,7 +14,15 @@ import {
   type ColumnGroupTreeMoveTarget,
 } from "@/core/service/dataManageService/stageTableService/columnGroupUtils";
 import { evaluateTableFormulas } from "@/core/service/dataManageService/stageTableService/formulaEngine";
-import { activeTabAtom, stageTableOpenAtom, store, tabGroupRootAtom, tabsAtom } from "@/state";
+import {
+  activeTabAtom,
+  stageTableDockFolderPathAtom,
+  stageTableDockScopeAtom,
+  stageTableOpenAtom,
+  store,
+  tabGroupRootAtom,
+  tabsAtom,
+} from "@/state";
 import {
   ALL_SYSTEM_COLUMN_IDS,
   createColumnGroupId,
@@ -28,11 +36,19 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const workspaceState = vi.hoisted(() => ({
+  root: null as string | null,
+  available: false,
+  sources: [] as any[],
+}));
+
 const MockProjectClass = vi.hoisted(() => {
   return class MockProject {
     id: string;
     layout = "docked" as const;
     projectState = 0;
+    uri: { scheme: string; fsPath: string } | undefined;
+    v3DocId: string | undefined;
     table = createDefaultTableData();
     rows: any[];
     private listeners = new Set<() => void>();
@@ -56,8 +72,10 @@ const MockProjectClass = vi.hoisted(() => {
     };
     stageTable: any;
 
-    constructor(id: string, rowTexts: string[]) {
+    constructor(id: string, rowTexts: string[], options?: { fsPath?: string; v3DocId?: string }) {
       this.id = id;
+      this.uri = options?.fsPath ? { scheme: "file", fsPath: options.fsPath } : undefined;
+      this.v3DocId = options?.v3DocId;
       this.rows = rowTexts.map((text, idx) => ({
         uuid: `${id}-row-${idx}`,
         entity: {},
@@ -911,6 +929,172 @@ vi.mock("@/sub/WelcomeWindow", () => ({
   default: () => null,
 }));
 
+vi.mock("@/core/service/workspace/WorkspaceManager", () => ({
+  WorkspaceManager: {
+    get root() {
+      return workspaceState.root;
+    },
+    on: vi.fn(),
+    off: vi.fn(),
+  },
+}));
+vi.mock("@/core/sqlite/WorkspaceClient", () => ({
+  WorkspaceClient: {
+    isAvailable: () => workspaceState.available,
+  },
+}));
+vi.mock("@/core/service/dataManageService/stageTableService/WorkspaceTableSource", () => {
+  class MockWorkspaceTableSource {
+    public readonly scopeKind = "workspace" as const;
+    private listeners = new Set<() => void>();
+    private selectionListeners = new Set<(uuids: string[]) => void>();
+    private overrideScope: any;
+    private defaultCreateDocId: string | null;
+    private lastJumpAt = 0;
+    public disposed = false;
+    public views = [
+      {
+        id: "ws-view-1",
+        name: "工作空间总表",
+        type: "table",
+        deletable: false,
+        visibleColumnIds: ["name", "sourceFile", "updatedAt"],
+        columnWidths: {},
+      },
+    ];
+    public activeViewId = "ws-view-1";
+    public setDefaultCreateDocIdSpy = vi.fn((docId: string | null) => {
+      this.defaultCreateDocId = docId;
+    });
+    public setOverrideScopeSpy = vi.fn((scope: any) => {
+      const same =
+        this.overrideScope?.kind === scope?.kind &&
+        JSON.stringify(this.overrideScope?.paths ?? []) === JSON.stringify(scope?.paths ?? []);
+      if (same) return;
+      this.overrideScope = scope;
+      this.listeners.forEach((fn) => fn());
+    });
+    public queryPageSpy = vi.fn(() => ({ totalCount: 0, unfilteredTotalCount: 0, rows: [] }));
+    public jumpToNodeSpy = vi.fn((...args: unknown[]) => {
+      void args;
+      this.lastJumpAt = Date.now();
+    });
+
+    constructor(options: { overrideScope?: any; defaultCreateDocId?: string | null } = {}) {
+      this.overrideScope = options.overrideScope ?? { kind: "all", paths: [] };
+      this.defaultCreateDocId = options.defaultCreateDocId ?? null;
+      workspaceState.sources.push(this);
+    }
+
+    public dispose() {
+      this.disposed = true;
+    }
+    public getLastJumpTimestamp() {
+      return this.lastJumpAt;
+    }
+    public getOverrideScope() {
+      return this.overrideScope;
+    }
+    public getDefaultCreateDocId() {
+      return this.defaultCreateDocId;
+    }
+    public setDefaultCreateDocId(docId: string | null) {
+      this.setDefaultCreateDocIdSpy(docId);
+    }
+    public setOverrideScope(scope: any) {
+      this.setOverrideScopeSpy(scope);
+    }
+    public getScope() {
+      return this.overrideScope;
+    }
+    public getDocId() {
+      return null;
+    }
+    public isSqliteBacked() {
+      return false;
+    }
+    public getViews() {
+      return this.views;
+    }
+    public getActiveView() {
+      return this.views[0];
+    }
+    public getColumnWidths() {
+      return this.views[0].columnWidths ?? {};
+    }
+    public getRowHeight() {
+      return "medium" as const;
+    }
+    public getColumns() {
+      return [];
+    }
+    public getVisibleColumnIds() {
+      return this.views[0].visibleColumnIds;
+    }
+    public isColumnVisible(colId: string) {
+      return this.views[0].visibleColumnIds.includes(colId);
+    }
+    public getColumnGroups() {
+      return [];
+    }
+    public getFrozenColumnId() {
+      return null;
+    }
+    public getSort() {
+      return null;
+    }
+    public getFilters() {
+      return [];
+    }
+    public getFilterGroup() {
+      return { conjunction: "and", conditions: [] };
+    }
+    public getSystemColumnIds() {
+      return ["name", "sourceFile", "updatedAt"];
+    }
+    public getSystemColumnCustomName() {
+      return undefined;
+    }
+    public getMediaUrl() {
+      return null;
+    }
+    public getAllRowsSync() {
+      return [];
+    }
+    public queryPageSync() {
+      return { totalCount: 0, unfilteredTotalCount: 0, rows: [] };
+    }
+    public queryPage() {
+      return Promise.resolve(this.queryPageSpy());
+    }
+    public getSelectedRowUUIDs() {
+      return [];
+    }
+    public subscribeChanges(fn: () => void) {
+      this.listeners.add(fn);
+      return () => this.listeners.delete(fn);
+    }
+    public subscribeSelection(fn: (uuids: string[]) => void) {
+      this.selectionListeners.add(fn);
+      return () => this.selectionListeners.delete(fn);
+    }
+    public selectRows() {}
+    public jumpToNode(docId: string | null, uuid: string) {
+      this.jumpToNodeSpy(docId, uuid);
+    }
+    public getWorkspaceDocs() {
+      return [];
+    }
+    public getWorkspaceColumnsMeta() {
+      return [];
+    }
+  }
+  return {
+    WorkspaceTableSource: MockWorkspaceTableSource,
+    createWorkspaceTableSource: (options?: any) => new MockWorkspaceTableSource(options),
+  };
+});
+
 import DockedArea from "./docked-area";
 
 describe("Docked StageTablePanel split & sliders", () => {
@@ -920,7 +1104,12 @@ describe("Docked StageTablePanel split & sliders", () => {
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     localStorage.clear();
+    workspaceState.root = null;
+    workspaceState.available = false;
+    workspaceState.sources = [];
     store.set(stageTableOpenAtom, false);
+    store.set(stageTableDockScopeAtom, "current_doc");
+    store.set(stageTableDockFolderPathAtom, null);
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -2707,5 +2896,107 @@ describe("Docked StageTablePanel split & sliders", () => {
       colA.id,
       colB.id,
     ]);
+  });
+
+  it("renders 3 inline divided scope icon buttons and preserves workspace/folder scope across node jumps", async () => {
+    workspaceState.root = "D:/ws";
+    workspaceState.available = true;
+    const projectA = new MockProjectClass("proj-a", ["Alpha Node"], {
+      fsPath: "D:/ws/folderA/a.prg",
+      v3DocId: "doc-a",
+    });
+    const projectB = new MockProjectClass("proj-b", ["Beta Node"], {
+      fsPath: "D:/ws/folderB/b.prg",
+      v3DocId: "doc-b",
+    });
+
+    store.set(tabsAtom, [projectA as never, projectB as never]);
+    store.set(tabGroupRootAtom, {
+      id: "main",
+      type: "group",
+      tabIds: ["proj-a", "proj-b"],
+      activeTabId: "proj-a",
+    });
+    store.set(activeTabAtom, projectA as never);
+    store.set(stageTableOpenAtom, true);
+
+    await React.act(async () => {
+      root.render(
+        <Provider store={store}>
+          <DockedArea onTabClick={vi.fn()} onTabClose={vi.fn()} onTitleBarMouseDown={vi.fn()} isClassroomMode={false} />
+          <div data-pg-titlebar-tab-space />
+        </Provider>,
+      );
+    });
+    // Flush dynamic import("@/core/service/workspace/WorkspaceManager")
+    await React.act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("[data-stage-table-dock-scope-trigger]")).toBeNull();
+    const scopeGroup = container.querySelector<HTMLElement>("[data-stage-table-dock-scope-group]");
+    expect(scopeGroup).not.toBeNull();
+    expect(scopeGroup!.querySelectorAll("[data-stage-table-dock-scope-divider]")).toHaveLength(2);
+    const btnDoc = scopeGroup!.querySelector<HTMLButtonElement>('[data-stage-table-dock-scope="current_doc"]')!;
+    const btnFolder = scopeGroup!.querySelector<HTMLButtonElement>('[data-stage-table-dock-scope="current_folder"]')!;
+    const btnWorkspace = scopeGroup!.querySelector<HTMLButtonElement>('[data-stage-table-dock-scope="workspace"]')!;
+    expect(btnDoc.getAttribute("aria-pressed")).toBe("true");
+    expect(btnFolder.getAttribute("aria-pressed")).toBe("false");
+    expect(btnWorkspace.getAttribute("aria-pressed")).toBe("false");
+
+    // 1. 点击「全局」图标切换为工作空间多维表格，再模拟跳转到另一画布 -> 保持工作空间模式且不重建数据源
+    await React.act(async () => {
+      btnWorkspace.click();
+    });
+    expect(store.get(stageTableDockScopeAtom)).toBe("workspace");
+    expect(btnWorkspace.getAttribute("aria-pressed")).toBe("true");
+    expect(workspaceState.sources).toHaveLength(1);
+    const wsSource = workspaceState.sources[0];
+    expect(wsSource.getOverrideScope()).toEqual({ kind: "all", paths: [] });
+
+    wsSource.jumpToNode("doc-b", "row-b");
+    const queryCallsBeforeJump = wsSource.queryPageSpy.mock.calls.length;
+    await React.act(async () => {
+      store.set(tabGroupRootAtom, {
+        id: "main",
+        type: "group",
+        tabIds: ["proj-a", "proj-b"],
+        activeTabId: "proj-b",
+      });
+      store.set(activeTabAtom, projectB as never);
+    });
+
+    expect(store.get(stageTableDockScopeAtom)).toBe("workspace");
+    expect(btnWorkspace.getAttribute("aria-pressed")).toBe("true");
+    expect(workspaceState.sources).toHaveLength(1);
+    expect(wsSource.disposed).toBe(false);
+    expect(wsSource.setDefaultCreateDocIdSpy).toHaveBeenCalledWith("doc-b");
+    expect(wsSource.getOverrideScope()).toEqual({ kind: "all", paths: [] });
+    expect(wsSource.queryPageSpy.mock.calls.length).toBe(queryCallsBeforeJump);
+
+    // 2. 切回「当前文件夹」并锁定 folderB，再从表中跳回 folderA 的节点 -> 保持 folderB 与文件夹模式不变
+    await React.act(async () => {
+      btnFolder.click();
+    });
+    expect(store.get(stageTableDockScopeAtom)).toBe("current_folder");
+    expect(store.get(stageTableDockFolderPathAtom)).toBe("folderB");
+    expect(wsSource.getOverrideScope()).toEqual({ kind: "folders", paths: ["folderB"] });
+
+    wsSource.jumpToNode("doc-a", "row-a");
+    await React.act(async () => {
+      store.set(tabGroupRootAtom, {
+        id: "main",
+        type: "group",
+        tabIds: ["proj-a", "proj-b"],
+        activeTabId: "proj-a",
+      });
+      store.set(activeTabAtom, projectA as never);
+    });
+
+    expect(store.get(stageTableDockScopeAtom)).toBe("current_folder");
+    expect(store.get(stageTableDockFolderPathAtom)).toBe("folderB");
+    expect(wsSource.getOverrideScope()).toEqual({ kind: "folders", paths: ["folderB"] });
+    expect(workspaceState.sources).toHaveLength(1);
+    expect(wsSource.disposed).toBe(false);
   });
 });
