@@ -1,3 +1,125 @@
+ribbon:
+  title: 功能区
+  sections:
+    file: 文件
+    view: 视图
+    node: 节点
+    text: 文字
+    insert: 插入
+    drawing: 绘图
+    ai: AI
+    legacy: 旧版
+  doubleClickToCollapse: 双击收起功能区
+  collapse: 收起功能区
+  expand: 展开功能区
+  zoom: 画布缩放比例
+  customFont: 其他字体…
+  fontHint: 输入已安装的字体名称，留空恢复默认字体。
+  arrow: 箭头
+  fitView: 适应视野
+  origin: 移至原点
+  zoomOut: 缩小画布
+  zoomIn: 放大画布
+  resetZoom: 重置缩放
+  grid: 背景网格
+  background:
+    horizontal: 水平线
+    vertical: 垂直线
+    dots: 点状
+    cartesian: 笛卡尔
+    none: 无背景
+  resizeInk: 调整涂鸦大小
+  opacity: 窗口透明度
+  sniper: 狙击镜
+  font: 字体
+  defaultFont: 默认字体
+  smallerText: 缩小文字
+  largerText: 放大文字
+  bold: 加粗
+  italic: 斜体
+  underline: 下划线
+  strikethrough: 删除线
+  link: 链接
+  openLink: 打开链接
+  newLink: 新建链接
+  editLink: 修改链接
+  linkLabel: 显示文本
+  detectLink: 自动识别
+  detectHint: 粘贴文字和网址，留空则识别剪贴板
+  linkCancel: 取消
+  linkConfirm: 确认
+  multipleLinks: 检测到多个链接，请一次只识别一个链接。
+  invalidLink: 请输入有效网址，例如 example.com。
+  linkTargetChanged: 节点内容已改变，请重新选择文字。
+  headerGrid: 表头节点
+  openSpace: 打开空间
+  settings: 设置
+  normalNode: 普通节点
+  sectionNode: 分组框
+  border:
+    solid: 实线
+    dashed: 虚线
+    none: 无边框
+  wrap: 切换换行模式
+  mergeNodes: 合并节点
+  splitNodes: 拆分节点
+  gridHint: 拖动左上角移动整表。Ctrl 多选、Shift 连选行或列，拖到提示线处插入，Delete 删除。右击单元格可拆分或缩放。按 Alt 投射，拖拽模式可直接拖入。
+  cells:
+    cell: 单元格
+    edit: 编辑标题
+    split: 拆分单元格
+    horizontal: 上下两格
+    vertical: 左右两格
+    four: 四等分
+    merge: 合并拆分的单元格
+    select: 选中格内节点
+    clear: 清空单元格
+    row: 行
+    column: 列
+    above: 在上方插入行
+    below: 在下方插入行
+    left: 在左侧插入列
+    right: 在右侧插入列
+    height: 行高
+    width: 列宽
+    sizeHint: 输入大于 0 且不超过 100000 的画布尺寸。行高和列宽会为内容保留足够空间。
+    deleteRows: 删除行
+    deleteColumns: 删除列
+    appendRow: 在末尾添加行
+    appendColumn: 在末尾添加列
+    scale: 缩放尺寸
+    larger: 放大至 125%
+    smaller: 缩小至 80%
+    fit: 按内容自动调整
+    focus: 适应单元格视野
+    focusTable: 适应表格视野
+    deleteTable: 删除整个表格
+  columnLabel: 第 {{index}} 列
+  rowLabel: 第 {{index}} 行
+  addColumn: 添加列
+  addRow: 添加行
+  gridLimit: 单个表格最多支持 10000 格。
+  rectangle: 矩形
+  circle: 圆形
+  diamond: 菱形
+  triangle: 三角形
+  line: 直线
+  editText: 编辑文字
+  textSize: 调整字号
+  outlineMark: 大纲标记
+  repeatMark: 重复标记
+  select: 选择
+  draw: 绘图
+  drawingToolsHint: 画笔、颜色和橡皮擦设置仍在右侧工具栏。
+  aiPlaceholder: AI 工具暂未开放。
+  selectNode: 请先选中至少一个文字节点或分组框。
+  selectedCount: 已选 {{count}} 项
+  outlineTitle: 大纲
+  untitledOutlineNode: 未命名
+  moveOutlineUp: 在本级上移
+  moveOutlineDown: 在本级下移
+  outlineOrder: 调整大纲顺序
+
 handwritingTools:
   title: 绘图
   palette: 画盘
@@ -276,7 +398,6 @@ stageTable:
     image: "[图片]"
     svg: "[SVG]"
     media: "[媒体]"
-    url: "[链接]"
     latex: "[公式]"
     reference: "[引用块]"
   views:
@@ -425,6 +546,7 @@ stageTable:
     sideBackShort: 背面
     resetDefault: 恢复默认
     emptyDue: 当前没有待复习的卡片
+    emptyMarked: 还没有复习卡片。选中画布上的节点，点击「插入 → 重复标记」即可加入。
     emptyQueue: 当前分组暂无卡片
     viewAllCards: 查看全部卡片
     emptyField: 未填写
@@ -563,7 +685,6 @@ globalMenu:
     plainText: 纯文本
     exportSuccess: 导出成功
     attachments: 附件管理器
-    tags: 标签管理器
   view:
     title: 视野
     resetViewAll: 根据全部内容重置视野
@@ -652,7 +773,6 @@ contextMenu:
   mtuEdgeArrowNone: 关闭箭头显示
   switchMTUEdgeRenderType: 切换渲染形态
   convertToDirectedEdge: 转换为有向边
-  editUrlNodeLink: 编辑URL节点的链接
   confirm: 确定
   cancel: 取消
 
@@ -935,11 +1055,6 @@ settings:
       通常为开发者使用
       开启后，屏幕左上角将会显示调试信息。
       若您遇到bug截图反馈时，建议开启此选项。
-  enableTagTextNodesBigDisplay:
-    title: 标签文本节点巨大化显示
-    description: |
-      开启后，标签文本节点的显示在摄像机缩小到广袤的全局视野时，
-      标签会巨大化显示，以便更容易辨识整个文件的布局分布
   forceHideTextNodeBorder:
     title: 强制隐藏文本节点边框
     description: |
@@ -993,8 +1108,18 @@ settings:
     description: |
       当摄像机缩放比例大于此阈值时，不显示缩略大标题
       摄像机缩放比例需要打开调试信息才能显示
+  sectionTitleOpacityMode:
+    title: 分组框标题透明度模式
+    description: 同时控制普通标题、折叠标题和缩小画布时的大标题文字。跟随分组框背景时，透明背景会让文字完全透明。
+    options:
+      fixed: 固定透明度
+      fill: 跟随分组框背景
+      window: 跟随窗口背景
+  sectionTitleOpacity:
+    title: 分组框标题文字不透明度
+    description: 固定模式下，0 为完全透明，1 为完全不透明，默认 0.5。
   sectionBigTitleOpacity:
-    title: 框的缩略大标题透明度
+    title: 分组框缩略大标题背景不透明度
     description: |
       控制半透明覆盖大标题的透明度，取值范围0-1
   hideSectionContentsWhenBigTitleActive:
@@ -2300,17 +2425,13 @@ keyBinds:
   renameNode:
     title: 重命名节点
     description: |
-      选中节点（文本节点、分组框、URL节点、LaTeX节点）后按下即可重命名
+      选中文本节点、分组框或 LaTeX 节点后按下即可重命名
       默认快捷键为 F2，可在设置中修改
   editEntityDetails:
     title: 编辑选中的实体的详细信息
     description: |
       按下后，选中的实体的详细信息会被打开编辑
       只有选中的物体数量为1时才有效
-  editUrlNodeLink:
-    title: 编辑URL节点的链接
-    description: |
-      按下后，会弹出一个对话框来编辑选中的URL节点的链接地址。
   openColorPanel:
     title: 打开颜色面板快捷键
     description: |
@@ -2611,10 +2732,6 @@ keyBinds:
     title: 打开设置页面
     description: |
       按下此键可代替鼠标点击菜单栏里的设置界面按钮
-  clickTagPanelButton:
-    title: 打开/关闭标签面板
-    description: |
-      按下此键可代替鼠标点击页面上的标签面板展开关闭按钮
   openOutlineWindow:
     title: 打开大纲
     description: |
@@ -2636,9 +2753,6 @@ keyBinds:
   pasteImageIntoNode:
     title: 粘贴图片到节点
     description: 将剪贴板中的图片直接粘贴进选中或右键命中的节点/分组框中
-  changeTagBySelected:
-    title: 添加或删除标签
-    description: 按下后，为所有选中的实体添加或移除标签
   pasteWithOriginLocation:
     title: 原位粘贴
     description: 按下后，粘贴的内容会与原位置重叠

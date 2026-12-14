@@ -7,6 +7,7 @@ import { Edge } from "@/core/stage/stageObject/association/Edge";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { dropTableBranch, HeaderTableNode, tableAt } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { Direction } from "@/types/directions";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -691,6 +692,8 @@ export class MindMapDrag {
       .getSectionsByInnerLocation(world, getMovedBranchEntities(this.roots))
       .some((sec) => sec.locked || sec.nearestLockedAncestorSection !== null);
     const activeSection = this.getActiveContainerSection(world);
+    const activeTable = tableAt(this.project, world);
+    const targetCell = activeTable?.cellAt(world);
     const draggedFromInsideActiveSection =
       activeSection !== null && this.roots.some((root) => isEntityInSection(root, activeSection));
     const isTargetAllowedInActiveSection = (entity: ConnectableEntity, allowContainerShell = false) => {
@@ -718,6 +721,20 @@ export class MindMapDrag {
       if (isVisible(node)) visible.set(node, node.collisionBox.getRectangle());
     }
     for (const [node, targetRect] of visible) {
+      if (node instanceof HeaderTableNode) continue;
+      const owner = stageManager.tableFor?.(node);
+      if (
+        owner !== activeTable ||
+        (owner &&
+          !owner.grid.members.some(
+            (m) =>
+              m.uuid === node.uuid &&
+              m.row === targetCell?.row &&
+              m.column === targetCell?.column &&
+              (m.part ?? 0) === (targetCell?.part ?? 0),
+          ))
+      )
+        continue;
       const targetSection = node instanceof Section ? node : node.parentSection;
       if (
         this.blockedTargets.has(node) ||
@@ -861,6 +878,17 @@ export class MindMapDrag {
     if (this.roots.some((root) => !stageManager.isEntityExists(root.uuid))) return;
     const branch = [...new Set(this.roots.flatMap((root) => graphMethods.getSuccessorSet(root, true, true)))];
     if (!isMovableBranch(branch)) return;
+    const table = tableAt(this.project, world);
+    const cell = table?.cellAt(world);
+    if (
+      table &&
+      (!cell?.row ||
+        !cell.column ||
+        table.nearestLockedAncestorSection ||
+        branch.some((n) => n instanceof HeaderTableNode))
+    )
+      return;
+    for (let parent = table?.parentSection; parent; parent = parent.parentSection) if (branch.includes(parent)) return;
     const collectChangedContainers = (section: Section | null) => {
       const changed = new Set<Section>();
       const branchNodes = new Set(branch);
@@ -874,7 +902,7 @@ export class MindMapDrag {
     };
     if (!attachment) {
       if (offset.isZero()) return;
-      const targetSection = this.getDropSection(world, branch);
+      const targetSection = table ? table.parentSection : this.getDropSection(world, branch);
       const changedContainers = collectChangedContainers(targetSection);
       const prevCenters = changedContainers.size > 0 ? collectTreeCenters(this.project, changedContainers) : undefined;
       const refreshSections = targetSection || branch.some((node) => node instanceof Section || node.parentSection);
@@ -884,6 +912,7 @@ export class MindMapDrag {
       if (changedContainers.size > 0) {
         reflowMindMapTreesForEntities(this.project, changedContainers, prevCenters);
       }
+      dropTableBranch(this.project, world, branch);
       historyManager.recordStep();
       return;
     }
@@ -908,6 +937,7 @@ export class MindMapDrag {
     if (changedContainers.size > 0) {
       reflowTreesForEntities(this.project, changedContainers, prevCenters, { anchorUnanchoredEdges: true });
     }
+    dropTableBranch(this.project, world, branch);
     historyManager.recordStep();
   }
 

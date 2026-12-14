@@ -11,6 +11,7 @@ import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { CursorNameEnum } from "@/types/cursors";
 import { Direction } from "@/types/directions";
 import { isMac } from "@/utils/platform";
@@ -377,6 +378,7 @@ export class ControllerNodeConnectionClass extends ControllerClass {
   }
 
   private isConnectableTargetVisible(entity: ConnectableEntity): boolean {
+    if (entity instanceof HeaderTableNode) return false;
     if (entity instanceof ImageNode && entity.isBackground) {
       return false;
     }
@@ -500,6 +502,10 @@ export class ControllerNodeConnectionClass extends ControllerClass {
           }
         }
 
+        if (newConnectFromEntities.length === 1) {
+          const source = newConnectFromEntities[0];
+          this.project.stageManager.tableFor?.(source)?.inheritCell(source, createdNode);
+        }
         const sourceRectangleRate =
           alignedPorts?.source ??
           (Settings.autoAdjustLineEndpointsWhenRightDragToBlank

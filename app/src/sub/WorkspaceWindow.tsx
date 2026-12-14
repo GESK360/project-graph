@@ -876,16 +876,21 @@ export default function WorkspaceWindow() {
       .pop() || root;
 
   return (
-    <div data-pg-workspace-view className="flex h-full flex-col" style={{ backgroundColor }}>
-      <div className="flex items-center gap-1 border-b px-2 py-1.5">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium" title={root}>
+    <div data-pg-workspace-view className="flex h-full min-w-0 flex-col overflow-hidden" style={{ backgroundColor }}>
+      <div className="border-border/60 @container flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1.5">
+        <span className="min-w-0 basis-full truncate px-1 text-xs font-semibold @min-[13rem]:flex-1" title={root}>
           {rootName}
         </span>
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button size="icon" variant="ghost" className="size-6">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-6"
+                  aria-label={sortMode === "custom" ? t("dragHint") : t("sortLockedHint")}
+                >
                   <ArrowUpDown className="size-3.5" />
                 </Button>
               </DropdownMenuTrigger>
@@ -926,7 +931,13 @@ export default function WorkspaceWindow() {
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button size="icon" variant="ghost" className="size-6" onClick={() => actions.refresh()}>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-6"
+              aria-label={t("refresh")}
+              onClick={() => actions.refresh()}
+            >
               <RefreshCcw className="size-3.5" />
             </Button>
           </TooltipTrigger>
@@ -934,7 +945,13 @@ export default function WorkspaceWindow() {
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button size="icon" variant="ghost" className="size-6" onClick={() => actions.newFolder(root)}>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="ml-auto size-6"
+              aria-label={t("createFolder")}
+              onClick={() => actions.newFolder(root)}
+            >
               <FolderPlus className="size-3.5" />
             </Button>
           </TooltipTrigger>
@@ -942,7 +959,13 @@ export default function WorkspaceWindow() {
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button size="icon" variant="ghost" className="size-6" onClick={() => actions.newPage(root)}>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-6"
+              aria-label={t("newPage")}
+              onClick={() => actions.newPage(root)}
+            >
               <FilePlus className="size-3.5" />
             </Button>
           </TooltipTrigger>
@@ -1022,7 +1045,7 @@ export default function WorkspaceWindow() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto px-1 py-1">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-1 py-1">
         <WorkspaceTree
           nodes={tree}
           rows={rows}

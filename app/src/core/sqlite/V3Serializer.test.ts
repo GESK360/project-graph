@@ -40,7 +40,7 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { PenStroke, PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import type { PrgTableData } from "@/types/table";
 import {
   computeColumnCanonicalKey,
@@ -53,6 +53,13 @@ import {
 import { applyDocChangeSet } from "./V3PatchApplier";
 import type { V3DocumentOpenResult, V3PackedDocumentOpenResult } from "./DocClient";
 import { StageManager } from "@/core/stage/stageManager/StageManager";
+import {
+  insertHeaderGrid,
+  extendHeaderGrid,
+  findGridControl,
+  gridControls,
+} from "@/core/stage/stageManager/concreteMethods/HeaderGrid";
+import { SectionInOutManager } from "@/core/stage/stageManager/concreteMethods/StageSectionInOutManager";
 
 function makeStubProject() {
   const project: any = {
@@ -98,6 +105,161 @@ function makeStubProject() {
 }
 
 describe("V3Serializer", () => {
+  it("reopens independent headers, body membership and partial text styles", () => {
+    const project = makeStubProject();
+    const table = new HeaderTableNode(project, { origin: new Vector(-100, 53) });
+    const text = new TextNode(project, {
+      text: "前三后",
+      textRuns: [{ from: 1, to: 2, style: { italic: true, size: 33, hyperlink: "https://example.org" } }],
+    });
+    table.grid.columns[1].title = "计划\n详情";
+    table.borderStyle = "dashed";
+    table.grid.splits = [{ row: 1, column: 1, rows: 2, columns: 2 }];
+    table.grid.members.push({ row: 1, column: 1, part: 3, uuid: text.uuid });
+    project.stage = [table, text];
+    const payload = serializeProjectToV3Payload(project);
+    expect(payload.entities[0]).toMatchObject({ kind: "header_table", isRow: false });
+    const reopened = hydrateV3OpenResult(makeStubProject(), {
+      ...payload,
+      canonicalPath: "/tmp/table.prg",
+      revision: 2,
+      attachments: [],
+    });
+    expect(reopened.stage[0]).toBeInstanceOf(HeaderTableNode);
+    expect(reopened.stage[0]).toMatchObject({ grid: table.grid, origin: table.origin });
+    expect(reopened.stage[1]).toMatchObject({ textRuns: text.textRuns });
+
+    const packed: V3PackedDocumentOpenResult = {
+      packed: true,
+      canonicalPath: "/tmp/table.prg",
+      docId: "doc-header-table",
+      formatVersion: "3.0.0",
+      revision: 2,
+      tags: [],
+      references: { sections: {}, files: [] },
+      tableMeta: {},
+      tableColumns: [],
+      tableViews: [],
+      entities: payload.entities.map((rec) => [
+        rec.uuid,
+        rec.kind === "header_table" ? 11 : 0,
+        0,
+        rec.text,
+        rec.x,
+        rec.y,
+        rec.w,
+        rec.h,
+        rec.createdAt,
+        rec.updatedAt,
+        rec.sortOrder,
+        JSON.parse(rec.propsJson),
+        0,
+      ]),
+      edges: [],
+      associations: [],
+      cellValues: [],
+      attachments: [],
+    };
+    const desktop = hydrateV3OpenResult(makeStubProject(), packed);
+    expect(desktop.stage[0]).toBeInstanceOf(HeaderTableNode);
+    expect(desktop.stage[0]).toMatchObject({ grid: table.grid, origin: table.origin });
+    expect(desktop.stage[1]).toMatchObject({ textRuns: text.textRuns });
+  });
+  it("keeps grid cells aligned, replaces empty slots after projection, and restores the grid on reopen", () => {
+    const project = makeStubProject();
+    project.camera = { location: Vector.getZero() };
+    project.renderer = { transformWorld2View: (v: Vector) => v };
+    project.sectionMethods.isEntityHiddenByBigTitleSection = () => false;
+    project.stageManager = new StageManager(project);
+    project.sectionInOutManager = new SectionInOutManager(project);
+    project.historyManager = { recordStep: () => project.stageManager.reconcileHeaderGrids() };
+    const root = insertHeaderGrid(project);
+    expect(root.children).toHaveLength(12);
+    expect(findGridControl(project, gridControls(project, root).column)?.axis).toBe("column");
+    const cell = root.children[4] as Section;
+    expect(cell.gridCell).toEqual({ row: 1, column: 1 });
+    const placeholder = cell.children[0];
+    const incoming = new TextNode(project, { text: "保留内容", spacedRepetitionMarked: true });
+    project.stageManager.add(incoming);
+    project.sectionInOutManager.goInSection([incoming], cell);
+    project.historyManager.recordStep();
+    expect(cell.children).toEqual([incoming]);
+    expect(project.stageManager.get(placeholder.uuid)).toBeUndefined();
+    expect(cell.rectangle.center).toEqual(incoming.rectangle.center);
+    project.sectionInOutManager.goOutSection([incoming], cell);
+    project.historyManager.recordStep();
+    expect(cell.children[0]).toMatchObject({ gridPlaceholder: true });
+    expect(incoming.parentSection).toBeNull();
+    expect(incoming.spacedRepetitionMarked).toBe(true);
+    extendHeaderGrid(project, root, "row");
+    extendHeaderGrid(project, root, "column");
+    expect(root.children).toHaveLength(20);
+    expect(cell.rectangle.left).toBe((root.children[1] as Section).rectangle.left);
+    const payload = serializeProjectToV3Payload(project);
+    const reopened = hydrateV3OpenResult(makeStubProject(), {
+      ...payload,
+      canonicalPath: "/tmp/grid.prg",
+      revision: 2,
+      attachments: [],
+    });
+    const restored = reopened.stage.find((item) => item.uuid === root.uuid) as Section;
+    expect(restored.headerGrid).toEqual({ rows: 5, columns: 4 });
+    expect(restored.children).toHaveLength(20);
+    const restoredCell = restored.children.find((entry) => entry.uuid === cell.uuid) as Section;
+    expect(restoredCell.gridCell).toEqual({ row: 1, column: 1 });
+    expect(restoredCell.collisionBox.shapes).toHaveLength(4);
+    expect(restored.collisionBox.shapes[4]).toMatchObject({ size: { y: 14 } });
+    expect(restored.children[0].collisionBox.getRectangle()).toEqual(root.children[0].collisionBox.getRectangle());
+  });
+
+  it("reads an old URL record as ordinary linked text and restores marks on undo", () => {
+    const project = makeStubProject();
+    project.stageManager = new StageManager(project);
+    project.stage = [new TextNode(project, { text: "Title", uuid: "old-url" })];
+    const payload = serializeProjectToV3Payload(project);
+    const record = payload.entities[0];
+    record.kind = "url";
+    record.propsJson = JSON.stringify({ title: "Title", url: "https://example.com" });
+    project.stage = hydrateV3OpenResult(project, {
+      ...payload,
+      canonicalPath: "/tmp/legacy.prg",
+      revision: 1,
+      attachments: [],
+    }).stage;
+    expect(project.stage[0]).toBeInstanceOf(TextNode);
+    expect(project.stage[0]).toMatchObject({ text: "Title", hyperlink: "https://example.com" });
+    const saved = serializeProjectToV3Payload(project).entities[0];
+    expect(saved.kind).toBe("text");
+    project.stage[0].italic = true;
+    project.stage[0].spacedRepetitionMarked = true;
+    project.stage[0].outlineMarked = true;
+    applyDocChangeSet(
+      project,
+      {
+        docId: project.docId,
+        canonicalPath: "/tmp/legacy.prg",
+        revision: 2,
+        originWindow: "main",
+        source: "undo",
+        dirtyEntities: [saved],
+        deletedEntityUuids: [],
+        dirtyEdges: [],
+        deletedEdgeUuids: [],
+        dirtyAssociations: [],
+        deletedAssociationUuids: [],
+        dirtyCells: [],
+        deletedCells: [],
+        schemaChanged: false,
+        metadataChanged: false,
+        canUndo: false,
+        canRedo: true,
+        undoCursor: 0,
+      },
+      { notifyTable: false },
+    );
+    expect(project.stage[0]).toMatchObject({ italic: false, spacedRepetitionMarked: false, outlineMarked: false });
+  });
+
   it("extracts plain text from PlateJS rich details without instantiating editor", () => {
     const details = [
       { type: "h1", children: [{ text: "标题" }] },
@@ -200,10 +362,16 @@ describe("V3Serializer", () => {
       createdAt: 1700000000000,
       updatedAt: 1700000050000,
     });
-    const urlNode = new UrlNode(srcProject, {
+    const urlNode = new TextNode(srcProject, {
       uuid: "url-1",
-      title: "Flux Docs",
-      url: "https://example.com",
+      text: "Flux Docs",
+      hyperlink: "https://example.com",
+      italic: true,
+      underline: true,
+      strikethrough: true,
+      outlineMarked: true,
+      outlineOrder: 2,
+      spacedRepetitionMarked: true,
       collisionBox: new CollisionBox([new Rectangle(new Vector(500, 100), new Vector(300, 150))]),
     });
     const cp = new ConnectPoint(srcProject, {
@@ -292,6 +460,15 @@ describe("V3Serializer", () => {
     expect(restoredSection.locked).toBe(true);
     expect(restoredSection.children.map((c) => c.uuid)).toEqual(["node-child", "img-inside"]);
     expect(restoredText.text).toBe("子节点");
+    expect(hydrated.stage[3]).toMatchObject({
+      hyperlink: "https://example.com",
+      italic: true,
+      underline: true,
+      strikethrough: true,
+      outlineMarked: true,
+      outlineOrder: 2,
+      spacedRepetitionMarked: true,
+    });
     expect(restoredText.tableFields).toEqual({
       col_note: "重要笔记",
       col_score: 42.5,

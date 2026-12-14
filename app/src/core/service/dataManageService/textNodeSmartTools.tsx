@@ -19,6 +19,16 @@ import { toast } from "sonner";
 import { v4 } from "uuid";
 
 export namespace TextNodeSmartTools {
+  function editableSelection(project: Project) {
+    return project.stageManager
+      .getSelectedEntities()
+      .filter((node): node is TextNode => node instanceof TextNode && !node.nearestLockedAncestorSection);
+  }
+
+  function inheritContainer(project: Project, source: TextNode, result: TextNode) {
+    if (source.parentSection) project.sectionInOutManager.attachEntityToSection(result, source.parentSection);
+    project.stageManager.tableFor(source)?.inheritCell(source, result);
+  }
   /**
    * 根据指向该节点的连线计算缩放锚点：无连线则中心；仅一条则用该连线在节点上的 target 比例。
    * 用于 Ctrl+加减号 放大缩小节点时保持锚点不动。
@@ -38,7 +48,7 @@ export namespace TextNodeSmartTools {
    * - manual → auto：根据文本内容自动调整宽度
    */
   export function ttt(project: Project) {
-    const selectedTextNodes = project.stageManager.getSelectedEntities().filter((node) => node instanceof TextNode);
+    const selectedTextNodes = editableSelection(project);
     for (const node of selectedTextNodes) {
       if (node.sizeAdjust === "auto") {
         node.sizeAdjust = "manual";
@@ -50,7 +60,10 @@ export namespace TextNodeSmartTools {
         node.sizeAdjust = "auto";
         node.forceAdjustSizeByText();
       }
+      project.stageManager.tableFor(node)?.settle(node, "edit");
+      project.docCommandBus?.markStyleDirty(node);
     }
+    if (selectedTextNodes.length) project.historyManager.recordStep();
   }
   /**
    * 揉成一个
@@ -58,7 +71,7 @@ export namespace TextNodeSmartTools {
    * @returns
    */
   export function rua(project: Project) {
-    let selectedTextNodes = project.stageManager.getSelectedEntities().filter((node) => node instanceof TextNode);
+    let selectedTextNodes = editableSelection(project);
     if (selectedTextNodes.length <= 1) {
       toast.error("rua的节点数量不能小于2");
       return;
@@ -80,6 +93,8 @@ export namespace TextNodeSmartTools {
         // 创建合并后的节点
         const newTextNode = createMergedNode(project, selectedTextNodes, userInput);
         project.stageManager.add(newTextNode);
+        if (selectedTextNodes.every((node) => node.parentSection === selectedTextNodes[0].parentSection))
+          inheritContainer(project, selectedTextNodes[0], newTextNode);
 
         // 处理上游连线
         processUpstreamEdges(project, upstreamEdges, newTextNode);
@@ -245,7 +260,7 @@ export namespace TextNodeSmartTools {
 
   export function kei(project: Project) {
     // 获取所有选中的文本节点
-    const selectedTextNodes = project.stageManager.getSelectedEntities().filter((node) => node instanceof TextNode);
+    const selectedTextNodes = editableSelection(project);
     selectedTextNodes.forEach((node) => {
       node.isSelected = false;
     });
@@ -285,7 +300,8 @@ export namespace TextNodeSmartTools {
       });
       newNodes.push(newTextNode);
       project.stageManager.add(newTextNode);
-      putLocation.y += 100;
+      inheritContainer(project, node, newTextNode);
+      putLocation.y += Math.max(100, newTextNode.rectangle.height + 10);
     });
 
     fromLines.forEach((edge) => {

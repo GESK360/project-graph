@@ -92,7 +92,6 @@ export const settingsSchema = z.object({
   showBackgroundVerticalLines: z.boolean().default(false),
   showBackgroundDots: z.boolean().default(true),
   showBackgroundCartesian: z.boolean().default(false),
-  enableTagTextNodesBigDisplay: z.boolean().default(true),
   forceHideTextNodeBorder: z.boolean().default(false),
   textNodeInitBorderStyle: z.union([z.literal("solid"), z.literal("dashed"), z.literal("none")]).default("solid"),
   showTreeDirectionHint: z.boolean().default(false),
@@ -120,6 +119,8 @@ export const settingsSchema = z.object({
   sectionBigTitleThresholdRatio: z.number().min(0).max(1).default(0.15),
   sectionBigTitleCameraScaleThreshold: z.number().min(0.01).max(1).default(0.45),
   sectionBigTitleOpacity: z.number().min(0).max(1).default(0.5),
+  sectionTitleOpacity: z.number().min(0).max(1).default(0.5),
+  sectionTitleOpacityMode: z.union([z.literal("fixed"), z.literal("fill"), z.literal("window")]).default("fixed"),
   hideSectionContentsWhenBigTitleActive: z.boolean().default(false),
   sectionBackgroundFillMode: z.union([z.literal("full"), z.literal("titleOnly")]).default("titleOnly"),
   sectionInitBorderStyle: z.union([z.literal("solid"), z.literal("dashed"), z.literal("none")]).default("solid"),
@@ -404,7 +405,6 @@ export const settingsSchema = z.object({
           { type: "item", id: "paste", icon: "Clipboard" },
           { type: "item", id: "deleteSelectedStageObjects", icon: "Trash" },
           { type: "item", id: "undo", icon: "Undo" },
-          { type: "item", id: "changeTagBySelected", icon: "Tag" },
           { type: "item", id: "copySelectedEntityPrgDeepLink", icon: "Link" },
           { type: "item", id: "copySelectedEntityPrgRelativeLink", icon: "FolderSymlink" },
         ],
@@ -548,7 +548,6 @@ export const settingsSchema = z.object({
         ],
       },
       { type: "item", id: "openTextNodeByContentExternal", label: "将内容视为路径并打开", icon: "ExternalLink" },
-      { type: "item", id: "editUrlNodeLink", label: "编辑URL节点的链接", icon: "Link" },
       { type: "item", id: "folderSection", icon: "Package" },
       { type: "item", id: "toggleSectionLock", label: "锁定/解锁 section 框", icon: "Lock" },
       {
@@ -795,7 +794,6 @@ export const settingsSchema = z.object({
           },
           { type: "separator", id: "sep-file-3" },
           { type: "item", id: "openAttachmentsWindow", icon: "Paperclip" },
-          { type: "item", id: "clickTagPanelButton", icon: "Tag" },
           { type: "item", id: "openOutlineWindow", icon: "ListTree" },
           { type: "item", id: "openReferencesWindow", icon: "Link" },
           { type: "item", id: "openColorManagerWindow", icon: "Palette" },
@@ -1106,9 +1104,19 @@ function hasMenuId(nodes: GlobalMenuNode[], id: string): boolean {
   return false;
 }
 
-const mergedGlobalMenuConfig = mergeGlobalMenuConfig(
-  savedSettings.globalMenuConfig as GlobalMenuNode[],
-  defaultSettings.globalMenuConfig as GlobalMenuNode[],
+const removedLegacyMenuIds = new Set(["changeTagBySelected", "clickTagPanelButton", "editUrlNodeLink"]);
+
+function stripRemovedLegacyMenuItems(nodes: GlobalMenuNode[]): GlobalMenuNode[] {
+  return nodes
+    .filter((node) => !removedLegacyMenuIds.has(node.id))
+    .map((node) => (node.children ? { ...node, children: stripRemovedLegacyMenuItems(node.children) } : node));
+}
+
+const mergedGlobalMenuConfig = stripRemovedLegacyMenuItems(
+  mergeGlobalMenuConfig(
+    savedSettings.globalMenuConfig as GlobalMenuNode[],
+    defaultSettings.globalMenuConfig as GlobalMenuNode[],
+  ),
 );
 // 检查是否缺少 extensions 顶级菜单（旧版本用户升级后需要重置以保证顺序正确）
 const globalMenuNeedsReset = !hasMenuId(mergedGlobalMenuConfig, "extensions");
@@ -1121,9 +1129,11 @@ if (JSON.stringify(finalGlobalMenuConfig) !== JSON.stringify(savedSettings.globa
   await store.save();
 }
 
-const mergedContextMenuConfig = mergeGlobalMenuConfig(
-  savedSettings.contextMenuConfig as GlobalMenuNode[],
-  defaultSettings.contextMenuConfig as GlobalMenuNode[],
+const mergedContextMenuConfig = stripRemovedLegacyMenuItems(
+  mergeGlobalMenuConfig(
+    savedSettings.contextMenuConfig as GlobalMenuNode[],
+    defaultSettings.contextMenuConfig as GlobalMenuNode[],
+  ),
 );
 // 检查是否缺少 edge-arrow-type 子菜单或 text-node-border-style 子菜单（旧版本用户）
 // 若缺少，说明是旧配置，直接重置为默认值以保证顺序正确

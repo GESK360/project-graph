@@ -198,6 +198,8 @@ export class Renderer {
     this.renderMindMapDrag();
     this.renderBranchFoldBadges();
     this.renderSectionFoldBadges();
+    this.project.controller.ink?.render();
+    this.project.controller.tables?.renderGuide();
     this.renderKeyboardOnly();
     this.rendererLayerMovingLine();
     this.project.searchContentHighlightRenderer.render(this.frameIndex);
@@ -210,7 +212,6 @@ export class Renderer {
     this.renderEntities(viewRectangle);
     this.renderEdges(viewRectangle); // 先渲染实体再渲染连线，因为连线要在图片上面
     this.project.entityRenderer.renderAllSectionsBigTitle(viewRectangle);
-    this.renderTags(viewRectangle);
     // debug
 
     // debugRender();
@@ -799,26 +800,6 @@ export class Renderer {
     }
   }
 
-  /** 画所有被标签了的节点的特殊装饰物和缩小视野时的直观显示 */
-  private renderTags(viewRectangle: Rectangle) {
-    for (const tagString of this.project.tags) {
-      const tagObject = this.project.stageManager.get(tagString); // 这不成了ON方了？
-      if (!tagObject || this.isOverView(viewRectangle, tagObject)) {
-        continue;
-      }
-      const rect = tagObject.collisionBox.getRectangle();
-      this.project.shapeRenderer.renderPolygonAndFill(
-        [
-          this.transformWorld2View(rect.leftTop.add(new Vector(0, 8))),
-          this.transformWorld2View(rect.leftCenter.add(new Vector(-15, 0))),
-          this.transformWorld2View(rect.leftBottom.add(new Vector(0, -8))),
-        ],
-        new Color(255, 0, 0, 0.5),
-        this.project.stageStyleManager.currentStyle.StageObjectBorder,
-        2 * this.project.camera.currentScale,
-      );
-    }
-  }
   private renderBranchFoldBadges() {
     const { ctx } = this.project.canvas;
     const { Background, StageObjectBorder, CollideBoxSelected } = this.project.stageStyleManager.currentStyle;

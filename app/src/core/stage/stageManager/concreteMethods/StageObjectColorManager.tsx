@@ -43,12 +43,6 @@ export class StageObjectColorManager {
         this.project.docCommandBus?.markStyleDirty(node);
       }
     }
-    for (const entity of this.project.stageManager.getUrlNodes()) {
-      if (entity.isSelected) {
-        entity.color = color;
-        this.project.docCommandBus?.markStyleDirty(entity);
-      }
-    }
     for (const edge of this.project.stageManager.getAssociations()) {
       if (edge.isSelected) {
         edge.color = color;

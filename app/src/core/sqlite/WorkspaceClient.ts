@@ -92,6 +92,7 @@ export interface WorkspaceTablePageQuery {
 
 export interface WorkspaceTableFilterBucketsQuery {
   scope: WorkspaceTableScope;
+  markedOnly?: boolean;
   columnId: string;
   search?: string;
   limit?: number;
@@ -383,11 +384,13 @@ export const WorkspaceClient = {
     docId: string,
     text: string,
     initialCells?: WorkspaceCellWriteInput[],
+    spacedRepetitionMarked = false,
   ): Promise<WorkspaceCreateRowResult> {
     return await invoke<WorkspaceCreateRowResult>("ws_create_row", {
       docId,
       text,
       initialCells: initialCells ?? null,
+      spacedRepetitionMarked,
     });
   },
 

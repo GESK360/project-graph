@@ -1,3 +1,125 @@
+ribbon:
+  title: Pita alat
+  sections:
+    file: Berkas
+    view: Tampilan
+    node: Simpul
+    text: Teks
+    insert: Sisipkan
+    drawing: Menggambar
+    ai: AI
+    legacy: Lama
+  doubleClickToCollapse: Klik dua kali untuk melipat pita alat
+  collapse: Lipat pita alat
+  expand: Buka pita alat
+  zoom: Zoom kanvas
+  customFont: Font lain…
+  fontHint: Masukkan nama font yang terpasang atau kosongkan untuk kembali ke font bawaan.
+  arrow: Panah
+  fitView: Sesuaikan tampilan
+  origin: Pindahkan ke titik asal
+  zoomOut: Perkecil kanvas
+  zoomIn: Perbesar kanvas
+  resetZoom: Atur ulang zoom
+  grid: Kisi latar
+  background:
+    horizontal: Horizontal
+    vertical: Vertikal
+    dots: Titik
+    cartesian: Kartesius
+    none: Tanpa latar
+  resizeInk: Ubah ukuran coretan
+  opacity: Opasitas jendela
+  sniper: Tampilan bidik
+  font: Font
+  defaultFont: Font bawaan
+  smallerText: Perkecil teks
+  largerText: Perbesar teks
+  bold: Tebal
+  italic: Miring
+  underline: Garis bawah
+  strikethrough: Coret
+  link: Tautan
+  openLink: Buka tautan
+  newLink: Sisipkan tautan
+  editLink: Ubah tautan
+  linkLabel: Teks tampilan
+  detectLink: Deteksi tautan
+  detectHint: Tempel teks dan URL atau kosongkan untuk membaca papan klip
+  linkCancel: Batal
+  linkConfirm: Konfirmasi
+  multipleLinks: Terdapat beberapa tautan. Deteksi satu tautan saja.
+  invalidLink: Masukkan alamat yang valid seperti example.com.
+  linkTargetChanged: Simpul berubah. Pilih teks lagi.
+  headerGrid: Tabel simpul
+  openSpace: Buka ruang kerja
+  settings: Pengaturan
+  normalNode: Simpul teks
+  sectionNode: Grup
+  border:
+    solid: Garis utuh
+    dashed: Garis putus-putus
+    none: Tanpa bingkai
+  wrap: Ganti mode pembungkusan teks
+  mergeNodes: Gabungkan simpul
+  splitNodes: Pisahkan simpul
+  gridHint: Seret sudut kiri atas untuk memindahkan tabel. Gunakan Ctrl atau Shift untuk memilih judul lalu seret ke garis sisipan atau tekan Delete. Klik kanan untuk membagi sel atau mengubah ukurannya. Gunakan Alt atau seret langsung dalam mode seret.
+  cells:
+    cell: Sel
+    edit: Edit judul
+    split: Bagi sel
+    horizontal: Dua baris
+    vertical: Dua kolom
+    four: Empat sel sama besar
+    merge: Gabungkan kembali sel
+    select: Pilih simpul dalam sel
+    clear: Kosongkan sel
+    row: Baris
+    column: Kolom
+    above: Sisipkan baris di atas
+    below: Sisipkan baris di bawah
+    left: Sisipkan kolom di kiri
+    right: Sisipkan kolom di kanan
+    height: Tinggi baris
+    width: Lebar kolom
+    sizeHint: Masukkan ukuran lebih dari 0 hingga 100000 satuan kanvas. Ruang yang cukup akan disediakan untuk isi sel.
+    deleteRows: Hapus baris
+    deleteColumns: Hapus kolom
+    appendRow: Tambahkan baris
+    appendColumn: Tambahkan kolom
+    scale: Ubah ukuran
+    larger: Perbesar ke 125%
+    smaller: Perkecil ke 80%
+    fit: Sesuaikan dengan isi
+    focus: Perbesar ke sel
+    focusTable: Perbesar ke tabel
+    deleteTable: Hapus seluruh tabel
+  columnLabel: Kolom {{index}}
+  rowLabel: Baris {{index}}
+  addColumn: Tambah kolom
+  addRow: Tambah baris
+  gridLimit: Satu tabel dapat memuat hingga 10.000 sel.
+  rectangle: Persegi panjang
+  circle: Lingkaran
+  diamond: Belah ketupat
+  triangle: Segitiga
+  line: Garis
+  editText: Edit teks
+  textSize: Ukuran teks
+  outlineMark: Tanda outline
+  repeatMark: Tanda pengulangan
+  select: Pilih
+  draw: Menggambar
+  drawingToolsHint: Pengaturan pena dan penghapus ada di toolbar kanan.
+  aiPlaceholder: Fitur AI akan ditambahkan nanti.
+  selectNode: Pilih setidaknya satu node teks atau section terlebih dahulu.
+  selectedCount: "{{count}} dipilih"
+  outlineTitle: Outline
+  untitledOutlineNode: Tanpa judul
+  moveOutlineUp: Pindahkan ke atas pada tingkat ini
+  moveOutlineDown: Pindahkan ke bawah pada tingkat ini
+  outlineOrder: Atur ulang urutan outline
+
 handwritingTools:
   palette: Palet gambar
   title: Menggambar
@@ -272,7 +394,6 @@ stageTable:
     image: "[Gambar]"
     svg: "[SVG]"
     media: "[Media]"
-    url: "[Tautan]"
     latex: "[Rumus]"
     reference: "[Referensi]"
   views:
@@ -421,6 +542,7 @@ stageTable:
     sideBackShort: Belakang
     resetDefault: Kembalikan default
     emptyDue: Tidak ada kartu yang jatuh tempo
+    emptyMarked: Pilih simpul di kanvas lalu pilih Sisipkan → Tanda pengulangan untuk menambah kartu.
     emptyQueue: Tidak ada kartu di grup ini
     viewAllCards: Lihat semua kartu
     emptyField: Kosong
@@ -554,7 +676,6 @@ globalMenu:
     plainText: Teks Murni
     exportSuccess: Ekspor Berhasil
     attachments: Manajer Lampiran
-    tags: Manajer Tag
   view:
     title: Tampilan
     resetViewAll: Atur Ulang Tampilan Berdasarkan Semua Konten
@@ -643,7 +764,6 @@ contextMenu:
   mtuEdgeArrowNone: Matikan Tampilan Panah
   switchMTUEdgeRenderType: Alihkan Jenis Render
   convertToDirectedEdge: Konversi ke Garis Berarah
-  editUrlNodeLink: Edit Tautan Node URL
   confirm: OK
   cancel: Batal
 
@@ -906,11 +1026,6 @@ settings:
       Biasanya digunakan oleh pengembang
       Saat diaktifkan, informasi debug akan ditampilkan di sudut kiri atas layar.
       Disarankan mengaktifkan ini saat melaporkan bug dengan screenshot.
-  enableTagTextNodesBigDisplay:
-    title: Tampilan Besar Node Teks Tag
-    description: |
-      Saat diaktifkan, saat kamera diperkecil ke tampilan global yang luas,
-      tag akan ditampilkan lebih besar untuk memudahkan identifikasi distribusi layout seluruh file
   forceHideTextNodeBorder:
     title: Paksa Sembunyikan Batas Node Teks
     description: |
@@ -959,6 +1074,16 @@ settings:
     description: |
       Saat rasio zoom kamera lebih besar dari ambang ini, jangan tampilkan judul besar ringkasan
       Rasio zoom kamera perlu dibuka di mode debug untuk ditampilkan
+  sectionTitleOpacityMode:
+    title: Mode opasitas judul grup
+    description: Berlaku untuk judul biasa, yang diciutkan, dan yang diperbesar. Teks ikut transparan bila mengikuti latar transparan.
+    options:
+      fixed: Opasitas tetap
+      fill: Ikuti latar grup
+      window: Ikuti latar jendela
+  sectionTitleOpacity:
+    title: Opasitas teks judul grup
+    description: Dalam mode tetap, 0 berarti transparan dan 1 berarti buram. Nilai bawaan 0,5.
   sectionBigTitleOpacity:
     title: Opasitas Judul Besar Ringkasan Kotak
     description: |
@@ -2596,17 +2721,13 @@ keyBinds:
   renameNode:
     title: Ubah Nama Simpul
     description: |
-      Ubah nama atau edit simpul yang dipilih (Simpul Teks, Section, Simpul URL, atau Simpul LaTeX).
+      Ubah nama atau edit simpul teks, bagian, atau simpul LaTeX yang dipilih.
       Pintasan default adalah F2 dan dapat diubah di pengaturan.
   editEntityDetails:
     title: Edit Detail Entitas yang Dipilih
     description: |
       Setelah ditekan, detail entitas yang dipilih akan dibuka untuk diedit
       Hanya berlaku saat jumlah objek yang dipilih adalah 1
-  editUrlNodeLink:
-    title: Edit Tautan Node URL
-    description: |-
-      Setelah ditekan, dialog akan terbuka untuk mengedit URL dari node URL yang dipilih.
   openColorPanel:
     title: Pintasan Buka Panel Warna
     description: |
@@ -2896,10 +3017,6 @@ keyBinds:
     title: Buka Halaman Pengaturan
     description: |
       Tekan tombol ini dapat menggantikan klik tombol antarmuka pengaturan di menu bilah dengan mouse
-  clickTagPanelButton:
-    title: Buka/Tutup Panel Tag
-    description: |
-      Tekan tombol ini dapat menggantikan klik tombol buka tutup panel tag di halaman dengan mouse
   openOutlineWindow:
     title: Buka Outline
     description: |
@@ -2918,9 +3035,6 @@ keyBinds:
   paste:
     title: Tempel
     description: Setelah ditekan, tempel konten clipboard
-  changeTagBySelected:
-    title: Tambah atau Hapus Tag
-    description: Setelah ditekan, tambah atau hapus tag untuk semua entitas yang dipilih
   pasteImageIntoNode:
     title: Tempel gambar ke simpul
     description: Tempel gambar dari papan klip langsung ke simpul atau bagian yang dipilih

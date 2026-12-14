@@ -22,7 +22,6 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import {
   ALL_SYSTEM_COLUMN_IDS,
   TABLE_DATE_FILTER_PRESETS,
@@ -92,16 +91,7 @@ import {
   type ColumnGroupTreeMoveTarget,
 } from "./columnGroupUtils";
 
-export type StageTableRowKind =
-  | "text"
-  | "section"
-  | "url"
-  | "media"
-  | "latex"
-  | "reference"
-  | "image"
-  | "svg"
-  | "extension";
+export type StageTableRowKind = "text" | "section" | "media" | "latex" | "reference" | "image" | "svg" | "extension";
 
 export interface StageTableRelationItem {
   uuid: string;
@@ -165,7 +155,6 @@ export function isTableRowEntity(object: StageObject): object is ConnectableEnti
 export function getRowEntityKind(entity: ConnectableEntity): StageTableRowKind {
   if (entity instanceof Section) return "section";
   if (entity instanceof TextNode) return "text";
-  if (entity instanceof UrlNode) return "url";
   if (entity instanceof MediaNode) return "media";
   if (entity instanceof LatexNode) return "latex";
   if (entity instanceof ReferenceBlockNode) return "reference";
@@ -178,7 +167,7 @@ export function getRowPrimaryText(entity: ConnectableEntity): string {
   if (entity instanceof TextNode || entity instanceof Section) {
     return entity.text;
   }
-  if (entity instanceof UrlNode || entity instanceof MediaNode) {
+  if (entity instanceof MediaNode) {
     return entity.title;
   }
   if (entity instanceof LatexNode) {
@@ -197,7 +186,6 @@ export function isRowPrimaryTextEditable(entity: ConnectableEntity): boolean {
   return (
     entity instanceof TextNode ||
     entity instanceof Section ||
-    entity instanceof UrlNode ||
     entity instanceof MediaNode ||
     entity instanceof LatexNode
   );
@@ -2740,8 +2728,6 @@ export class StageTableService implements Service {
       if (!entity._isSyncing) {
         this.project.syncAssociationManager?.syncFrom(entity, "text");
       }
-    } else if (entity instanceof UrlNode) {
-      entity.rename(nextText);
     } else if (entity instanceof MediaNode) {
       entity.title = nextText;
       this.project.docCommandBus?.markSemanticDirty(entity);
@@ -2934,6 +2920,7 @@ export class StageTableService implements Service {
 
   public createRow(options?: {
     text?: string;
+    spacedRepetitionMarked?: boolean;
     tableFields?: TableFields;
     outerSectionUuid?: string | null;
   }): StageTableRow | null {
@@ -2962,6 +2949,7 @@ export class StageTableService implements Service {
 
     const node = new TextNode(this.project, {
       text: options?.text ?? "",
+      spacedRepetitionMarked: options?.spacedRepetitionMarked,
       collisionBox: new CollisionBox([new Rectangle(spawnLocation, new Vector(100, 50))]),
       color: Color.Transparent,
       borderStyle: Settings.textNodeInitBorderStyle ?? "solid",
@@ -3148,7 +3136,7 @@ export class StageTableService implements Service {
 
     const currentContainer = this.project.stageManager.get(rowUuid);
     if (currentContainer instanceof Section) {
-      if (currentContainer.children.length === 0) {
+      if (!currentContainer.gridCell && !currentContainer.headerGrid && currentContainer.children.length === 0) {
         this.demoteSectionToTextNode(currentContainer);
       } else {
         currentContainer.adjustLocationAndSize();
@@ -3336,6 +3324,9 @@ export class StageTableService implements Service {
       createdAt: textNode.createdAt,
       updatedAt: textNode.updatedAt,
       tableFields: textNode.tableFields,
+      outlineMarked: textNode.outlineMarked,
+      outlineOrder: textNode.outlineOrder,
+      spacedRepetitionMarked: textNode.spacedRepetitionMarked,
     });
 
     this.project.stageManager.replaceStageObject(textNode, newSection);
@@ -3371,6 +3362,9 @@ export class StageTableService implements Service {
       createdAt: section.createdAt,
       updatedAt: section.updatedAt,
       tableFields: section.tableFields,
+      outlineMarked: section.outlineMarked,
+      outlineOrder: section.outlineOrder,
+      spacedRepetitionMarked: section.spacedRepetitionMarked,
     });
 
     this.project.stageManager.replaceStageObject(section, textNode);

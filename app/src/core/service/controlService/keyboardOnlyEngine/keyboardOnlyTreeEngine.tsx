@@ -495,6 +495,8 @@ export class KeyboardOnlyTreeEngine {
     }
 
     // 连接节点
+    const table = this.project.stageManager.tableFor?.(rootNode);
+    table?.inheritCell(rootNode, newNode);
     this.project.stageManager.connectEntity(rootNode, newNode);
     const newEdges = this.project.graphMethods.getEdgesBetween(rootNode, newNode);
 
@@ -551,6 +553,7 @@ export class KeyboardOnlyTreeEngine {
       reflowMindMapTreesForEntities(this.project, [fatherSection], prevSectionCenters);
     }
 
+    table?.fitContents();
     // 特效
     this.project.effects.addEffects(this.project.edgeRenderer.getConnectedEffects(rootNode, newNode));
     SoundService.play.treeGenerateDeepSoundFile();
@@ -654,6 +657,8 @@ export class KeyboardOnlyTreeEngine {
       this.project.sectionInOutManager.goInSection([newNode], fatherSection);
     }
     // 连接节点
+    const table = this.project.stageManager.tableFor?.(parent);
+    table?.inheritCell(parent, newNode);
     this.project.stageManager.connectEntity(parent, newNode);
 
     const newEdges = this.project.graphMethods.getEdgesBetween(parent, newNode);
@@ -704,6 +709,7 @@ export class KeyboardOnlyTreeEngine {
     if (fatherSection && isPersistentMindMapDragEnabled()) {
       reflowMindMapTreesForEntities(this.project, [fatherSection], prevSectionCenters);
     }
+    table?.fitContents();
     this.project.effects.addEffects(this.project.edgeRenderer.getConnectedEffects(parent, newNode));
     SoundService.play.treeGenerateBroadSoundFile();
     setTimeout(

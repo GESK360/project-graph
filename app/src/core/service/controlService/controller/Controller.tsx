@@ -19,11 +19,16 @@ import { ControllerPenStrokeDrawingClass } from "@/core/service/controlService/c
 import { ControllerRectangleSelectClass } from "@/core/service/controlService/controller/concrete/ControllerRectangleSelect";
 import { ControllerSectionEditClass } from "@/core/service/controlService/controller/concrete/ControllerSectionEdit";
 import type { BranchFoldSide, SectionFoldBadge } from "@/core/stage/stageManager/StageManager";
+import { extendHeaderGrid, findGridControl } from "@/core/stage/stageManager/concreteMethods/HeaderGrid";
 import { buildPenCursorCssValue, CursorNameEnum } from "@/types/cursors";
 import { isMac } from "@/utils/platform";
 import { Settings } from "../../Settings";
 import { ControllerClass } from "./ControllerClass";
 import { ControllerInput } from "./ControllerInput";
+import { InkTransform } from "./InkTransform";
+import { TableInteraction } from "./TableInteraction";
+import { clearTextSelection } from "@/core/stage/stageObject/entity/TextFormatting";
+import { linkAt } from "@/core/stage/stageObject/entity/TextLinks";
 
 const CONCRETE_CONTROLLER_ENTRIES: ReadonlyArray<{ id: string; Ctor: new (project: Project) => ControllerClass }> =
   Object.values(import.meta.glob("./concrete/*.tsx", { eager: true }))
@@ -42,6 +47,10 @@ const CONCRETE_CONTROLLER_ENTRIES: ReadonlyArray<{ id: string; Ctor: new (projec
  */
 @service("controller")
 export class Controller {
+  readonly ink: InkTransform;
+  readonly tables: TableInteraction;
+  private inkCursor?: string;
+  private linkPress?: { view: Vector; hit: NonNullable<ReturnType<typeof linkAt>>; direct: boolean };
   private currentCursorName: CursorNameEnum = CursorNameEnum.Default;
   private appliedCanvasCursor = "";
   public isPointerInsideCanvas = false;
@@ -58,8 +67,12 @@ export class Controller {
   }
 
   public syncCanvasCursor() {
-    const nextCursor =
-      this.currentCursorName === CursorNameEnum.Default ? this.resolveDefaultCanvasCursor() : this.currentCursorName;
+    const nextCursor = this.ink?.shape
+      ? "crosshair"
+      : (this.inkCursor ??
+        (this.currentCursorName === CursorNameEnum.Default
+          ? this.resolveDefaultCanvasCursor()
+          : this.currentCursorName));
     if (nextCursor === this.appliedCanvasCursor) return;
     this.appliedCanvasCursor = nextCursor;
     this.project.canvas.element.style.cursor = nextCursor;
@@ -117,6 +130,7 @@ export class Controller {
   private isCameraPointerGesture = false;
   private pressedBranchBadge: { branch: BranchFoldSide; view: Vector; dragged: boolean } | null = null;
   private pressedSectionFoldBadge: { badge: SectionFoldBadge; view: Vector; dragged: boolean } | null = null;
+  private pressedGridControl: ReturnType<typeof findGridControl>;
   public branchFoldPointer: Vector | undefined;
   public sectionFoldPointer: Vector | undefined;
 
@@ -149,6 +163,10 @@ export class Controller {
   readonly edgeHoverTolerance = 10;
 
   private cancelInput(location: Vector) {
+    this.inkCursor = undefined;
+    this.linkPress = undefined;
+    this.tables.cancel();
+    this.ink.cancel();
     this.pressingKeySet.clear();
     this.project.camera.stopImmediately();
     this.camera.cancelGesture();
@@ -157,6 +175,8 @@ export class Controller {
     this.isCameraPointerGesture = false;
     this.isPointerInsideCanvas = false;
     this.pressedBranchBadge = null;
+    this.pressedGridControl = undefined;
+    this.pressedSectionFoldBadge = null;
     this.branchFoldPointer = undefined;
     for (const controller of this.controllers) controller.mouseMoveOutWindowForcedShutdown(location);
     this.setCursorName(CursorNameEnum.Default);
@@ -191,6 +211,7 @@ export class Controller {
   }
 
   public setHandwritingMode(enabled: boolean) {
+    this.ink.cancel();
     this.autoStylusDrawMode = false;
     this.settingModeFromPointer = true;
     Settings.mouseLeftMode = enabled ? "draw" : "selectAndMove";
@@ -198,6 +219,8 @@ export class Controller {
   }
 
   constructor(private readonly project: Project) {
+    this.ink = new InkTransform(project);
+    this.tables = new TableInteraction(project);
     // 所有的具体的功能逻辑封装成控制器对象（模块级预扫描一次，避免每次打开页面重复扫描 glob）
     for (const { id, Ctor } of CONCRETE_CONTROLLER_ENTRIES) {
       const inst = new Ctor(this.project);
@@ -210,6 +233,7 @@ export class Controller {
     };
     this.settingsUnwatchers.push(
       Settings.watch("mouseLeftMode", () => {
+        if (Settings.mouseLeftMode !== "selectAndMove") this.ink.cancel();
         if (!this.settingModeFromPointer) this.autoStylusDrawMode = false;
         syncCursorIfReady();
       }),
@@ -217,7 +241,10 @@ export class Controller {
       Settings.watch("handwritingPens", syncCursorIfReady),
       Settings.watch("autoFillPenStrokeColor", syncCursorIfReady),
       Settings.watch("autoFillPenStrokeColorEnable", syncCursorIfReady),
-      Settings.watch("viewerMode", syncCursorIfReady),
+      Settings.watch("viewerMode", () => {
+        if (Settings.viewerMode) this.ink.cancel();
+        syncCursorIfReady();
+      }),
       Settings.watch("theme", syncCursorIfReady),
     );
     initializing = false;
@@ -225,10 +252,32 @@ export class Controller {
     this.input = new ControllerInput(project.canvas.element, (x, y) => project.canvas.clientToView(x, y), {
       down: (event) => {
         this.isPointerInsideCanvas = true;
-        this.updateModeForPointer(event);
+        if (!this.ink.shape) this.updateModeForPointer(event);
         this.mousedown(event);
+        if (
+          event.button === 0 &&
+          !this.camera.isPreGrabbingWhenSpace &&
+          !event.altKey &&
+          this.ink.down(new Vector(event.clientX, event.clientY))
+        )
+          return;
         this.camera.mousedown(event);
         this.isCameraPointerGesture = this.camera.isUsingMouseGrabMove;
+        this.linkPress = undefined;
+        if (
+          event.button === 0 &&
+          !this.isCameraPointerGesture &&
+          !event.altKey &&
+          !event.shiftKey &&
+          Settings.mouseLeftMode === "selectAndMove"
+        ) {
+          const view = new Vector(event.clientX, event.clientY);
+          const hit = linkAt(project, view);
+          if (hit) {
+            this.linkPress = { view, hit, direct: event.ctrlKey || (isMac && event.metaKey) };
+            if (this.linkPress.direct) return;
+          }
+        }
         if (
           !this.isCameraPointerGesture &&
           event.button === 0 &&
@@ -236,6 +285,9 @@ export class Controller {
           Settings.mouseLeftMode === "selectAndMove"
         ) {
           const view = new Vector(event.clientX, event.clientY);
+          if (!event.altKey && this.tables.down(view, event)) return;
+          this.pressedGridControl = findGridControl(project, view);
+          if (this.pressedGridControl) return;
           const sectionBadge = project.stageManager.findSectionFoldBadge(view, this.sectionFoldPointer);
           if (sectionBadge) {
             this.pressedSectionFoldBadge = { badge: sectionBadge, view, dragged: false };
@@ -256,9 +308,20 @@ export class Controller {
       },
       move: (event) => {
         this.isPointerInsideCanvas = true;
-        this.updateModeForPointer(event);
+        if (!this.ink.shape) this.updateModeForPointer(event);
         this.resetCountdownTimer();
         const view = new Vector(event.clientX, event.clientY);
+        if (this.ink.move(view) || this.tables.move(view)) return;
+        if (this.linkPress && this.linkPress.view.distance(view) > 5) this.linkPress = undefined;
+        this.inkCursor = this.ink.shape
+          ? undefined
+          : (this.ink.cursor(view) ??
+            this.tables.cursor(view) ??
+            (event.buttons === 0 && Settings.mouseLeftMode === "selectAndMove" && linkAt(project, view)
+              ? "pointer"
+              : undefined));
+        this.syncCanvasCursor();
+        if (this.pressedGridControl) return;
         if (this.pressedBranchBadge) {
           if (view.distance(this.pressedBranchBadge.view) > 5) this.pressedBranchBadge.dragged = true;
           return;
@@ -282,6 +345,32 @@ export class Controller {
       },
       up: (event) => {
         this.mouseup(event);
+        const link = this.linkPress;
+        this.linkPress = undefined;
+        if (link && event.button === 0) {
+          const view = new Vector(event.clientX, event.clientY);
+          const hit = view.distance(link.view) <= 5 ? linkAt(project, view) : undefined;
+          if (hit && hit.node === link.hit.node && hit.range.from === link.hit.range.from) {
+            if (!link.direct) this.dispatch((c) => c.mouseup(event));
+            void import("@/components/link-editor").then(({ openLinkEditor, openWebLink }) => {
+              if (link.direct) openWebLink(hit.url);
+              else openLinkEditor(project, hit);
+            });
+            return true;
+          }
+        }
+        if (event.button === 0 && this.ink.up(new Vector(event.clientX, event.clientY))) return true;
+        if (event.button === 0) {
+          const tableAction = this.tables.up(new Vector(event.clientX, event.clientY));
+          if (tableAction) return tableAction !== "title";
+        }
+        if (this.pressedGridControl) {
+          const { root, axis } = this.pressedGridControl;
+          this.pressedGridControl = undefined;
+          const hit = findGridControl(project, new Vector(event.clientX, event.clientY));
+          if (!Settings.viewerMode && hit?.root === root && hit.axis === axis) extendHeaderGrid(project, root, axis);
+          return true;
+        }
         const badge = this.pressedBranchBadge;
         if (badge) {
           this.pressedBranchBadge = null;
@@ -322,6 +411,12 @@ export class Controller {
         else this.dispatch((c) => c.mouseup(event));
       },
       doubleClick: (event) => {
+        if (
+          event.button === 0 &&
+          !this.isCameraPointerGesture &&
+          this.tables.doubleClick(new Vector(event.clientX, event.clientY))
+        )
+          return;
         if (this.isCameraPointerGesture) this.camera.mouseDoubleClick(event);
         else this.dispatch((c) => c.mouseDoubleClick(event));
       },
@@ -330,6 +425,7 @@ export class Controller {
         this.dispatch((c) => c.mousewheel(event));
       },
       keydown: (event) => {
+        if (event.key === "Escape" && (this.ink.cancel() || this.tables.cancel())) return;
         this.keydown(event);
         this.dispatch((c) => c.keydown(event));
       },
@@ -360,6 +456,7 @@ export class Controller {
     for (const unwatch of this.settingsUnwatchers) unwatch();
     this.settingsUnwatchers.length = 0;
     this.input.dispose();
+    clearTextSelection(this.project);
     for (const controller of this.controllers) controller.dispose();
     this.controllers.length = 0;
   }

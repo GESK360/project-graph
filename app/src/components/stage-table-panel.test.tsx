@@ -831,10 +831,14 @@ const MockProjectClass = vi.hoisted(() => {
           }
           return true;
         },
-        createRow: (options?: { text?: string; tableFields?: Record<string, any> }) => {
+        createRow: (options?: {
+          text?: string;
+          tableFields?: Record<string, any>;
+          spacedRepetitionMarked?: boolean;
+        }) => {
           const row = {
             uuid: `${this.id}-row-${this.rows.length}`,
-            entity: {},
+            entity: { spacedRepetitionMarked: options?.spacedRepetitionMarked },
             kind: "text",
             primaryText: options?.text ?? "",
             editableText: true,
@@ -971,6 +975,10 @@ describe("Docked StageTablePanel split & sliders", () => {
     const canvasEl = container.querySelector<HTMLElement>('[data-mock-canvas="proj-a"]');
     expect(dockedPane).not.toBeNull();
     expect(canvasEl).not.toBeNull();
+    const viewport = canvasEl!.parentElement!;
+    expect(viewport.previousElementSibling?.hasAttribute("data-pg-window-top-tabs")).toBe(true);
+    expect(viewport.classList.contains("flex-1")).toBe(true);
+    expect(viewport.classList.contains("absolute")).toBe(false);
     // Docked pane is a separate sibling branch, NOT inside the Project canvas subtree
     expect(canvasEl!.contains(dockedPane)).toBe(false);
     expect(dockedPane!.textContent).toContain("Alpha Node");
@@ -1902,7 +1910,9 @@ describe("Docked StageTablePanel split & sliders", () => {
   });
 
   it("间隔重复视图：创建后自动补齐隐藏受保护列、支持单/双列切换、三按钮作答改选撤销、右上角翻转与正反面双击编辑", async () => {
-    const projectA = new MockProjectClass("sr-proj", ["线粒体双层膜结构", "高尔基体功能"]);
+    const projectA = new MockProjectClass("sr-proj", ["线粒体双层膜结构", "高尔基体功能", "未加标记的节点"]);
+    projectA.rows[0].entity.spacedRepetitionMarked = true;
+    projectA.rows[1].entity.spacedRepetitionMarked = true;
     projectA.rows[0].images = [{ uuid: "img-1", attachmentId: "att-1" }];
     const group = createTabGroup([projectA as never], projectA as never);
     store.set(tabsAtom, [projectA as never]);
@@ -1936,6 +1946,7 @@ describe("Docked StageTablePanel split & sliders", () => {
 
     // 2. 验证默认双列布局，切换到单列后网格列数变为 1
     const grid = () => container.querySelector<HTMLElement>("[data-sr-card-grid]")!;
+    expect(container.querySelector('[data-sr-card="sr-proj-row-2"]')).toBeNull();
     expect(grid().dataset.srColumnCount).toBe("2");
     await React.act(async () => {
       container.querySelector<HTMLButtonElement>('[data-sr-cols="1"]')!.click();
@@ -2202,8 +2213,10 @@ describe("Docked StageTablePanel split & sliders", () => {
       deleteFrontBtn.click();
     });
     expect(projectA.table.columns.some((c: any) => c.id === frontCustomCol.id)).toBe(false);
-    expect(projectA.stageTable.deleteCustomColumn(backCustomCol.id)).toBe(true);
-    expect(projectA.stageTable.deleteCustomColumn("col_sr_delay")).toBe(false);
+    await React.act(async () => {
+      expect(projectA.stageTable.deleteCustomColumn(backCustomCol.id)).toBe(true);
+      expect(projectA.stageTable.deleteCustomColumn("col_sr_delay")).toBe(false);
+    });
     await React.act(async () => {
       container.querySelector<HTMLButtonElement>("[data-sr-settings-trigger]")!.click();
     });
@@ -2288,6 +2301,12 @@ describe("Docked StageTablePanel split & sliders", () => {
       (el) => el.dataset.srCard,
     );
     expect(cardIdsNameAsc).toEqual(["sr-proj-row-1", "sr-proj-row-0"]);
+    await React.act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-sr-add-card]")!.click();
+    });
+    expect(projectA.rows[3].entity.spacedRepetitionMarked).toBe(true);
+    expect(container.querySelector('[data-sr-card="sr-proj-row-3"]')).toBeTruthy();
+    expect(container.querySelector('[data-sr-card="sr-proj-row-2"]')).toBeNull();
   });
 
   it("fixes header context menu interaction while column is selected, supports group tree popover drag/collapse/visibility, and groups properties popover into system/custom", async () => {

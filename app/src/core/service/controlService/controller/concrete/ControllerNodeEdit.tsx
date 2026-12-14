@@ -4,16 +4,13 @@ import { Settings } from "@/core/service/Settings";
 import { ControllerClass } from "@/core/service/controlService/controller/ControllerClass";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { MediaPlaybackManager } from "@/core/service/mediaPlaybackService/MediaPlaybackManager";
 import { isMac } from "@/utils/platform";
 import { Vector } from "@graphif/data-structures";
-import { open } from "@tauri-apps/plugin-shell";
 import { MouseLocation } from "../../MouseLocation";
-import { Renderer } from "@/core/render/canvas2d/renderer";
 import LatexEditWindow from "@/sub/LatexEditWindow";
 /**
  * 包含编辑节点文字，编辑详细信息等功能的控制器
@@ -65,14 +62,6 @@ export class ControllerNodeEditClass extends ControllerClass {
       this.project.controllerUtils.editTextNode(clickedEntity, Settings.textNodeSelectAllWhenStartEditByMouseClick);
     } else if (clickedEntity instanceof LatexNode) {
       this.editLatexNode(clickedEntity);
-    } else if (clickedEntity instanceof UrlNode) {
-      const diffNodeLeftTopLocation = pressLocation.subtract(clickedEntity.rectangle.leftTop);
-      if (diffNodeLeftTopLocation.y < UrlNode.titleHeight) {
-        this.editUrlNodeTitle(clickedEntity);
-      } else {
-        // 跳转链接
-        open(clickedEntity.url);
-      }
     } else if (clickedEntity instanceof ReferenceBlockNode) {
       // 双击引用块跳转到源头
       clickedEntity.goToSource();
@@ -201,37 +190,6 @@ export class ControllerNodeEditClass extends ControllerClass {
       }
     }
   };
-
-  public editUrlNodeTitle(clickedUrlNode: UrlNode) {
-    this.project.controller.isCameraLocked = true;
-    // 停止摄像机漂移
-    this.project.camera.stopImmediately();
-    // 编辑节点
-    clickedUrlNode.isEditingTitle = true;
-    this.project.inputElement
-      .input(
-        this.project.renderer
-          .transformWorld2View(clickedUrlNode.rectangle.location)
-          .add(Vector.same(Renderer.NODE_PADDING).multiply(this.project.camera.currentScale)),
-        clickedUrlNode.title,
-        (text) => {
-          clickedUrlNode?.rename(text);
-        },
-        {
-          fontSize: `${Renderer.FONT_SIZE * this.project.camera.currentScale}px`,
-          backgroundColor: "transparent",
-          color: this.project.stageStyleManager.currentStyle.StageObjectBorder.toString(),
-          outline: "none",
-          marginTop: `${-8 * this.project.camera.currentScale}px`,
-          width: "100vw",
-        },
-      )
-      .then(() => {
-        clickedUrlNode.isEditingTitle = false;
-        this.project.controller.isCameraLocked = false;
-        this.project.historyManager.recordStep();
-      });
-  }
 
   /**
    * 编辑 LaTeX 公式节点（双击时调用）

@@ -23,6 +23,7 @@ export class HistoryManager {
    * 将当前脏追踪集编译为最小 `DocCommand` 批处理并记入行级历史。
    */
   public recordStep(label = ""): void {
+    this.project.stageManager?.reconcileHeaderGrids?.();
     const committed = this.project.docCommandBus?.commitDirtyStep({ label }) ?? false;
     if (!committed && (!this.project.isSqliteV3 || this.project.isDraft || !this.project.docCommandBus)) {
       this.project.projectState = ProjectState.Unsaved;

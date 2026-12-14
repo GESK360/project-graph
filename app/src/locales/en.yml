@@ -1,3 +1,125 @@
+ribbon:
+  title: Ribbon
+  sections:
+    file: File
+    view: View
+    node: Node
+    text: Text
+    insert: Insert
+    drawing: Drawing
+    ai: AI
+    legacy: Legacy
+  doubleClickToCollapse: Double-click to collapse the ribbon
+  collapse: Collapse ribbon
+  expand: Expand ribbon
+  zoom: Canvas zoom
+  customFont: Other font…
+  fontHint: Enter an installed font name or leave blank to restore the default.
+  arrow: Arrow
+  fitView: Fit view
+  origin: Move to origin
+  zoomOut: Zoom out
+  zoomIn: Zoom in
+  resetZoom: Reset zoom
+  grid: Background grid
+  background:
+    horizontal: Horizontal
+    vertical: Vertical
+    dots: Dots
+    cartesian: Cartesian
+    none: None
+  resizeInk: Resize drawing
+  opacity: Window opacity
+  sniper: Sniper view
+  font: Font
+  defaultFont: Default font
+  smallerText: Decrease text size
+  largerText: Increase text size
+  bold: Bold
+  italic: Italic
+  underline: Underline
+  strikethrough: Strikethrough
+  link: Link
+  openLink: Open link
+  newLink: Insert link
+  editLink: Edit link
+  linkLabel: Display text
+  detectLink: Detect link
+  detectHint: Paste text and a URL or leave empty to read the clipboard
+  linkCancel: Cancel
+  linkConfirm: Confirm
+  multipleLinks: Multiple links found. Detect one link at a time.
+  invalidLink: Enter a valid address such as example.com.
+  linkTargetChanged: The node changed. Select the text again.
+  headerGrid: Header grid
+  openSpace: Open workspace
+  settings: Settings
+  normalNode: Text node
+  sectionNode: Section
+  border:
+    solid: Solid
+    dashed: Dashed
+    none: No border
+  wrap: Toggle wrapping
+  mergeNodes: Merge nodes
+  splitNodes: Split nodes
+  gridHint: Drag the corner to move the table. Ctrl or Shift selects headings. Drag to an insertion line or press Delete. Right-click a cell to split or resize it. Use Alt to project nodes, or drop them directly in drag mode.
+  cells:
+    cell: Cell
+    edit: Edit heading
+    split: Split cell
+    horizontal: Two rows
+    vertical: Two columns
+    four: Four equal cells
+    merge: Merge split cells
+    select: Select nodes in cell
+    clear: Clear cell
+    row: Row
+    column: Column
+    above: Insert row above
+    below: Insert row below
+    left: Insert column left
+    right: Insert column right
+    height: Row height
+    width: Column width
+    sizeHint: Enter a size greater than 0 and up to 100000 canvas units. Cells retain enough room for their contents.
+    deleteRows: Delete rows
+    deleteColumns: Delete columns
+    appendRow: Append row
+    appendColumn: Append column
+    scale: Resize
+    larger: Enlarge to 125%
+    smaller: Reduce to 80%
+    fit: AutoFit contents
+    focus: Zoom to cell
+    focusTable: Zoom to table
+    deleteTable: Delete entire table
+  columnLabel: Column {{index}}
+  rowLabel: Row {{index}}
+  addColumn: Add column
+  addRow: Add row
+  gridLimit: A grid can contain up to 10,000 cells.
+  rectangle: Rectangle
+  circle: Circle
+  diamond: Diamond
+  triangle: Triangle
+  line: Line
+  editText: Edit text
+  textSize: Text size
+  outlineMark: Outline mark
+  repeatMark: Repetition mark
+  select: Select
+  draw: Draw
+  drawingToolsHint: Brush and eraser settings remain in the right toolbar.
+  aiPlaceholder: AI tools will be added later.
+  selectNode: Select at least one text node or section first.
+  selectedCount: "{{count}} selected"
+  outlineTitle: Outline
+  untitledOutlineNode: Untitled
+  moveOutlineUp: Move up within this level
+  moveOutlineDown: Move down within this level
+  outlineOrder: Reorder outline items
+
 handwritingTools:
   title: Drawing
   palette: Drawing palette
@@ -276,7 +398,6 @@ stageTable:
     image: "[Image]"
     svg: "[SVG]"
     media: "[Media]"
-    url: "[URL]"
     latex: "[LaTeX]"
     reference: "[Reference]"
   views:
@@ -425,6 +546,7 @@ stageTable:
     sideBackShort: Back
     resetDefault: Reset default
     emptyDue: No cards due for review
+    emptyMarked: Select nodes on the canvas and choose Insert → Repetition mark to add review cards.
     emptyQueue: No cards in this queue
     viewAllCards: View all cards
     emptyField: Empty
@@ -866,11 +988,6 @@ settings:
       Typically for developers.
       When enabled, debug information will be displayed in the top-left corner of the screen.
       If you encounter a bug and need to take a screenshot for feedback, it is recommended to enable this option.
-  enableTagTextNodesBigDisplay:
-    title: Enlarge Tag Text Nodes Display
-    description: |
-      When enabled, tag text nodes will be enlarged when the canvas is zoomed out to a global view 
-      to make it easier to recognize the layout of the entire file.
   alwaysShowDetails:
     title: Always Show Node Details
     description: |
@@ -1527,6 +1644,16 @@ settings:
     description: |
       When the camera scale is greater than this threshold, the big title will not be displayed.
       The camera scale needs debugging information to be displayed.
+  sectionTitleOpacityMode:
+    title: Section title opacity mode
+    description: Applies to regular, collapsed and large titles. Matching a transparent fill makes the text transparent too.
+    options:
+      fixed: Fixed opacity
+      fill: Match section background
+      window: Match window background
+  sectionTitleOpacity:
+    title: Section title text opacity
+    description: In fixed mode, 0 is transparent and 1 is opaque. Defaults to 0.5.
   sectionBigTitleOpacity:
     title: Section Big Title Opacity
     description: |
@@ -1809,7 +1936,6 @@ globalMenu:
     plainText: Plain Text
     exportSuccess: Export Successful
     attachments: Attachment Manager
-    tags: Tag Manager
   location:
     title: Location
     openConfigFolder: Open Software Configuration Folder
@@ -1891,7 +2017,6 @@ contextMenu:
   mtuEdgeArrowNone: Disable Arrow Display
   switchMTUEdgeRenderType: Switch Render Type
   convertToDirectedEdge: Convert to Directed Edge
-  editUrlNodeLink: Edit URL Node Link
   confirm: OK
   cancel: Cancel
 
@@ -2274,17 +2399,13 @@ keyBinds:
   renameNode:
     title: Rename Node
     description: |
-      Rename or edit the selected node (Text node, Section, URL node, or LaTeX node).
+      Rename or edit the selected text node, section, or LaTeX node.
       Default shortcut is F2 and can be customized in settings.
   editEntityDetails:
     title: Edit Details of Selected Entity
     description: |
       When pressed, the details of the selected entity will be opened for editing.
       This is only effective when a single object is selected.
-  editUrlNodeLink:
-    title: Edit URL Node Link
-    description: |
-      When pressed, a dialog will open to edit the URL of the selected URL node.
   openColorPanel:
     title: Open Color Panel Shortcut
     description: |
@@ -2480,10 +2601,6 @@ keyBinds:
     description: |
       When pressed, open the search box where you can enter search terms.
       The search box supports partial matching. For example, entering "a" will match "apple".
-  clickTagPanelButton:
-    title: Open/Close Tag Panel
-    description: |
-      Pressing this key will toggle the tag panel, similar to clicking the expand/collapse button on the page.
   openOutlineWindow:
     title: Open Outline
     description: |
@@ -2494,9 +2611,6 @@ keyBinds:
   paste:
     title: Paste
     description: Paste the clipboard content when pressed
-  changeTagBySelected:
-    title: Add or Remove Tag
-    description: Add or remove tag for all selected entities when pressed
   pasteImageIntoNode:
     title: Paste image into node
     description: Paste clipboard image directly into the selected or right-clicked node/section

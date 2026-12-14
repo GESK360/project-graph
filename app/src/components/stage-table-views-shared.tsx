@@ -47,7 +47,6 @@ import {
   History,
   Image as ImageIcon,
   LayoutGrid,
-  Link2,
   ListChecks,
   Plus,
   Repeat,
@@ -132,8 +131,6 @@ export function getRowDisplayTitle(
       return { text: t("fallbackLabels.svg"), isPlaceholder: true };
     case "media":
       return { text: t("fallbackLabels.media"), isPlaceholder: true };
-    case "url":
-      return { text: t("fallbackLabels.url"), isPlaceholder: true };
     case "latex":
       return { text: t("fallbackLabels.latex"), isPlaceholder: true };
     case "reference":
@@ -170,8 +167,6 @@ export function StageTableRowKindIcon({ kind, className }: { kind: StageTableRow
       return <SquareDashed className={cls} />;
     case "image":
       return <ImageIcon className={cls} />;
-    case "url":
-      return <Link2 className={cls} />;
     case "media":
       return <Film className={cls} />;
     case "latex":

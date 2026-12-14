@@ -5,7 +5,6 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 
 export interface CountResultObject {
   textNodeWordCount: number;
@@ -21,7 +20,6 @@ export interface CountResultObject {
   textNodeCount: number;
   penStrokeCount: number;
   imageCount: number;
-  urlCount: number;
   connectPointCount: number;
   isolatedConnectPointCount: number;
 
@@ -83,7 +81,6 @@ export class ComplexityDetector {
       textNodeCount: 0,
       penStrokeCount: 0,
       imageCount: 0,
-      urlCount: 0,
       connectPointCount: 0,
       isolatedConnectPointCount: 0,
 
@@ -137,8 +134,6 @@ export class ComplexityDetector {
         }
       } else if (entity instanceof ImageNode) {
         countResultObject.imageCount++;
-      } else if (entity instanceof UrlNode) {
-        countResultObject.urlCount++;
       } else if (entity instanceof ConnectPoint) {
         countResultObject.connectPointCount++;
         if (

@@ -1360,12 +1360,13 @@ pub(crate) async fn ws_create_row(
     doc_id: String,
     text: String,
     initial_cells: Option<Vec<WorkspaceCellWriteInput>>,
+    spaced_repetition_marked: Option<bool>,
 ) -> Result<WorkspaceCreateRowResult, String> {
     let ws = Arc::clone(ws_engine.inner());
     let origin = window.label().to_owned();
     let cells = initial_cells.unwrap_or_default();
     let res = tauri::async_runtime::spawn_blocking(move || {
-        ws.create_row(&doc_id, &text, &cells, &origin)
+        ws.create_row(&doc_id, &text, &cells, spaced_repetition_marked.unwrap_or(false), &origin)
     })
     .await
     .map_err(|e| format!("跨文件新建行线程异常: {e}"))??;

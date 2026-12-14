@@ -21,7 +21,6 @@ import type { ReferenceBlockRenderer } from "@/core/render/canvas2d/entityRender
 import type { SectionRenderer } from "@/core/render/canvas2d/entityRenderer/section/SectionRenderer";
 import type { SvgNodeRenderer } from "@/core/render/canvas2d/entityRenderer/svgNode/SvgNodeRenderer";
 import type { TextNodeRenderer } from "@/core/render/canvas2d/entityRenderer/textNode/TextNodeRenderer";
-import type { UrlNodeRenderer } from "@/core/render/canvas2d/entityRenderer/urlNode/urlNodeRenderer";
 import type { Renderer } from "@/core/render/canvas2d/renderer";
 import type { BackgroundRenderer } from "@/core/render/canvas2d/utilsRenderer/backgroundRenderer";
 import type { RenderUtils } from "@/core/render/canvas2d/utilsRenderer/RenderUtils";
@@ -73,7 +72,6 @@ import type { StageObjectSelectCounter } from "@/core/stage/stageManager/concret
 import type { SectionInOutManager } from "@/core/stage/stageManager/concreteMethods/StageSectionInOutManager";
 import type { SectionPackManager } from "@/core/stage/stageManager/concreteMethods/StageSectionPackManager";
 import type { StageSyncAssociationManager } from "@/core/stage/stageManager/concreteMethods/StageSyncAssociationManager";
-import type { TagManager } from "@/core/stage/stageManager/concreteMethods/StageTagManager";
 import type { HistoryManager } from "@/core/stage/stageManager/StageHistoryManager";
 import type { StageManager } from "@/core/stage/stageManager/StageManager";
 import { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
@@ -1009,7 +1007,6 @@ declare module "./Project" {
     sectionInOutManager: SectionInOutManager;
     sectionPackManager: SectionPackManager;
     sectionCollisionSolver: SectionCollisionSolver;
-    tagManager: TagManager;
     syncAssociationManager: StageSyncAssociationManager;
     keyboardOnlyEngine: KeyboardOnlyEngine;
     keyboardOnlyGraphEngine: KeyboardOnlyGraphEngine;
@@ -1035,7 +1032,6 @@ declare module "./Project" {
     latexNodeRenderer: LatexNodeRenderer;
     mediaNodeRenderer: MediaNodeRenderer;
     textNodeRenderer: TextNodeRenderer;
-    urlNodeRenderer: UrlNodeRenderer;
     backgroundRenderer: BackgroundRenderer;
     searchContentHighlightRenderer: SearchContentHighlightRenderer;
     renderer: Renderer;

@@ -7,6 +7,7 @@ import type { ResizeAble } from "@/core/stage/stageObject/abstract/StageObjectIn
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { getMultiLineTextSize } from "@/utils/font";
+import { layoutText, readRuns, rebaseRuns, type TextRun } from "./TextFormatting";
 import { Color, Vector } from "@graphif/data-structures";
 import { id, passExtraAtArg1, passObject, serializable } from "@graphif/serializer";
 import { Rectangle } from "@graphif/shapes";
@@ -63,6 +64,23 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
    */
   @serializable
   public fontWeight: string = "";
+
+  @serializable
+  public italic = false;
+  @serializable
+  public underline = false;
+  @serializable
+  public strikethrough = false;
+  @serializable
+  public hyperlink = "";
+  @serializable
+  public textRuns: TextRun[] = [];
+  @serializable
+  public gridPlaceholder = false;
+
+  static isWebLink(value: string) {
+    return /^https?:\/\//i.test(value) && URL.canParse(value);
+  }
 
   /**
    * 边框样式：实线、虚线、无边框
@@ -128,6 +146,15 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
       fontScaleLevel = 0,
       fontFamily = "",
       fontWeight = "",
+      italic = false,
+      underline = false,
+      strikethrough = false,
+      hyperlink = "",
+      textRuns = [],
+      gridPlaceholder = false,
+      outlineMarked = false,
+      spacedRepetitionMarked = false,
+      outlineOrder = 0,
       borderStyle = "solid" as "solid" | "dashed" | "none",
       isBranchCollapsed = false,
       createdAt,
@@ -145,6 +172,15 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
       fontScaleLevel?: number;
       fontFamily?: string;
       fontWeight?: string;
+      italic?: boolean;
+      underline?: boolean;
+      strikethrough?: boolean;
+      hyperlink?: string;
+      textRuns?: TextRun[];
+      gridPlaceholder?: boolean;
+      outlineMarked?: boolean;
+      spacedRepetitionMarked?: boolean;
+      outlineOrder?: number;
       borderStyle?: "solid" | "dashed" | "none";
       isBranchCollapsed?: boolean;
       createdAt?: number;
@@ -166,6 +202,15 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
     this.fontScaleLevel = fontScaleLevel;
     this.fontFamily = fontFamily;
     this.fontWeight = fontWeight;
+    this.italic = italic;
+    this.underline = underline;
+    this.strikethrough = strikethrough;
+    this.hyperlink = hyperlink;
+    this.textRuns = readRuns(textRuns, text.length);
+    this.gridPlaceholder = gridPlaceholder;
+    this.outlineMarked = outlineMarked;
+    this.spacedRepetitionMarked = spacedRepetitionMarked;
+    this.outlineOrder = outlineOrder;
     this.borderStyle = borderStyle;
     this.legacyBranchCollapsed = isBranchCollapsed;
     // 初始化字体大小缓存
@@ -222,7 +267,7 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
     this.fontSizeCache = Renderer.FONT_SIZE * 2 ** (this.fontScaleLevel / 2);
     if (this.fontSizeCache >= 2) {
       // 确保指数变化的过程中字体不会变小到0
-      this.fontSizeCache = Math.floor(this.fontSizeCache);
+      this.fontSizeCache = Math.floor(this.fontSizeCache + 1e-9);
     }
   }
 
@@ -234,6 +279,12 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
     } else if (this.sizeAdjust === "manual") {
       this.resizeHandle(Vector.getZero());
     }
+  }
+
+  public setFontSize(size: number) {
+    if (!Number.isFinite(size) || size <= 0 || size === this.getFontSize()) return;
+    this.setFontScaleLevel(2 * Math.log2(size / Renderer.FONT_SIZE));
+    this.project?.docCommandBus?.markStyleDirty(this);
   }
 
   /**
@@ -300,22 +351,25 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
   private adjustSizeByText() {
     this.collisionBox.shapes[0] = new Rectangle(
       this.rectangle.location.clone(),
-      getMultiLineTextSize(this.text, this.getFontSize(), 1.5, undefined, this.fontFamily, this.fontWeight).add(
-        Vector.same(this.getPadding()).multiply(2),
-      ),
+      (this.textRuns.length
+        ? layoutText(this).size
+        : getMultiLineTextSize(this.text, this.getFontSize(), 1.5, undefined, this.fontFamily, this.fontWeight)
+      ).add(Vector.same(this.getPadding()).multiply(2)),
     );
     this.project?.stageManager?.updateSpatialIndex?.(this);
   }
   private adjustHeightByText() {
     const wrapWidth = this.rectangle.size.x - this.getPadding() * 2;
-    const newTextSize = this.project.textRenderer.measureMultiLineTextSize(
-      this.text,
-      this.getFontSize(),
-      wrapWidth,
-      1.5,
-      this.fontFamily,
-      this.fontWeight,
-    );
+    const newTextSize = this.textRuns.length
+      ? layoutText(this, wrapWidth).size
+      : this.project.textRenderer.measureMultiLineTextSize(
+          this.text,
+          this.getFontSize(),
+          wrapWidth,
+          1.5,
+          this.fontFamily,
+          this.fontWeight,
+        );
     this.collisionBox.shapes[0] = new Rectangle(
       this.rectangle.location.clone(),
       new Vector(this.rectangle.size.x, newTextSize.y + this.getPadding() * 2),
@@ -347,9 +401,11 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
 
   rename(text: string) {
     if (this.text !== text) {
+      this.textRuns = rebaseRuns(this.text, text, this.textRuns);
       this.project?.docCommandBus?.markSemanticDirty(this);
     }
     this.text = text;
+    if (text) this.gridPlaceholder = false;
     // if (this.text.length < TextNode.enableResizeCharCount) {
     //   this.adjustSizeByText();
     // }
@@ -370,12 +426,16 @@ export class TextNode extends ConnectableEntity implements ResizeAble {
     // todo：宽度能自定义控制，但是高度不能
     const newSize = newRectangle.size.add(delta);
     newSize.x = Math.max(75, newSize.x);
-    const newTextSize = this.project.textRenderer.measureMultiLineTextSize(
-      this.text,
-      this.getFontSize(),
-      newSize.x - this.getPadding() * 2,
-      1.5,
-    );
+    const newTextSize = this.textRuns.length
+      ? layoutText(this, newSize.x - this.getPadding() * 2).size
+      : this.project.textRenderer.measureMultiLineTextSize(
+          this.text,
+          this.getFontSize(),
+          newSize.x - this.getPadding() * 2,
+          1.5,
+          this.fontFamily,
+          this.fontWeight,
+        );
     newSize.y = newTextSize.y + this.getPadding() * 2;
     newRectangle.size = newSize;
 

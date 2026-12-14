@@ -6,6 +6,7 @@ import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { dropTableNodes } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { DetailsManager } from "@/core/stage/stageObject/tools/entityDetailsManager";
 import { Direction } from "@/types/directions";
 import { Color, ProgressNumber, Vector } from "@graphif/data-structures";
@@ -66,6 +67,7 @@ export class NodeAdder {
     node.moveTo(node.rectangle.location.subtract(node.rectangle.size.divide(2)));
     this.project.stageManager.add(node);
     this.project.sectionInOutManager.goInSections([node], addToSections);
+    dropTableNodes(this.project, clickWorldLocation, [node]);
 
     if (node.parentSection) {
       node.parentSection.adjustLocationAndSize();
@@ -161,6 +163,7 @@ export class NodeAdder {
       const targetLocation = entityRectangle.leftBottom;
       newNode.moveTo(targetLocation);
     }
+    this.project.stageManager.tableFor?.(selectedEntity)?.inheritCell(selectedEntity, newNode);
     this.project.historyManager.recordStep();
     // 创建时没有记录，这里调整完位置再记录
     return uuid;

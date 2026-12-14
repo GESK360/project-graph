@@ -24,7 +24,6 @@ import { ReferenceBlockRenderer } from "@/core/render/canvas2d/entityRenderer/Re
 import { SectionRenderer } from "@/core/render/canvas2d/entityRenderer/section/SectionRenderer";
 import { SvgNodeRenderer } from "@/core/render/canvas2d/entityRenderer/svgNode/SvgNodeRenderer";
 import { TextNodeRenderer } from "@/core/render/canvas2d/entityRenderer/textNode/TextNodeRenderer";
-import { UrlNodeRenderer } from "@/core/render/canvas2d/entityRenderer/urlNode/urlNodeRenderer";
 import { Renderer } from "@/core/render/canvas2d/renderer";
 import { BackgroundRenderer } from "@/core/render/canvas2d/utilsRenderer/backgroundRenderer";
 import { RenderUtils } from "@/core/render/canvas2d/utilsRenderer/RenderUtils";
@@ -75,7 +74,6 @@ import { StageObjectSelectCounter } from "@/core/stage/stageManager/concreteMeth
 import { SectionInOutManager } from "@/core/stage/stageManager/concreteMethods/StageSectionInOutManager";
 import { SectionPackManager } from "@/core/stage/stageManager/concreteMethods/StageSectionPackManager";
 import { StageSyncAssociationManager } from "@/core/stage/stageManager/concreteMethods/StageSyncAssociationManager";
-import { TagManager } from "@/core/stage/stageManager/concreteMethods/StageTagManager";
 import { HistoryManager } from "@/core/stage/stageManager/StageHistoryManager";
 import { StageManager } from "@/core/stage/stageManager/StageManager";
 import { AutoSaveBackupService } from "./service/dataFileService/AutoSaveBackupService";
@@ -137,7 +135,6 @@ export function loadAllServicesBeforeInit(project: Project): void {
   project.loadService(SectionInOutManager);
   project.loadService(SectionPackManager);
   project.loadService(SectionCollisionSolver);
-  project.loadService(TagManager);
   project.loadService(StageSyncAssociationManager);
   project.loadService(ReferenceManager);
   project.loadService(StageTableService);
@@ -166,7 +163,6 @@ export function loadAllServicesBeforeInit(project: Project): void {
   project.loadService(LatexNodeRenderer);
   project.loadService(MediaNodeRenderer);
   project.loadService(TextNodeRenderer);
-  project.loadService(UrlNodeRenderer);
   project.loadService(ReferenceBlockRenderer);
   project.loadService(BackgroundRenderer);
   project.loadService(SearchContentHighlightRenderer);

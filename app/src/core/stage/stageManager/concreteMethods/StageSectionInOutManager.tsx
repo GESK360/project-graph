@@ -133,7 +133,16 @@ export class SectionInOutManager {
       entity.parentSection = null;
     }
     this.project.docCommandBus?.markReparent(entity, section, null);
-    if (convertEmptySectionToTextNode && section.children.length === 0) {
+    if (entity instanceof Section && section.headerGrid && entity.gridCell) {
+      entity.gridCell = undefined;
+      entity.adjustLocationAndSize();
+      this.project.docCommandBus?.markStyleDirty(entity);
+    }
+    if (entity instanceof TextNode && section.gridCell && entity.gridPlaceholder) {
+      entity.gridPlaceholder = false;
+      this.project.docCommandBus?.markStyleDirty(entity);
+    }
+    if (convertEmptySectionToTextNode && !section.gridCell && !section.headerGrid && section.children.length === 0) {
       this.convertSectionToTextNode(section);
     }
     return true;
@@ -184,6 +193,9 @@ export class SectionInOutManager {
       createdAt: section.createdAt,
       updatedAt: section.updatedAt,
       tableFields: section.tableFields,
+      outlineMarked: section.outlineMarked,
+      spacedRepetitionMarked: section.spacedRepetitionMarked,
+      outlineOrder: section.outlineOrder,
     });
 
     // 原地替换舞台中的原section，避免出现重复UUID或删除爆炸特效

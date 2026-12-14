@@ -6,7 +6,6 @@ import { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
 import { Edge } from "@/core/stage/stageObject/association/Edge";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { Color, ProgressNumber, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 
@@ -61,11 +60,14 @@ export class ContentSearch {
    */
   public getStageObjectText(stageObject: StageObject): string {
     if (stageObject instanceof TextNode) {
-      return stageObject.text + "　" + stageObject.detailsManager.getBeSearchingText();
+      return (
+        stageObject.text +
+        "　" +
+        stageObject.detailsManager.getBeSearchingText() +
+        (stageObject.hyperlink ? "　" + stageObject.hyperlink : "")
+      );
     } else if (stageObject instanceof Section) {
       return stageObject.text + "　" + stageObject.detailsManager.getBeSearchingText();
-    } else if (stageObject instanceof UrlNode) {
-      return stageObject.title + "　" + stageObject.detailsManager.getBeSearchingText() + "　" + stageObject.url;
     }
     // 任何实体上都可能会写details
     if (stageObject instanceof Entity) {

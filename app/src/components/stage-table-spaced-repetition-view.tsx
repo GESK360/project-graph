@@ -1592,7 +1592,7 @@ export function StageTableSpacedRepetitionView({
   };
 
   const handleAddCard = () => {
-    void Promise.resolve(dataSource.createRow({ text: "" })).then((created) => {
+    void Promise.resolve(dataSource.createRow({ text: "", spacedRepetitionMarked: true })).then((created) => {
       if (created) {
         onSelectRows([created.uuid], false);
         setEditingTitleRowId(created.uuid);
@@ -1791,6 +1791,9 @@ export function StageTableSpacedRepetitionView({
           <PopoverContent
             align="start"
             className="max-h-[80vh] w-80 space-y-3 overflow-y-auto p-3 text-xs select-none"
+            onCloseAutoFocus={(event) => {
+              if (document.activeElement?.closest("[data-sr-card]")) event.preventDefault();
+            }}
             onWheel={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
           >
@@ -2145,7 +2148,7 @@ export function StageTableSpacedRepetitionView({
           <div className="text-muted-foreground flex h-full flex-col items-center justify-center gap-2.5 text-xs">
             <span>
               {effectiveTotalUnfilteredCount === 0
-                ? t("emptyCanvas")
+                ? t("spacedRepetition.emptyMarked")
                 : hasAnyActiveFilter
                   ? t("sortFilter.noFilterMatch")
                   : queueTab === "due"

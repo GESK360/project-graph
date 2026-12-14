@@ -10,6 +10,7 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 
 function getEdgeEndpointUuids(edge: Edge): { sourceUuid?: string; targetUuid?: string } {
@@ -54,10 +55,17 @@ export namespace CopyEngineUtils {
 
     for (const entity of entities) {
       pushUniqueEntity(entity);
+      if (entity instanceof HeaderTableNode) {
+        for (const { uuid } of entity.grid.members) {
+          const item = project.stageManager.get(uuid);
+          if (item instanceof Entity) pushUniqueEntity(item);
+        }
+      }
     }
 
-    if (entities.some((it) => it instanceof Section)) {
-      const innerEntities = project.sectionMethods.getAllEntitiesInSelectedSectionsOrEntities(entities);
+    const containers = result.filter((item): item is Section => item instanceof Section);
+    if (containers.length) {
+      const innerEntities = project.sectionMethods.getAllEntitiesInSelectedSectionsOrEntities(containers);
       for (const entity of innerEntities) {
         pushUniqueEntity(entity);
       }

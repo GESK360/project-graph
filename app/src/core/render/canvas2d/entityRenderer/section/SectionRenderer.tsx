@@ -3,6 +3,7 @@ import { Renderer } from "@/core/render/canvas2d/renderer";
 import { ROOT_NODE_BORDER_COLOR } from "@/core/service/feedbackService/stageStyle/stageStyle";
 import { Settings } from "@/core/service/Settings";
 import { Section } from "@/core/stage/stageObject/entity/Section";
+import { gridControls } from "@/core/stage/stageManager/concreteMethods/HeaderGrid";
 import { getTextSize } from "@/utils/font";
 import { Color, colorInvert, mixColors, Vector } from "@graphif/data-structures";
 import { CubicBezierCurve, Rectangle } from "@graphif/shapes";
@@ -10,6 +11,21 @@ import { CubicBezierCurve, Rectangle } from "@graphif/shapes";
 @service("sectionRenderer")
 export class SectionRenderer {
   constructor(private readonly project: Project) {}
+
+  private titleColor(section: Section, large = false) {
+    const color = colorInvert(
+      section.color.a === 1 ? section.color : this.project.stageStyleManager.currentStyle.Background,
+    );
+    if (Settings.sectionTitleOpacityMode === "window") return color.toNewAlpha(Settings.windowBackgroundAlpha);
+    if (Settings.sectionTitleOpacityMode === "fill") {
+      const fill =
+        section.isCollapsed || Settings.sectionBackgroundFillMode === "titleOnly"
+          ? section.color.a
+          : Math.min(section.color.a, 0.5);
+      return color.toNewAlpha(large ? Settings.sectionBigTitleOpacity : fill);
+    }
+    return color.toNewAlpha(Settings.sectionTitleOpacity ?? 0.5);
+  }
 
   /** 画折叠状态 */
   private renderCollapsed(section: Section) {
@@ -44,9 +60,7 @@ export class SectionRenderer {
         section.text,
         this.project.renderer.transformWorld2View(section.rectangle.location.add(Vector.same(Renderer.NODE_PADDING))),
         Renderer.FONT_SIZE * this.project.camera.currentScale,
-        section.color.a === 1
-          ? colorInvert(section.color)
-          : colorInvert(this.project.stageStyleManager.currentStyle.Background),
+        this.titleColor(section),
       );
     }
     // 选中时渲染展开尺寸的虚线框
@@ -76,6 +90,43 @@ export class SectionRenderer {
       ? ROOT_NODE_BORDER_COLOR
       : this.project.stageStyleManager.currentStyle.StageObjectBorder;
 
+    if (section.gridCell && section.parentSection?.headerGrid) {
+      const corner = section.gridCell.row === 0 && section.gridCell.column === 0;
+      this.project.shapeRenderer.renderRect(
+        new Rectangle(
+          this.project.renderer.transformWorld2View(section.rectangle.location),
+          section.rectangle.size.multiply(this.project.camera.currentScale),
+        ),
+        Color.Transparent,
+        corner ? new Color(220, 60, 60, 1) : borderColor.toNewAlpha(0.36),
+        corner ? 2 : 1,
+        0,
+      );
+      return;
+    }
+    if (section.headerGrid && !Settings.viewerMode && !section.locked && !section.nearestLockedAncestorSection) {
+      for (const point of Object.values(gridControls(this.project, section))) {
+        this.project.shapeRenderer.renderCircle(
+          point,
+          10,
+          this.project.stageStyleManager.currentStyle.Background,
+          borderColor,
+          1,
+        );
+        this.project.curveRenderer.renderSolidLine(
+          point.subtract(new Vector(5, 0)),
+          point.add(new Vector(5, 0)),
+          borderColor,
+          1.5,
+        );
+        this.project.curveRenderer.renderSolidLine(
+          point.subtract(new Vector(0, 5)),
+          point.add(new Vector(0, 5)),
+          borderColor,
+          1.5,
+        );
+      }
+    }
     if (borderStyle === "none") {
       // 无边框：不绘制任何边框
     } else if (borderStyle === "dashed") {
@@ -112,14 +163,26 @@ export class SectionRenderer {
         section.text,
         this.project.renderer.transformWorld2View(section.rectangle.location.add(Vector.same(Renderer.NODE_PADDING))),
         Renderer.FONT_SIZE * this.project.camera.currentScale,
-        section.color.a === 1
-          ? colorInvert(section.color)
-          : colorInvert(this.project.stageStyleManager.currentStyle.Background),
+        this.titleColor(section),
       );
     }
   }
 
   renderBackgroundColor(section: Section) {
+    if (section.gridCell && section.parentSection?.headerGrid && !section.isHiddenBySectionCollapse) {
+      const rect = section.rectangle;
+      this.project.shapeRenderer.renderRect(
+        new Rectangle(
+          this.project.renderer.transformWorld2View(rect.location),
+          rect.size.multiply(this.project.camera.currentScale),
+        ),
+        section.color,
+        Color.Transparent,
+        0,
+        0,
+      );
+      return;
+    }
     if (Settings.sectionBackgroundFillMode === "titleOnly") {
       // 只填充顶部标题条（不透明）
       const color = section.color.clone();
@@ -183,9 +246,7 @@ export class SectionRenderer {
     this.project.textRenderer.renderTextInRectangle(
       section.text,
       viewRect,
-      section.color.a === 1
-        ? colorInvert(section.color)
-        : colorInvert(this.project.stageStyleManager.currentStyle.Background),
+      this.titleColor(section, true),
       undefined,
       undefined,
       section.isSelected ? 0 : 6,
@@ -214,10 +275,7 @@ export class SectionRenderer {
         ? this.project.stageStyleManager.currentStyle.Background.toNewAlpha(Settings.sectionBigTitleOpacity)
         : section.color.toNewAlpha(Settings.sectionBigTitleOpacity);
 
-    const textColor =
-      section.color.a === 1
-        ? colorInvert(section.color)
-        : colorInvert(this.project.stageStyleManager.currentStyle.Background);
+    const textColor = this.titleColor(section, true);
     const textSize = getTextSize(section.text, fontSize);
     this.project.shapeRenderer.renderRect(
       new Rectangle(leftTopFontViewLocation, textSize).expandFromCenter(2),
@@ -296,6 +354,8 @@ export class SectionRenderer {
       // 非折叠、非锁定、非编辑标题状态下渲染右下角自定义大小控制点
       if (
         !section.isCollapsed &&
+        !section.headerGrid &&
+        !section.gridCell &&
         !section.isEditingTitle &&
         !this.project.sectionMethods.isObjectBeLockedBySection(section)
       ) {

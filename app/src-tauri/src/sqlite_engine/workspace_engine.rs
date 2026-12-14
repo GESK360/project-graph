@@ -243,6 +243,7 @@ pub fn initialize_workspace_index_schema(conn: &Connection) -> Result<(), String
           is_row              INTEGER NOT NULL DEFAULT 1,
           sort_order          INTEGER NOT NULL DEFAULT 0,
           sr_due_status       TEXT NOT NULL DEFAULT '待复习',
+          sr_marked           INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (doc_id, uuid)
         );
         CREATE INDEX IF NOT EXISTS idx_ws_ent_doc     ON entities(doc_id, is_row, sort_order);
@@ -319,6 +320,17 @@ pub fn initialize_workspace_index_schema(conn: &Connection) -> Result<(), String
         ",
     )
     .map_err(|e| format!("初始化工作空间 index.sqlite Schema 失败: {e}"))?;
+
+    let has_marker: bool = conn
+        .query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('entities') WHERE name = 'sr_marked')", [], |r| r.get(0))
+        .map_err(|e| format!("检查工作空间重复标记失败: {e}"))?;
+    if !has_marker {
+        conn.execute_batch(
+            "ALTER TABLE entities ADD COLUMN sr_marked INTEGER NOT NULL DEFAULT 0;
+             UPDATE docs SET mtime_ms = 0, file_size = 0;",
+        )
+        .map_err(|e| format!("升级工作空间重复标记索引失败: {e}"))?;
+    }
 
     // 兼容既有 index.sqlite 平滑补齐 sr_due_status 列及覆盖索引
     let has_sr_due_col: bool = conn
@@ -1136,8 +1148,8 @@ fn project_doc_conn_into_index_tx(
                 "INSERT INTO entities (
                     doc_id, uuid, kind, parent_section_uuid, outer_label, text, details_plain,
                     images_json, image_count, parents_json, children_json, roots_json, is_root, inner_json,
-                    created_at, updated_at, is_row, sort_order
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    created_at, updated_at, is_row, sort_order, sr_marked
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             )
             .map_err(|e| format!("准备写入 index.entities 失败: {e}"))?;
         let mut fts_stmt = idx_tx
@@ -1232,6 +1244,10 @@ fn project_doc_conn_into_index_tx(
                     ent.updated_at,
                     1i64,
                     ent.sort_order,
+                    serde_json::from_str::<serde_json::Value>(&ent.props_json)
+                        .ok()
+                        .and_then(|props| props["spacedRepetitionMarked"].as_bool())
+                        .unwrap_or(false),
                 ])
                 .map_err(|e| format!("写入 index.entities {} 失败: {e}", ent.uuid))?;
 
@@ -4065,6 +4081,7 @@ impl WorkspaceEngine {
         doc_id: &str,
         text: &str,
         initial_cells: &[WorkspaceCellWriteInput],
+        spaced_repetition_marked: bool,
         origin_window: &str,
     ) -> Result<WorkspaceCreateRowResult, String> {
         let actor = self.get_actor_for_doc_id(doc_id)?;
@@ -4096,6 +4113,7 @@ impl WorkspaceEngine {
                 h: 60.0,
                 props_json: serde_json::json!({
                     "color": [0, 0, 0, 0],
+                    "spacedRepetitionMarked": spaced_repetition_marked,
                     "fontScaleLevel": 0,
                     "sizeAdjust": "auto"
                 })

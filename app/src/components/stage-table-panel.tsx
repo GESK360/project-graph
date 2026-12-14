@@ -1276,7 +1276,7 @@ export default function StageTablePanel({
       rows: page.rows,
       unfilteredTotalCount: page.unfilteredTotalCount,
     };
-  }, [needAllRowsInMemory, dataSource, revision, activeFilters, activeFilterGroup, activeSort]);
+  }, [needAllRowsInMemory, dataSource, revision, activeView?.type, activeFilters, activeFilterGroup, activeSort]);
 
   const fetchSqliteChunk = useCallback(
     (chunkIndex: number, targetQueryKey: string) => {

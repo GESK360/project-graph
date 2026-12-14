@@ -18,6 +18,7 @@ import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode, type MediaKind } from "@/core/stage/stageObject/entity/MediaNode";
 import { PenStroke, PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
@@ -25,7 +26,7 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
+import { readRuns } from "@/core/stage/stageObject/entity/TextFormatting";
 import type { PrgMetadata } from "@/types/metadata";
 import {
   cloneTableFields,
@@ -349,14 +350,6 @@ export function serializeEntityToV3Record(
       scale: entity.scale,
       isBackground: entity.isBackground,
     };
-  } else if (entity instanceof UrlNode) {
-    kind = "url";
-    text = entity.title;
-    props = {
-      title: entity.title,
-      url: entity.url,
-      color: encodeColor(entity.color),
-    };
   } else if (entity instanceof LatexNode) {
     kind = "latex";
     text = entity.latexSource;
@@ -401,6 +394,10 @@ export function serializeEntityToV3Record(
     kind = "connect_point";
     isRow = false;
     props = {};
+  } else if (entity instanceof HeaderTableNode) {
+    kind = "header_table";
+    isRow = false;
+    props = { grid: entity.grid };
   } else if (entity instanceof PenStroke) {
     kind = "pen_stroke";
     isRow = false;
@@ -424,7 +421,7 @@ export function serializeEntityToV3Record(
     y: rect.y,
     w: rect.w,
     h: rect.h,
-    propsJson: JSON.stringify(props),
+    propsJson: JSON.stringify(withEntityRibbonMetadata(entity, props)),
     createdAt,
     updatedAt,
     isRow,
@@ -579,6 +576,16 @@ export function instantiateEntityFromV3Record(
 
   let entity: Entity | undefined;
   switch (rec.kind) {
+    case "header_table":
+      entity = new HeaderTableNode(project, {
+        uuid: rec.uuid,
+        origin: rect.location,
+        grid: props.grid as HeaderTableNode["grid"],
+        createdAt: rec.createdAt,
+        updatedAt: rec.updatedAt,
+      });
+      entity.details = details;
+      break;
     case "text":
       entity = new TextNode(project, {
         uuid: rec.uuid,
@@ -599,6 +606,7 @@ export function instantiateEntityFromV3Record(
     case "section": {
       const normalBox = new CollisionBox(rect.getBoundingLines());
       entity = new Section(project, {
+        ...readGridMetadata(props),
         uuid: rec.uuid,
         text: rec.text,
         details,
@@ -630,11 +638,10 @@ export function instantiateEntityFromV3Record(
       });
       break;
     case "url":
-      entity = new UrlNode(project, {
+      entity = new TextNode(project, {
         uuid: rec.uuid,
-        title: typeof props.title === "string" ? props.title : rec.text,
-        url: typeof props.url === "string" ? props.url : "",
-        details: details as never,
+        text: legacyLinkLabel(props, rec.text),
+        details,
         collisionBox,
         color: decodeColor(props.color),
         createdAt: rec.createdAt,
@@ -732,6 +739,7 @@ export function instantiateEntityFromV3Record(
       break;
     }
   }
+  if (entity) restoreEntityRibbonMetadata(entity, props);
   return entity ? { entity, props } : undefined;
 }
 
@@ -956,14 +964,6 @@ export function serializeProjectToV3Payload(source: ProjectDataSourceLike): V3Im
         scale: entity.scale,
         isBackground: entity.isBackground,
       };
-    } else if (entity instanceof UrlNode) {
-      kind = "url";
-      text = entity.title;
-      props = {
-        title: entity.title,
-        url: entity.url,
-        color: encodeColor(entity.color),
-      };
     } else if (entity instanceof LatexNode) {
       kind = "latex";
       text = entity.latexSource;
@@ -1008,6 +1008,10 @@ export function serializeProjectToV3Payload(source: ProjectDataSourceLike): V3Im
       kind = "connect_point";
       isRow = false;
       props = {};
+    } else if (entity instanceof HeaderTableNode) {
+      kind = "header_table";
+      isRow = false;
+      props = { grid: entity.grid };
     } else if (entity instanceof PenStroke) {
       kind = "pen_stroke";
       isRow = false;
@@ -1020,6 +1024,7 @@ export function serializeProjectToV3Payload(source: ProjectDataSourceLike): V3Im
       return;
     }
 
+    props = withEntityRibbonMetadata(entity, props);
     entities.push({
       uuid: entity.uuid,
       kind,
@@ -1265,6 +1270,65 @@ export interface HydratedV3Data {
   readme?: string;
 }
 
+function legacyLinkLabel(props: Record<string, unknown>, fallback: string) {
+  const title = typeof props.title === "string" ? props.title : fallback;
+  const url = typeof props.url === "string" ? props.url : "";
+  return title && url && !TextNode.isWebLink(url) ? `${title}\n${url}` : title || url;
+}
+
+function withEntityRibbonMetadata(entity: Entity, props: Record<string, unknown>): Record<string, unknown> {
+  if (entity.outlineMarked) props.outlineMarked = true;
+  if (entity.spacedRepetitionMarked) props.spacedRepetitionMarked = true;
+  if (entity.outlineOrder) props.outlineOrder = entity.outlineOrder;
+  if (entity instanceof TextNode) {
+    if (entity.italic) props.italic = true;
+    if (entity.underline) props.underline = true;
+    if (entity.strikethrough) props.strikethrough = true;
+    if (entity.hyperlink) props.hyperlink = entity.hyperlink;
+    if (entity.textRuns.length) props.textRuns = entity.textRuns;
+    if (entity.gridPlaceholder) props.gridPlaceholder = true;
+  } else if (entity instanceof Section) {
+    if (entity.headerGrid) props.headerGrid = entity.headerGrid;
+    if (entity.gridCell) props.gridCell = entity.gridCell;
+  }
+  return props;
+}
+
+export function restoreEntityRibbonMetadata(entity: Entity, props: Record<string, unknown>): void {
+  entity.outlineMarked = props.outlineMarked === true;
+  entity.spacedRepetitionMarked = props.spacedRepetitionMarked === true;
+  entity.outlineOrder =
+    typeof props.outlineOrder === "number" && Number.isFinite(props.outlineOrder) ? props.outlineOrder : 0;
+  if (entity instanceof TextNode) {
+    entity.italic = props.italic === true;
+    entity.textRuns = readRuns(props.textRuns, entity.text.length);
+    entity.underline = props.underline === true;
+    entity.strikethrough = props.strikethrough === true;
+    entity.gridPlaceholder = props.gridPlaceholder === true;
+    const link = props.hyperlink ?? props.url;
+    entity.hyperlink = typeof link === "string" && TextNode.isWebLink(link) ? link : "";
+  }
+}
+
+export function readGridMetadata(props: Record<string, unknown>) {
+  const grid = props.headerGrid as Section["headerGrid"];
+  const cell = props.gridCell as Section["gridCell"];
+  const headerGrid =
+    grid &&
+    Number.isSafeInteger(grid.rows) &&
+    Number.isSafeInteger(grid.columns) &&
+    grid.rows > 0 &&
+    grid.columns > 0 &&
+    grid.rows * grid.columns <= 10000
+      ? grid
+      : undefined;
+  const gridCell =
+    cell && Number.isSafeInteger(cell.row) && Number.isSafeInteger(cell.column) && cell.row >= 0 && cell.column >= 0
+      ? cell
+      : undefined;
+  return { headerGrid, gridCell };
+}
+
 const EMPTY_PROPS: Record<string, unknown> = Object.freeze({});
 
 function instantiateEntityFromHydration(
@@ -1287,6 +1351,17 @@ function instantiateEntityFromHydration(
   const hasPersistedSize = w > 0 && h > 0;
 
   switch (kind) {
+    case "header_table": {
+      const entity = new HeaderTableNode(project, {
+        uuid,
+        origin: rect.location,
+        grid: props.grid as HeaderTableNode["grid"],
+        createdAt,
+        updatedAt,
+      });
+      entity.details = details;
+      return { entity, needsSectionAdjust: false };
+    }
     case "text":
       return {
         entity: new TextNode(project, {
@@ -1311,6 +1386,7 @@ function instantiateEntityFromHydration(
     case "section": {
       const normalBox = new CollisionBox(rect.getBoundingLines());
       const section = new Section(project, {
+        ...readGridMetadata(props),
         uuid,
         text,
         details,
@@ -1347,11 +1423,10 @@ function instantiateEntityFromHydration(
       };
     case "url":
       return {
-        entity: new UrlNode(project, {
+        entity: new TextNode(project, {
           uuid,
-          title: typeof props.title === "string" ? props.title : text,
-          url: typeof props.url === "string" ? props.url : "",
-          details: details as never,
+          text: legacyLinkLabel(props, text),
+          details,
           collisionBox,
           color: decodeColor(props.color),
           createdAt,
@@ -1637,6 +1712,7 @@ const PACKED_ENTITY_KINDS: readonly V3EntityRecord["kind"][] = [
   "extension",
   "connect_point",
   "pen_stroke",
+  "header_table",
 ];
 const PACKED_EDGE_KINDS: readonly ("line" | "arc" | "cr_spline")[] = ["line", "arc", "cr_spline"];
 
@@ -1749,6 +1825,7 @@ export function hydrateV3PackedOpenResult(project: Project, opened: V3PackedDocu
       tableFields,
     );
     if (!entity) continue;
+    restoreEntityRibbonMetadata(entity, props);
 
     entityByUuid.set(uuid, entity);
     if (sortOrder < lastSortOrder) alreadySorted = false;
@@ -1985,6 +2062,7 @@ export function hydrateV3OpenResult(project: Project, opened: V3AnyDocumentOpenR
     );
 
     if (entity) {
+      restoreEntityRibbonMetadata(entity, props);
       entityByUuid.set(entity.uuid, entity);
       if (rec.sortOrder < lastSortOrder) alreadySorted = false;
       lastSortOrder = rec.sortOrder;
@@ -2323,6 +2401,14 @@ export function hydrateStageSubgraphFromV3(
     if (rec.kind === "pen_stroke") {
       props.segments = shiftPenStrokeSegmentsRaw(props.segments, options.delta);
     }
+    if (rec.kind === "header_table") {
+      const grid = props.grid as HeaderTableNode["grid"];
+      if (Array.isArray(grid?.members))
+        grid.members = grid.members.flatMap((m) => {
+          const uuid = entityUuidMap.get(m.uuid);
+          return uuid ? [{ ...m, uuid }] : [];
+        });
+    }
 
     const mappedTableFields = mapTableFieldsForTargetProject(
       item.tableFields,
@@ -2348,6 +2434,7 @@ export function hydrateStageSubgraphFromV3(
     );
 
     if (!entity) continue;
+    restoreEntityRibbonMetadata(entity, props);
     entities.push(entity);
     newEntityByUuid.set(newUuid, entity);
     newObjectByUuid.set(newUuid, entity);

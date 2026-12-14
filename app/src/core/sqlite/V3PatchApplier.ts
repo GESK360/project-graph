@@ -9,6 +9,7 @@ import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
@@ -16,7 +17,6 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { cloneTableFields, normalizeTableData, type PrgTableData } from "@/types/table";
 import { Color, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -30,6 +30,8 @@ import {
   instantiateAssociationFromV3Record,
   instantiateEdgeFromV3Record,
   instantiateEntityFromV3Record,
+  readGridMetadata,
+  restoreEntityRibbonMetadata,
 } from "./V3Serializer";
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -52,7 +54,6 @@ function getEntityKind(entity: Entity): V3EntityRecord["kind"] | null {
   if (entity instanceof TextNode) return "text";
   if (entity instanceof Section) return "section";
   if (entity instanceof ImageNode) return "image";
-  if (entity instanceof UrlNode) return "url";
   if (entity instanceof LatexNode) return "latex";
   if (entity instanceof MediaNode) return "media";
   if (entity instanceof SvgNode) return "svg";
@@ -60,6 +61,7 @@ function getEntityKind(entity: Entity): V3EntityRecord["kind"] | null {
   if (entity instanceof ExtensionEntity) return "extension";
   if (entity instanceof ConnectPoint) return "connect_point";
   if (entity instanceof PenStroke) return "pen_stroke";
+  if (entity instanceof HeaderTableNode) return "header_table";
   return null;
 }
 
@@ -102,12 +104,10 @@ function patchExistingEntityInPlace(
   existing.createdAt = rec.createdAt;
   existing.updatedAt = rec.updatedAt;
   existing.details = details;
+  if (existing instanceof TextNode && !(preserveEditingNode && existing.isEditing)) existing.text = rec.text;
+  restoreEntityRibbonMetadata(existing, props);
 
   if (existing instanceof TextNode) {
-    const isActivelyEditing = preserveEditingNode && existing.isEditing;
-    if (!isActivelyEditing) {
-      existing.text = rec.text;
-    }
     existing.color = decodeColor(props.color);
     existing.sizeAdjust = props.sizeAdjust === "manual" ? "manual" : "auto";
     existing.fontFamily = typeof props.fontFamily === "string" ? props.fontFamily : "";
@@ -119,6 +119,7 @@ function patchExistingEntityInPlace(
     }
     existing.collisionBox = new CollisionBox([rect]);
   } else if (existing instanceof Section) {
+    Object.assign(existing, readGridMetadata(props));
     const isActivelyEditing = preserveEditingNode && existing.isEditingTitle;
     if (!isActivelyEditing) {
       existing.text = rec.text;
@@ -147,11 +148,6 @@ function patchExistingEntityInPlace(
       existing.state = "loading";
       existing.ensureBitmapLoaded();
     }
-  } else if (existing instanceof UrlNode) {
-    existing.title = typeof props.title === "string" ? props.title : rec.text;
-    existing.url = typeof props.url === "string" ? props.url : "";
-    existing.color = decodeColor(props.color);
-    existing.collisionBox = new CollisionBox([rect]);
   } else if (existing instanceof LatexNode) {
     const nextSrc = typeof props.latexSource === "string" ? props.latexSource : rec.text;
     existing.color = decodeColor(props.color);
@@ -179,6 +175,8 @@ function patchExistingEntityInPlace(
     existing.collisionBox = new CollisionBox([rect]);
   } else if (existing instanceof ConnectPoint) {
     existing.collisionBox = new CollisionBox([rect]);
+  } else if (existing instanceof HeaderTableNode) {
+    existing.restore(rect.location, props.grid as HeaderTableNode["grid"]);
   } else if (existing instanceof PenStroke) {
     existing.color = decodeColor(props.color);
     existing.width = typeof props.width === "number" ? props.width : 5;
@@ -237,9 +235,6 @@ export function applyDocChangeSet(
     if (changeset.metadataChanged) {
       if (changeset.tags !== undefined && changeset.tags !== null) {
         project.tags = [...changeset.tags];
-        if (project.getService?.("tagManager")) {
-          project.tagManager.reset(project.tags);
-        }
       }
       if (changeset.references !== undefined && changeset.references !== null) {
         project.references = structuredClone(changeset.references);

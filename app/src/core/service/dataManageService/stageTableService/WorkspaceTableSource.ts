@@ -53,6 +53,7 @@ import {
 } from "./columnGroupUtils";
 import {
   hydrateV3TableRow,
+  filtersForView,
   type TableActiveViewConfigPatch,
   type TableDataSource,
   type TableDataSourceMutation,
@@ -184,6 +185,7 @@ export class WorkspaceTableSource implements TableDataSource {
   private readonly rowDocIdMap = new Map<string, string>();
   private readonly rowCacheByKey = new Map<string, StageTableRow>();
   private lastLoadedRows: StageTableRow[] = [];
+  private lastLoadedViewId?: string;
 
   constructor(options: WorkspaceTableSourceOptions = {}) {
     this.overrideScope = options.overrideScope ?? null;
@@ -426,7 +428,7 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   public getAllRowsSync(): StageTableRow[] {
-    return this.lastLoadedRows;
+    return this.lastLoadedViewId === this.activeViewId ? this.lastLoadedRows : [];
   }
 
   public getCachedRow(rowUuid: string, docId?: string | null): StageTableRow | undefined {
@@ -1212,6 +1214,7 @@ export class WorkspaceTableSource implements TableDataSource {
 
   public async createRow(options?: {
     docId?: string | null;
+    spacedRepetitionMarked?: boolean;
     text?: string;
     tableFields?: TableFields;
     outerSectionUuid?: string | null;
@@ -1229,7 +1232,12 @@ export class WorkspaceTableSource implements TableDataSource {
         }
       }
     }
-    const created = await WorkspaceClient.createRow(targetDoc, options?.text ?? "", initialCells);
+    const created = await WorkspaceClient.createRow(
+      targetDoc,
+      options?.text ?? "",
+      initialCells,
+      options?.spacedRepetitionMarked,
+    );
     this.rowDocIdMap.set(created.uuid, created.docId);
     this.notifyChange();
     return { uuid: created.uuid, docId: created.docId };
@@ -1247,12 +1255,13 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   public queryPageSync(): TablePageResponse {
+    const rows = this.getAllRowsSync();
     return {
-      totalCount: this.lastLoadedRows.length,
-      unfilteredTotalCount: this.lastLoadedRows.length,
+      totalCount: rows.length,
+      unfilteredTotalCount: rows.length,
       offset: 0,
-      limit: Math.max(this.lastLoadedRows.length, 1),
-      rows: this.lastLoadedRows,
+      limit: Math.max(rows.length, 1),
+      rows,
     };
   }
 
@@ -1260,11 +1269,12 @@ export class WorkspaceTableSource implements TableDataSource {
     if (!WorkspaceClient.isAvailable()) {
       return this.queryPageSync();
     }
+    const requestedViewId = this.activeViewId;
     const res = await WorkspaceClient.queryTablePage({
       scope: this.getScope(),
       offset: request.offset ?? 0,
       limit: request.limit ?? 200,
-      filters: (request.filters ?? []).map((f) => ({
+      filters: filtersForView(request.filters, this.getActiveStoredView().type === "spaced_repetition").map((f) => ({
         columnId: f.columnId,
         values: [...f.values],
         includeEmpty: f.includeEmpty,
@@ -1288,7 +1298,8 @@ export class WorkspaceTableSource implements TableDataSource {
     });
     const hydrated = res.rows.map((r) => hydrateV3TableRow(null, r));
     this.rememberRowDocs(hydrated);
-    if ((request.offset ?? 0) === 0) {
+    if ((request.offset ?? 0) === 0 && requestedViewId === this.activeViewId) {
+      this.lastLoadedViewId = requestedViewId;
       this.lastLoadedRows = hydrated;
     }
     return {
@@ -1306,6 +1317,7 @@ export class WorkspaceTableSource implements TableDataSource {
     }
     const res = await WorkspaceClient.queryTableFilterBuckets({
       scope: this.getScope(),
+      markedOnly: this.getActiveStoredView().type === "spaced_repetition",
       columnId: request.columnId,
       search: request.search,
       limit: request.limit ?? 300,
@@ -1354,7 +1366,7 @@ export class WorkspaceTableSource implements TableDataSource {
     const res = await WorkspaceClient.queryTableGroupCounts({
       scope: this.getScope(),
       groupByColumnId: request.groupByColumnId,
-      filters: (request.filters ?? []).map((f) => ({
+      filters: filtersForView(request.filters, this.getActiveStoredView().type === "spaced_repetition").map((f) => ({
         columnId: f.columnId,
         values: [...f.values],
         includeEmpty: f.includeEmpty,

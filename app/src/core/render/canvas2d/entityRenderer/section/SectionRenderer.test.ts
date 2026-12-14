@@ -92,6 +92,7 @@ describe("section overview title detail", () => {
     } as Section;
     renderer.renderBigCoveredTitle(section);
     expect(draw.mock.calls[0][5]).toBe(6);
+    expect(draw.mock.calls[0][2].a).toBe(0.5);
     section.isSelected = true;
     section.rectangle.size = new Vector(10, 10);
     renderer.renderBigCoveredTitle(section);
@@ -100,6 +101,20 @@ describe("section overview title detail", () => {
     renderer.renderBigCoveredTitle(section);
     expect(draw).toHaveBeenCalledTimes(2);
     expect(background).toHaveBeenCalledTimes(3);
+    section.isEditingTitle = false;
+    Settings.sectionTitleOpacity = 0.28;
+    Settings.sectionTitleOpacityMode = "fixed";
+    renderer.renderBigCoveredTitle(section);
+    expect(draw.mock.lastCall?.[2].a).toBe(0.28);
+    Settings.sectionTitleOpacityMode = "fill";
+    renderer.renderBigCoveredTitle(section);
+    expect(draw.mock.lastCall?.[2].a).toBe(Settings.sectionBigTitleOpacity);
+    Settings.sectionTitleOpacityMode = "window";
+    Settings.windowBackgroundAlpha = 0.7;
+    renderer.renderBigCoveredTitle(section);
+    expect(draw.mock.lastCall?.[2].a).toBe(0.7);
+    Settings.sectionTitleOpacityMode = "fixed";
+    Settings.sectionTitleOpacity = 0.5;
   });
 });
 

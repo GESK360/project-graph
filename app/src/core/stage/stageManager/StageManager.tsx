@@ -19,7 +19,8 @@ import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
+import { reconcileHeaderGrids } from "./concreteMethods/HeaderGrid";
+import { HeaderTableNode, type TableAddress } from "../stageObject/entity/HeaderTableNode";
 import { Direction } from "@/types/directions";
 // import { Serialized } from "@/types/node";
 import { Vector } from "@graphif/data-structures";
@@ -262,8 +263,8 @@ export class StageManager {
   private textNodesCache: TextNode[] = [];
   private imageNodesCache: ImageNode[] = [];
   private connectPointsCache: ConnectPoint[] = [];
-  private urlNodesCache: UrlNode[] = [];
   private penStrokesCache: PenStroke[] = [];
+  private headerTables: HeaderTableNode[] = [];
   private svgNodesCache: SvgNode[] = [];
   private latexNodesCache: LatexNode[] = [];
   private associationsCache: Association[] = [];
@@ -300,8 +301,8 @@ export class StageManager {
     this.textNodesCache = [];
     this.imageNodesCache = [];
     this.connectPointsCache = [];
-    this.urlNodesCache = [];
     this.penStrokesCache = [];
+    this.headerTables = [];
     this.svgNodesCache = [];
     this.latexNodesCache = [];
     this.associationsCache = [];
@@ -351,10 +352,10 @@ export class StageManager {
     if (obj instanceof Entity) {
       this.entitiesCache.push(obj);
       if (obj instanceof Section) this.sectionsCache.push(obj);
+      else if (obj instanceof HeaderTableNode) this.headerTables.push(obj);
       else if (obj instanceof TextNode) this.textNodesCache.push(obj);
       else if (obj instanceof ImageNode) this.imageNodesCache.push(obj);
       else if (obj instanceof ConnectPoint) this.connectPointsCache.push(obj);
-      else if (obj instanceof UrlNode) this.urlNodesCache.push(obj);
       else if (obj instanceof PenStroke) {
         this.penStrokesCache.push(obj);
         if ((obj.width ?? 5) > this.maxPenStrokeWidth) {
@@ -384,10 +385,10 @@ export class StageManager {
     if (obj instanceof Entity) {
       this.removeFromArray(this.entitiesCache, obj);
       if (obj instanceof Section) this.removeFromArray(this.sectionsCache, obj);
+      else if (obj instanceof HeaderTableNode) this.removeFromArray(this.headerTables, obj);
       else if (obj instanceof TextNode) this.removeFromArray(this.textNodesCache, obj);
       else if (obj instanceof ImageNode) this.removeFromArray(this.imageNodesCache, obj);
       else if (obj instanceof ConnectPoint) this.removeFromArray(this.connectPointsCache, obj);
-      else if (obj instanceof UrlNode) this.removeFromArray(this.urlNodesCache, obj);
       else if (obj instanceof PenStroke) this.removeFromArray(this.penStrokesCache, obj);
       else if (obj instanceof SvgNode) this.removeFromArray(this.svgNodesCache, obj);
       else if (obj instanceof LatexNode) this.removeFromArray(this.latexNodesCache, obj);
@@ -771,6 +772,8 @@ export class StageManager {
     const pointerWorld = pointer ? renderer.transformView2World(pointer) : undefined;
     for (const section of this.getSections()) {
       if (
+        section.gridCell ||
+        (section.headerGrid && !section.text && !section.isCollapsed) ||
         section.children.length === 0 ||
         section.isHiddenBySectionCollapse ||
         this.isHiddenByBranchCollapse(section) ||
@@ -827,6 +830,33 @@ export class StageManager {
     this.updateSpatialIndex(section);
     this.project?.docCommandBus?.markCollapseDirty(section);
     this.project.historyManager.recordStep();
+  }
+
+  revealBranch(entity: ConnectableEntity) {
+    const { hidden, branches } = this.getBranchCollapseState();
+    if (!hidden.size) return;
+    const pending: ConnectableEntity[] = [entity];
+    const seen = new Set<ConnectableEntity>();
+    let changed = false;
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (seen.has(node)) continue;
+      seen.add(node);
+      if (node.parentSection) pending.push(node.parentSection);
+      if (!hidden.has(node)) continue;
+      for (const edge of this.getIncidentAssociations(node.uuid)) {
+        if (!(edge instanceof LineEdge) || !branches.has(edge) || edge.target !== node) continue;
+        pending.push(edge.source);
+        if (!edge.isBranchCollapsed || this.project.sectionMethods.isObjectBeLockedBySection(edge)) continue;
+        edge.isBranchCollapsed = false;
+        this.project.docCommandBus?.markEdgeStyleDirty(edge);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.branchCollapseState = undefined;
+      this.project.historyManager.recordStep();
+    }
   }
 
   toggleBranchCollapse({ source, side }: BranchFoldSide) {
@@ -919,9 +949,31 @@ export class StageManager {
     this.syncIndexesIfNeeded();
     return [...this.connectPointsCache];
   }
-  getUrlNodes(): UrlNode[] {
+  reconcileHeaderGrids() {
     this.syncIndexesIfNeeded();
-    return [...this.urlNodesCache];
+    for (const table of this.headerTables) {
+      for (const member of [...table.grid.members]) {
+        const item = this.byUuid.get(member.uuid);
+        if (!(item instanceof Entity) || item.parentSection !== table.parentSection) table.detach(member.uuid);
+      }
+      table.fitContents();
+    }
+    reconcileHeaderGrids(
+      this.project,
+      this.sectionsCache.filter((section) => section.headerGrid),
+    );
+  }
+  tableFor(entity: Entity) {
+    return this.getHeaderTables().find((table) => table.grid.members.some((m) => m.uuid === entity.uuid));
+  }
+  getHeaderTables(): readonly HeaderTableNode[] {
+    this.syncIndexesIfNeeded();
+    return this.headerTables;
+  }
+  getSingleSelectedStroke() {
+    this.syncIndexesIfNeeded();
+    const stroke = this.penStrokesCache.find((item) => item.isSelected);
+    return stroke && !this.entitiesCache.some((item) => item !== stroke && item.isSelected) ? stroke : undefined;
   }
   getPenStrokes(): PenStroke[] {
     this.syncIndexesIfNeeded();
@@ -1715,6 +1767,14 @@ export class StageManager {
       return;
     }
     const deletingSet = new Set<Entity>(deleteNodes);
+    for (const node of deleteNodes) {
+      if (!(node instanceof HeaderTableNode)) continue;
+      for (const member of node.grid.members) {
+        const item = this.get(member.uuid);
+        if (item instanceof Entity && !item.nearestLockedAncestorSection) deletingSet.add(item);
+      }
+    }
+    deleteNodes = [...deletingSet];
     const affectedContainers = new Set<Entity>();
     const previousCenters = new Map<string, Vector>();
     if (isPersistentMindMapDragEnabled()) {
@@ -1741,11 +1801,27 @@ export class StageManager {
     this.project.historyManager.recordStep();
   }
 
-  /**
-   * 外部的交互层的delete键可以直接调用这个函数
-   */
+  deleteTableHeaders(headers: Map<HeaderTableNode, TableAddress[]>, others: Entity[] = []) {
+    const deleted = new Set(others);
+    let changed = false;
+    for (const [table, cells] of headers) {
+      if (table.nearestLockedAncestorSection || this.get(table.uuid) !== table || !cells.length) continue;
+      for (const item of table.removeHeaders(cells)) deleted.add(item);
+      changed = true;
+    }
+    if (deleted.size) this.deleteEntities([...deleted]);
+    else if (changed) this.project.historyManager.recordStep();
+  }
+
   deleteSelectedStageObjects() {
     const selectedEntities = this.getEntities().filter((node) => node.isSelected);
+    if (!selectedEntities.length) {
+      const table = this.getHeaderTables().find((t) => t.selectedAxis && !t.isHiddenBySectionCollapse);
+      if (table) {
+        this.deleteTableHeaders(new Map([[table, table.selectedHeaders]]));
+        return;
+      }
+    }
 
     // 检查选中的实体是否在锁定的 section 内，或者实体本身是否是锁定的 section，或者是背景图片
     const filteredEntities = selectedEntities.filter((entity) => {
@@ -2233,6 +2309,7 @@ export class StageManager {
   clearSelectAll() {
     for (const entity of this.project.stage) {
       entity.isSelected = false;
+      if (entity instanceof HeaderTableNode) entity.activeCell = undefined;
     }
   }
 }

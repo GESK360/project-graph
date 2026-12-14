@@ -1174,7 +1174,7 @@ async function readNodeTime(path: string, mode: "createdAt" | "modifiedAt"): Pro
   }
 }
 
-async function openWorkspaceFolderByDialog(): Promise<string | undefined> {
+export async function openWorkspaceFolderByDialog(): Promise<string | undefined> {
   const picked = await openDialog({ directory: true, multiple: false });
   return Array.isArray(picked) ? picked[0] : (picked ?? undefined);
 }

@@ -24,7 +24,8 @@ export interface V3EntityRecord {
     | "reference"
     | "extension"
     | "connect_point"
-    | "pen_stroke";
+    | "pen_stroke"
+    | "header_table";
   parentSectionUuid: string | null;
   text: string;
   detailsJson: string;

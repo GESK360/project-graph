@@ -10,6 +10,7 @@ import {
 import { ROOT_NODE_BORDER_COLOR } from "@/core/service/feedbackService/stageStyle/stageStyle";
 import { Settings } from "@/core/service/Settings";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { highlightedSpan, layoutText, selectedText } from "@/core/stage/stageObject/entity/TextFormatting";
 import { getTextSize } from "@/utils/font";
 import { formatKeyBindSequenceToString } from "@/utils/keyDisplay";
 import { Color, colorInvert, Vector } from "@graphif/data-structures";
@@ -137,34 +138,6 @@ export class TextNodeRenderer {
 
       // 渲染孪生同步关系的星形虚线（以选中节点为中心，连向所有孪生兄弟的中心）
       SyncAssociationRenderer.renderSyncLines(this.project, node);
-    }
-    // 用户不建议放大标签，所以这里注释掉了，但又有用户觉得这个也挺好，所以加个设置项
-    if (Settings.enableTagTextNodesBigDisplay) {
-      // TODO：标签待做，这里先注释掉
-      // if (this.project.stageManager.TagOptions.getTagUUIDs().includes(node.uuid)) {
-      //   if (this.project.camera.currentScale < 0.25) {
-      //     const scaleRate = 5;
-      //     const rect = node.collisionBox.getRectangle();
-      //     const rectBgc =
-      //       node.color.a === 0 ? this.project.stageStyleManager.currentStyle.Background.clone() : node.color.clone();
-      //     rectBgc.a = 0.5;
-      //     this.project.shapeRenderer.renderRectFromCenter(
-      //       this.project.renderer.transformWorld2View(rect.center),
-      //       rect.width * scaleRate * this.project.camera.currentScale,
-      //       rect.height * scaleRate * this.project.camera.currentScale,
-      //       rectBgc,
-      //       this.project.stageStyleManager.currentStyle.StageObjectBorder,
-      //       2 * this.project.camera.currentScale,
-      //       Renderer.NODE_ROUNDED_RADIUS * scaleRate * this.project.camera.currentScale,
-      //     );
-      //     this.project.textRenderer.renderTextFromCenter(
-      //       node.text,
-      //       this.project.renderer.transformWorld2View(rect.center),
-      //       Renderer.FONT_SIZE * scaleRate * this.project.camera.currentScale,
-      //       this.project.stageStyleManager.currentStyle.StageObjectBorder,
-      //     );
-      //   }
-      // }
     }
   }
 
@@ -595,6 +568,48 @@ export class TextNodeRenderer {
 
     const fontSize = node.getFontSize() * this.project.camera.currentScale;
 
+    const range = node.isSelected ? selectedText(this.project, node) : undefined;
+    if (node.textRuns?.length || node.hyperlink || (range && range.from < range.to)) {
+      const scale = this.project.camera.currentScale;
+      const origin = node.rectangle.location.add(Vector.same(node.getPadding()));
+      const color = colorInvert(
+        node.color.a === 1 ? node.color : this.project.stageStyleManager.currentStyle.Background,
+      );
+      const limit = node.sizeAdjust === "manual" ? node.rectangle.width - node.getPadding() * 2 : Infinity;
+      for (const fragment of layoutText(node, limit).fragments) {
+        const { text, x, y, style } = fragment;
+        const location = this.project.renderer.transformWorld2View(origin.add(new Vector(x, y)));
+        const highlight = range && highlightedSpan(fragment, range);
+        if (highlight) {
+          this.project.shapeRenderer.renderRect(
+            new Rectangle(
+              location.add(new Vector(highlight.left * scale, -0.12 * style.size * scale)),
+              new Vector(highlight.width * scale, style.size * 1.24 * scale),
+            ),
+            this.project.stageStyleManager.currentStyle.CollideBoxSelected.toNewAlpha(0.2),
+            Color.Transparent,
+            0,
+          );
+        }
+        this.project.textRenderer.renderMultiLineText(
+          text,
+          location,
+          style.size * scale,
+          Infinity,
+          style.hyperlink ? new Color(38, 123, 241, 1) : color,
+          1.5,
+          undefined,
+          style.fontFamily,
+          style.fontWeight,
+          {
+            italic: style.italic,
+            underline: style.underline || !!style.hyperlink,
+            strikethrough: style.strikethrough,
+          },
+        );
+      }
+      return;
+    }
     if (node.text === undefined) {
       this.project.textRenderer.renderTextFromCenter(
         "undefined",
@@ -662,6 +677,11 @@ export class TextNodeRenderer {
         undefined,
         node.fontFamily || undefined,
         node.fontWeight || undefined,
+        {
+          italic: node.italic,
+          underline: node.underline || Boolean(node.hyperlink),
+          strikethrough: node.strikethrough,
+        },
       );
     }
   }

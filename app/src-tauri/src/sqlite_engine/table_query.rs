@@ -1354,7 +1354,9 @@ fn build_where_clause(
     let mut clauses = vec!["e.is_row = 1".to_string()];
 
     for flt in filters {
-        if let Some(sql) = build_column_filter_sql(flt, col_map, params) {
+        if flt.column_id == "role:sr:marked" {
+            clauses.push("json_extract(e.props_json, '$.spacedRepetitionMarked') = 1".to_string());
+        } else if let Some(sql) = build_column_filter_sql(flt, col_map, params) {
             clauses.push(sql);
         }
     }
@@ -2052,10 +2054,13 @@ pub fn query_table_page(conn: &Connection, query: &TablePageQuery) -> Result<Tab
     let col_map = load_column_meta_map(conn)?;
     let today_key = resolve_today_key(conn, query.today_key.as_deref());
 
+    let unfiltered_sql = if query.filters.iter().any(|f| f.column_id == "role:sr:marked") {
+        "SELECT COUNT(*) FROM entities WHERE is_row = 1 AND json_extract(props_json, '$.spacedRepetitionMarked') = 1"
+    } else {
+        "SELECT COUNT(*) FROM entities WHERE is_row = 1"
+    };
     let unfiltered_total_count: usize = conn
-        .query_row("SELECT COUNT(*) FROM entities WHERE is_row = 1", [], |r| {
-            r.get::<_, i64>(0)
-        })
+        .query_row(unfiltered_sql, [], |r| r.get::<_, i64>(0))
         .map_err(|e| format!("查询总行数失败: {e}"))? as usize;
 
     let mut count_params = SqlParams::new();
@@ -3713,6 +3718,31 @@ mod tests {
             .unwrap();
         tx.commit().unwrap();
         conn
+    }
+
+    #[test]
+    fn review_marker_applies_to_pages_and_counts() {
+        let conn = setup_sample_db();
+        conn.execute(
+            "UPDATE entities SET props_json = json_set(props_json, '$.spacedRepetitionMarked', json('true')) WHERE uuid = 'n1'",
+            [],
+        ).unwrap();
+        let filters = vec![TableColumnFilterInput {
+            column_id: "role:sr:marked".into(),
+            values: vec!["1".into()],
+            include_empty: false,
+        }];
+        let page = query_table_page(&conn, &TablePageQuery {
+            doc_id: "doc1".into(), offset: 0, limit: 10, filters: filters.clone(),
+            filter_group: None, sort: None, today_key: None, extra_group_filter: None,
+        }).unwrap();
+        assert_eq!((page.total_count, page.unfiltered_total_count), (1, 1));
+        assert_eq!(page.rows[0].uuid, "n1");
+        let counts = query_group_counts(&conn, &TableGroupCountsQuery {
+            doc_id: "doc1".into(), group_by_column_id: "col_sr_due_status".into(),
+            filters, filter_group: None, today_key: None,
+        }).unwrap();
+        assert_eq!(counts.total_count, 1);
     }
 
     #[test]

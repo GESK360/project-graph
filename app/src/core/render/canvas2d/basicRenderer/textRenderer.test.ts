@@ -37,6 +37,7 @@ function setup() {
     translate: vi.fn(),
     scale: vi.fn(),
     fillText: vi.fn(),
+    fillRect: vi.fn(),
     strokeText: vi.fn(),
     font: "",
     lineWidth: 1,
@@ -45,6 +46,27 @@ function setup() {
   return { ctx, renderer };
 }
 describe("scaled vector text", () => {
+  it("draws italic, underlined and struck multiline labels even with the font atlas enabled", () => {
+    msdf.enabled = true;
+    const { ctx, renderer } = setup();
+    renderer.renderMultiLineText(
+      "title\nbody",
+      new Vector(12, 20),
+      24,
+      Infinity,
+      Color.White,
+      1.5,
+      Infinity,
+      "Arial",
+      "bold",
+      { italic: true, underline: true, strikethrough: true },
+    );
+    expect(ctx.font).toBe("italic bold 100px Arial");
+    expect(msdf.drawLine).not.toHaveBeenCalled();
+    expect(ctx.fillRect).toHaveBeenCalledTimes(4);
+    expect(ctx.fillText).toHaveBeenCalledTimes(2);
+  });
+
   it("falls back only for missing MSDF lines while keeping their original positions", () => {
     msdf.enabled = true;
     msdf.drawLine.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);

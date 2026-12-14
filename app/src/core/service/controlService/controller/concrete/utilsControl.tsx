@@ -15,6 +15,7 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { bindTextSelection } from "@/core/stage/stageObject/entity/TextFormatting";
 import type { Direction } from "@/types/directions";
 import { colorInvert, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -121,6 +122,7 @@ export class ControllerUtils {
               }
             }
           }
+          this.project.stageManager.tableFor?.(clickedNode)?.settle(clickedNode, "edit");
           syncTextareaPositionWithNode(ele);
           this.autoComplete.handle(text, clickedNode, ele, (value) => {
             if (!clickedNode.isEditing || currentRequestId !== latexPreview.currentRequestId()) {
@@ -170,6 +172,14 @@ export class ControllerUtils {
           fontSize: `${clickedNode.getFontSize() * this.project.camera.currentScale * clientScale.x}px`,
           fontFamily: resolveFontFamily(clickedNode.fontFamily, clickedNode.fontWeight),
           fontWeight: clickedNode.fontWeight || "normal",
+          fontStyle: clickedNode.italic ? "italic" : "normal",
+          textDecoration:
+            [
+              clickedNode.underline || clickedNode.hyperlink ? "underline" : "",
+              clickedNode.strikethrough ? "line-through" : "",
+            ]
+              .join(" ")
+              .trim() || "none",
           backgroundColor: "transparent",
           color: (clickedNode.color.a === 1
             ? colorInvert(clickedNode.color)
@@ -187,6 +197,7 @@ export class ControllerUtils {
         (event, finish) => {
           this.handleEditingNodePasteImage(event, clickedNode.uuid, finish);
         },
+        (editor) => bindTextSelection(this.project, clickedNode, editor),
       )
       .then(async () => {
         void TabWorkspace.close(lastAutoCompleteTabId);

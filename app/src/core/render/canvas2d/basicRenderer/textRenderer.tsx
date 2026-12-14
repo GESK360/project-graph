@@ -14,6 +14,7 @@ import { Color, LruCache, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 
 const TEXT_RENDER_SIZE = 100;
+type TextEmphasis = { italic: boolean; underline: boolean; strikethrough: boolean };
 const sharedMsdfTextAtlasRenderer = new MsdfTextAtlasRenderer();
 
 /**
@@ -87,6 +88,7 @@ export class TextRenderer {
     color: Color,
     fontFamily?: string,
     fontWeight?: string,
+    emphasis?: TextEmphasis,
   ): void {
     if (!Number.isFinite(size) || size <= 0) return;
     const viewportHeight = this.project.renderer.h;
@@ -97,7 +99,16 @@ export class TextRenderer {
     if (!visibleRun) return;
 
     const ctx = this.project.canvas.ctx;
+    if (emphasis?.underline || emphasis?.strikethrough) {
+      ctx.save();
+      ctx.fillStyle = color.toString();
+      const thickness = Math.max(1, size / 16);
+      if (emphasis.underline) ctx.fillRect(location.x, location.y + size * 1.06, textWidth, thickness);
+      if (emphasis.strikethrough) ctx.fillRect(location.x, location.y + size * 0.49, textWidth, thickness);
+      ctx.restore();
+    }
     if (
+      !emphasis?.italic &&
       size >= 24 &&
       isBundledCanvasFont(fontFamily, fontWeight) &&
       sharedMsdfTextAtlasRenderer.drawLine(ctx, visibleRun.text, new Vector(visibleRun.left, location.y), size, color)
@@ -105,7 +116,7 @@ export class TextRenderer {
       return;
     }
     // 固定字号复用浏览器的文字排版；相机缩放通过变换实现。
-    const font = resolveFont(TEXT_RENDER_SIZE, fontFamily, fontWeight);
+    const font = (emphasis?.italic ? "italic " : "") + resolveFont(TEXT_RENDER_SIZE, fontFamily, fontWeight);
     const fillStyle = color.toString();
     if (ctx.textBaseline !== "middle") ctx.textBaseline = "middle";
     if (ctx.textAlign !== "left") ctx.textAlign = "left";
@@ -276,6 +287,7 @@ export class TextRenderer {
     limitLines: number = Infinity,
     fontFamily?: string,
     fontWeight?: string,
+    emphasis?: TextEmphasis,
   ): void {
     this.renderTempMultiLineText(
       text,
@@ -287,6 +299,7 @@ export class TextRenderer {
       limitLines,
       fontFamily,
       fontWeight,
+      emphasis,
     );
   }
   renderTempMultiLineText(
@@ -299,6 +312,7 @@ export class TextRenderer {
     limitLines: number = Infinity,
     fontFamily?: string,
     fontWeight?: string,
+    emphasis?: TextEmphasis,
   ): void {
     if (text.trim().length === 0) return;
     if (Settings.textIntegerLocationAndSizeRender) {
@@ -316,7 +330,7 @@ export class TextRenderer {
       textLineArray[limitLines - 1] += "..."; // 最后一行加省略号
     }
     for (const line of textLineArray) {
-      this.drawText(line, location.add(new Vector(0, currentY)), fontSize, color, fontFamily, fontWeight);
+      this.drawText(line, location.add(new Vector(0, currentY)), fontSize, color, fontFamily, fontWeight, emphasis);
       currentY += fontSize * lineHeight;
     }
   }

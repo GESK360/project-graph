@@ -316,6 +316,7 @@ export interface TableDataSource {
   removeRowImage(rowUuid: string, imageNodeUuid: string, docId?: string | null): boolean | Promise<boolean>;
   createRow(options?: {
     docId?: string | null;
+    spacedRepetitionMarked?: boolean;
     text?: string;
     tableFields?: TableFields;
     outerSectionUuid?: string | null;
@@ -374,7 +375,7 @@ export function hydrateV3TableRow(project: Project | null, rec: V3TableRowRecord
     ...(rec.sourceFolder !== null && rec.sourceFolder !== undefined ? { sourceFolder: rec.sourceFolder } : {}),
     ...(rec.sourceRelPath !== null && rec.sourceRelPath !== undefined ? { sourceRelPath: rec.sourceRelPath } : {}),
     entity: live,
-    kind: rec.kind as StageTableRowKind,
+    kind: rec.kind === "url" ? "text" : (rec.kind as StageTableRowKind),
     primaryText: rec.primaryText,
     editableText: rec.editableText,
     images: rec.images,
@@ -457,6 +458,10 @@ function getAncestorsInMemory(rowByUuid: ReadonlyMap<string, StageTableRow>, sta
   return visited;
 }
 
+export function filtersForView(filters: readonly TableColumnFilter[] = [], markedOnly: boolean) {
+  return markedOnly ? [...filters, { columnId: "role:sr:marked", values: ["1"], includeEmpty: false }] : filters;
+}
+
 export class SingleFileTableSource implements TableDataSource {
   public readonly scopeKind = "single_doc" as const;
 
@@ -534,7 +539,10 @@ export class SingleFileTableSource implements TableDataSource {
   }
 
   public getAllRowsSync(): StageTableRow[] {
-    return this.project.stageTable.getRows();
+    const rows = this.project.stageTable.getRows();
+    return this.getActiveView().type === "spaced_repetition"
+      ? rows.filter((row) => row.entity?.spacedRepetitionMarked === true)
+      : rows;
   }
 
   // ── 视图 CRUD ──
@@ -780,6 +788,7 @@ export class SingleFileTableSource implements TableDataSource {
 
   public createRow(options?: {
     text?: string;
+    spacedRepetitionMarked?: boolean;
     tableFields?: TableFields;
     outerSectionUuid?: string | null;
   }): { uuid: string; docId?: string } | null {
@@ -801,11 +810,11 @@ export class SingleFileTableSource implements TableDataSource {
   }
 
   public queryPageSync(request: TablePageRequest): TablePageResponse {
-    const allRows = this.project.stageTable.getRows();
+    const rowsForView = this.getAllRowsSync();
     const columns = this.getColumns();
     const colMap = new Map(columns.map((c) => [c.id, c]));
     const filtered = applyTableFiltersAndSort(
-      allRows,
+      rowsForView,
       columns,
       request.filters ?? [],
       request.sort ?? null,
@@ -816,7 +825,7 @@ export class SingleFileTableSource implements TableDataSource {
     const limit = Math.max(1, request.limit ?? Math.max(grouped.length, 1));
     return {
       totalCount: grouped.length,
-      unfilteredTotalCount: allRows.length,
+      unfilteredTotalCount: rowsForView.length,
       offset,
       limit,
       rows: grouped.slice(offset, offset + limit),
@@ -833,7 +842,7 @@ export class SingleFileTableSource implements TableDataSource {
       docId,
       offset: request.offset ?? 0,
       limit: request.limit ?? 200,
-      filters: (request.filters ?? []).map((f) => ({
+      filters: filtersForView(request.filters, this.getActiveView().type === "spaced_repetition").map((f) => ({
         columnId: f.columnId,
         values: [...f.values],
         includeEmpty: f.includeEmpty,
@@ -865,7 +874,7 @@ export class SingleFileTableSource implements TableDataSource {
   }
 
   public async queryFilterBuckets(request: TableFilterBucketsRequest): Promise<TableFilterBucketsResponse> {
-    if (this.isSqliteBacked()) {
+    if (this.isSqliteBacked() && this.getActiveView().type !== "spaced_repetition") {
       await this.ensureBackendSynced();
       const res: TableFilterBucketsResult = await DocClient.queryTableFilterBuckets({
         docId: this.project.v3DocId!,
@@ -885,7 +894,7 @@ export class SingleFileTableSource implements TableDataSource {
       };
     }
 
-    const allRows = this.project.stageTable.getRows();
+    const allRows = this.getAllRowsSync();
     const customCol = this.getColumns().find((c) => c.id === request.columnId);
     const { buckets, emptyCount } = collectColumnFilterBuckets(allRows, request.columnId, customCol);
     const search = (request.search ?? "").trim().toLowerCase();
@@ -960,7 +969,7 @@ export class SingleFileTableSource implements TableDataSource {
       const res: TableGroupCountsResult = await DocClient.queryTableGroupCounts({
         docId: this.project.v3DocId!,
         groupByColumnId: request.groupByColumnId,
-        filters: (request.filters ?? []).map((f) => ({
+        filters: filtersForView(request.filters, this.getActiveView().type === "spaced_repetition").map((f) => ({
           columnId: f.columnId,
           values: [...f.values],
           includeEmpty: f.includeEmpty,
@@ -992,7 +1001,7 @@ export class SingleFileTableSource implements TableDataSource {
       };
     }
 
-    const allRows = this.project.stageTable.getRows();
+    const allRows = this.getAllRowsSync();
     const columns = this.getColumns();
     const rows = applyTableFiltersAndSort(allRows, columns, request.filters ?? [], null, request.filterGroup ?? null);
     const col = columns.find((c) => c.id === request.groupByColumnId);

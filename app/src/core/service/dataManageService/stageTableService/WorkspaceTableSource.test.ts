@@ -9,6 +9,8 @@ import {
 import type { TablePageResult, V3TableRowRecord } from "@/core/sqlite/DocClient";
 import { WorkspaceTableSource } from "./WorkspaceTableSource";
 
+vi.mock("@/core/service/workspace/WorkspaceManager", () => ({ WorkspaceManager: { root: null } }));
+
 function makeV3Row(overrides: Partial<V3TableRowRecord> & { uuid: string; docId: string }): V3TableRowRecord {
   return {
     uuid: overrides.uuid,
@@ -101,6 +103,7 @@ function setupMockWorkspaceClient(options?: {
   vi.spyOn(WorkspaceClient, "isAvailable").mockReturnValue(true);
   vi.spyOn(WorkspaceClient, "listDocs").mockResolvedValue(docs);
   vi.spyOn(WorkspaceClient, "listColumns").mockResolvedValue(columns);
+  vi.spyOn(WorkspaceClient, "ensureSrColumns").mockResolvedValue(columns);
   vi.spyOn(WorkspaceClient, "listViews").mockResolvedValue(views);
   vi.spyOn(WorkspaceClient, "getTableMeta").mockResolvedValue("{}");
   vi.spyOn(WorkspaceClient, "onIndexUpdated").mockResolvedValue(() => {});
@@ -241,6 +244,21 @@ describe("WorkspaceTableSource", () => {
         startColumnId: "auto:截止日期",
       }),
     );
+
+    source.createView({ name: "复习", type: "spaced_repetition" });
+    expect(source.queryPageSync().rows).toEqual([]);
+    const buckets = vi.spyOn(WorkspaceClient, "queryTableFilterBuckets").mockResolvedValue({
+      buckets: [],
+      emptyCount: 0,
+      totalBuckets: 0,
+    });
+    await source.queryFilterBuckets({ columnId: "name" });
+    expect(buckets).toHaveBeenCalledWith(expect.objectContaining({ markedOnly: true }));
+    await source.queryPage({});
+    await source.queryGroupCounts({ groupByColumnId: "role:sr:dueStatus" });
+    const markedOnly = expect.objectContaining({ filters: [expect.objectContaining({ columnId: "role:sr:marked" })] });
+    expect(queryPageSpy).toHaveBeenLastCalledWith(markedOnly);
+    expect(queryGroupsSpy).toHaveBeenLastCalledWith(markedOnly);
 
     source.dispose();
   });

@@ -20,6 +20,7 @@ import { HistoryManager } from "./StageHistoryManager";
 
 describe("HistoryManager (M2 row-level delegation)", () => {
   const createBus = () => ({
+    hasPendingDirty: vi.fn(() => true),
     resetBaseline: vi.fn(),
     commitDirtyStep: vi.fn(() => true),
     undo: vi.fn(),

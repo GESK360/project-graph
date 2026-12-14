@@ -94,6 +94,22 @@ afterEach(() => {
 });
 
 describe("SingleFileTableSource", () => {
+  it("limits review rows and counts to marked nodes without changing the normal table", async () => {
+    const marked = makeRow({ uuid: "marked" });
+    marked.entity!.spacedRepetitionMarked = true;
+    const { project } = createFakeProject([makeRow({ uuid: "old" }), marked], []);
+    const source = new SingleFileTableSource(project);
+    expect(source.queryPageSync({}).totalCount).toBe(2);
+    project.table.views[0].type = "spaced_repetition";
+    expect(source.queryPageSync({})).toMatchObject({ totalCount: 1, unfilteredTotalCount: 1, rows: [marked] });
+    expect((await source.queryGroupCounts({ groupByColumnId: "outer" })).totalCount).toBe(1);
+    expect((await source.queryFilterBuckets({ columnId: "name" })).buckets.map((b) => b.label)).toEqual(["marked"]);
+    marked.entity!.spacedRepetitionMarked = false;
+    expect(source.queryPageSync({}).rows).toEqual([]);
+    project.table.views[0].type = "table";
+    expect(source.getAllRowsSync()).toHaveLength(2);
+  });
+
   it("supports memory fallback for paging, filter buckets, cycle-safe relation candidates, group counts, and date range", async () => {
     const columns: TableColumnSchema[] = [
       {

@@ -9,9 +9,10 @@ import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Dialog } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Project, ProjectState } from "@/core/Project";
+import type { TableMenuTarget } from "@/core/service/controlService/controller/TableInteraction";
 import { isResourceTab, setOsWindowMoving, Tab } from "@/core/Tab";
 import { TabWorkspace } from "@/core/TabWorkspace";
-import { GlobalMenu, onNewWindow } from "@/core/service/GlobalMenu";
+import { onNewWindow } from "@/core/service/GlobalMenu";
 import { flushSettingsLoadErrors, Settings } from "@/core/service/Settings";
 import { Telemetry } from "@/core/service/Telemetry";
 import { Themes } from "@/core/service/Themes";
@@ -41,6 +42,7 @@ import { cpuInfo } from "tauri-plugin-system-info-api";
 import CommandPalette from "./CommandPalette";
 import { DropWindowCover } from "./DropWindowCover";
 import DockedArea from "./components/docked-area";
+import TopRibbon, { type RibbonSectionId } from "./components/top-ribbon";
 import RenderOverlays from "./components/overlay-host";
 import { KeyBindsUI } from "./core/service/controlService/shortcutKeysEngine/KeyBindsUI";
 import { checkAndFixShortcutStorage } from "./core/service/controlService/shortcutKeysEngine/ShortcutKeyFixer";
@@ -59,11 +61,14 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
   const [isClassroomMode, setIsClassroomMode] = useAtom(isClassroomModeAtom);
   const [isStandby, setIsStandby] = useState(initialStandby);
   const [uiScalePercent, setUiScalePercent] = useState(Settings.uiScalePercent);
+  const [ribbonSection, setRibbonSection] = useState<RibbonSectionId | null>("view");
+  const [viewerMode] = Settings.use("viewerMode");
   const [tabLimitEnabled] = Settings.use("tabLimitEnabled");
   const [tabLimit] = Settings.use("tabLimit");
   const [tabLimitIncludesPinned] = Settings.use("tabLimitIncludesPinned");
 
   const contextMenuTriggerRef = useRef<HTMLDivElement>(null);
+  const [tableMenu, setTableMenu] = useState<TableMenuTarget>();
   const isWindowClosingRef = useRef(false);
 
   const handleTitleBarMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -353,6 +358,9 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
         setTabs((currentTabs) => [...currentTabs]);
       });
       tab.on("contextmenu", ({ x, y }) => {
+        setTableMenu(
+          tab instanceof Project ? tab.controller.tables.contextAt(tab.canvas.clientToView(x, y)) : undefined,
+        );
         contextMenuTriggerRef.current?.dispatchEvent(
           new MouseEvent("contextmenu", {
             bubbles: true,
@@ -488,9 +496,9 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
             "--pg-titlebar-gap": "0.25rem",
             /** macOS 原生红绿灯占用的顶部高度 */
             "--pg-titlebar-offset-top": isMac ? "1.5rem" : "0rem",
-            /** 标题栏整体高度 = 两行 + 行距 + 顶部让位 */
+            "--pg-ribbon-height": ribbonSection ? "4rem" : "0rem",
             "--pg-titlebar-total-h":
-              "calc(var(--pg-titlebar-row-h) * 2 + var(--pg-titlebar-gap) + var(--pg-titlebar-offset-top))",
+              "calc(var(--pg-titlebar-row-h) * 2 + var(--pg-ribbon-height) + var(--pg-titlebar-gap) + var(--pg-titlebar-offset-top))",
             /** 下面三个是给不跟随 UI 缩放的 DockedArea 用的换算值 */
             "--pg-titlebar-offset-h": "calc(var(--pg-titlebar-offset-top) * var(--pg-ui-scale))",
             "--pg-titlebar-band-h": "calc(var(--pg-titlebar-total-h) * var(--pg-ui-scale))",
@@ -527,6 +535,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
       >
         {/* Canvas content - NOT zoomed */}
         <DockedArea
+          viewerMode={viewerMode}
           onTabClick={handleTabClick}
           onTabClose={handleTabClose}
           onTabCloseMany={handleTabCloseMany}
@@ -554,13 +563,13 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
           <div
             data-pg-titlebar
             className={cn(
-              "z-10 flex shrink-0 flex-col gap-[var(--pg-titlebar-gap)] px-1 pt-[var(--pg-titlebar-offset-top)] transition-opacity hover:opacity-100 sm:px-3",
+              "z-10 flex shrink-0 flex-col gap-[var(--pg-titlebar-gap)] pt-[var(--pg-titlebar-offset-top)] transition-opacity hover:opacity-100",
               isClassroomMode && "opacity-0",
             )}
             style={{ height: "var(--pg-titlebar-total-h)" }}
           >
             {/* 第一行：标签页 */}
-            <div className="flex h-[var(--pg-titlebar-row-h)] min-w-0 shrink-0 items-center gap-2 sm:gap-3">
+            <div className="flex h-[var(--pg-titlebar-row-h)] min-w-0 shrink-0 items-center gap-2 px-1 sm:gap-3 sm:px-3">
               <div
                 className="pointer-events-auto flex h-full shrink-0 cursor-grab items-center gap-1.5 pr-1 pl-1 active:cursor-grabbing"
                 style={isMac ? { paddingLeft: "calc(100px / var(--pg-ui-scale))" } : undefined}
@@ -584,29 +593,22 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
                 </div>
               </div>
             </div>
-            {/* 第二行：功能区 */}
-            <div className="flex h-[var(--pg-titlebar-row-h)] min-w-0 shrink-0 items-center gap-2 sm:gap-3">
-              <div
-                className="scrollbar-hide pointer-events-auto flex h-full min-w-0 flex-1 cursor-grab items-center overflow-x-auto rounded-full active:cursor-grabbing"
-                onMouseDown={(event) => {
-                  if (event.target === event.currentTarget) handleTitleBarMouseDown(event);
-                }}
-              >
-                <div
-                  data-pg-titlebar-menu
-                  className="pointer-events-none flex h-full w-max shrink-0 items-center gap-1 *:pointer-events-auto"
-                >
-                  <GlobalMenu />
-                </div>
-              </div>
-              <div
-                id="pg-titlebar-navigation"
-                className="scrollbar-hide pointer-events-auto flex h-full max-w-[60%] min-w-0 shrink-0 cursor-grab items-center overflow-x-auto rounded-full empty:hidden active:cursor-grabbing"
-                onMouseDown={handleTitleBarMouseDown}
-              />
-              <TitlebarNewWindowButton />
-              <TitlebarSearchButton />
-            </div>
+            <TopRibbon
+              section={ribbonSection}
+              onSectionChange={setRibbonSection}
+              onDragWindow={handleTitleBarMouseDown}
+              rightActions={
+                <>
+                  <div
+                    id="pg-titlebar-navigation"
+                    className="scrollbar-hide pointer-events-auto flex h-full max-w-[36vw] min-w-0 shrink-0 cursor-grab items-center overflow-x-auto rounded-full empty:hidden active:cursor-grabbing"
+                    onMouseDown={handleTitleBarMouseDown}
+                  />
+                  <TitlebarNewWindowButton />
+                  <TitlebarSearchButton />
+                </>
+              }
+            />
           </div>
 
           {/* 右键菜单 */}
@@ -614,6 +616,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
             modal={false}
             onOpenChange={(open) => {
               if (!open) {
+                setTableMenu(undefined);
                 setTimeout(() => {
                   const currentTab = store.get(activeResourceTabAtom);
                   if (currentTab instanceof Project) {
@@ -626,7 +629,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
             <ContextMenuTrigger>
               <div ref={contextMenuTriggerRef} />
             </ContextMenuTrigger>
-            <MyContextMenuContent />
+            <MyContextMenuContent tableMenu={tableMenu} />
           </ContextMenu>
         </div>
 

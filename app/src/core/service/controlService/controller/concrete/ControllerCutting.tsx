@@ -17,6 +17,7 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { HeaderTableNode, type TableAddress } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { CursorNameEnum } from "@/types/cursors";
 import { isMac } from "@/utils/platform";
 import { Color, ProgressNumber, Vector } from "@graphif/data-structures";
@@ -83,6 +84,7 @@ export class ControllerCuttingClass extends ControllerClass {
   public cuttingLine: Line = new Line(Vector.getZero(), Vector.getZero());
   public lastMoveLocation = Vector.getZero();
   public warningEntity: Entity[] = [];
+  public warningHeaders = new Map<HeaderTableNode, TableAddress[]>();
   public warningSections: Section[] = [];
   public warningAssociations: Association[] = [];
   // 是否正在使用
@@ -156,12 +158,10 @@ export class ControllerCuttingClass extends ControllerClass {
       return;
     }
     // 正在切断线
-    this.cuttingLine = new Line(this.cuttingStartLocation, this.lastMoveLocation);
-
-    this.updateWarningObjectByCuttingLine();
     this.lastMoveLocation = this.project.renderer.transformView2World(
       new Vector(event.clientX, event.clientY), // 鼠标位置
     );
+    this.updateWarningObjectByCuttingLine();
     // 渲染器需要
     this.project.controller.lastMoveLocation = this.lastMoveLocation.clone();
   };
@@ -218,7 +218,10 @@ export class ControllerCuttingClass extends ControllerClass {
       // }
     }
     // 删除实体 （消耗性功能）
-    this.project.stageManager.deleteEntities(this.warningEntity);
+    if (this.warningHeaders.size) {
+      this.project.stageManager.deleteTableHeaders(this.warningHeaders, this.warningEntity);
+      this.warningHeaders.clear();
+    } else this.project.stageManager.deleteEntities(this.warningEntity);
     // 删除产生的孤立质点（消耗性能）
     this.clearIsolationPoint();
     // 特效
@@ -260,6 +263,7 @@ export class ControllerCuttingClass extends ControllerClass {
 
   public mouseMoveOutWindowForcedShutdown(outsideLocation: Vector) {
     super.mouseMoveOutWindowForcedShutdown(outsideLocation);
+    this.warningHeaders.clear();
     this.isUsing = false;
     this.warningEntity = [];
     this.warningSections = [];
@@ -280,6 +284,8 @@ export class ControllerCuttingClass extends ControllerClass {
    * 此函数会在鼠标移动被频繁调用，所以需要优化
    */
   private updateWarningObjectByCuttingLine() {
+    this.cuttingLine = new Line(this.cuttingStartLocation, this.lastMoveLocation);
+    this.warningHeaders.clear();
     this.warningEntity = [];
 
     this.twoPointsMap = {};
@@ -303,6 +309,12 @@ export class ControllerCuttingClass extends ControllerClass {
       // 检查实体是否在锁定的 section 内或本身是锁定的 section
       if (this.project.sectionMethods.isObjectBeLockedBySection(entity)) {
         continue; // 锁定的 section 内的节点不参与碰撞检测
+      }
+      if (entity instanceof HeaderTableNode) {
+        const cells = entity.cutHeaders(this.cuttingLine);
+        if (cells.length && !cells[0].row && !cells[0].column) this.warningEntity.push(entity);
+        else if (cells.length) this.warningHeaders.set(entity, cells);
+        continue;
       }
       if (entity.collisionBox.isIntersectsWithLine(this.cuttingLine)) {
         this.warningEntity.push(entity);

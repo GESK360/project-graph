@@ -136,6 +136,7 @@ export class SectionMethods {
    * @complexity O(1)
    */
   isSectionBigTitleActive(section: Section): boolean {
+    if (section.headerGrid || section.gridCell) return false;
     this.prepareBigTitleFrameCache();
     const cached = this.bigTitleActiveCache.get(section);
     if (cached !== undefined) {

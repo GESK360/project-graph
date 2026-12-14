@@ -18,7 +18,7 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 import { Vector } from "@graphif/data-structures";
-import { Line, Rectangle } from "@graphif/shapes";
+import { Rectangle } from "@graphif/shapes";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Project } from "@/core/Project";
@@ -79,16 +79,17 @@ function rectangleOf(left: number, top: number, width: number, height: number) {
   return new Rectangle(new Vector(left, top), new Vector(width, height));
 }
 
-function lineOf(x1: number, y1: number, x2: number, y2: number) {
-  return new Line(new Vector(x1, y1), new Vector(x2, y2));
-}
-
-function createFakeProject(nodeRectangles: Rectangle[], edgeLines: Line[], viewRectangle: Rectangle) {
-  const entities = nodeRectangles.map((rectangle) => ({
+function createFakeProject(nodeRectangles: Rectangle[], connections: [number, number][], viewRectangle: Rectangle) {
+  const entities = nodeRectangles.map((rectangle, index) => ({
+    uuid: `node-${index}`,
     isHiddenBySectionCollapse: false,
     collisionBox: { getRectangle: () => rectangle },
   }));
-  const edges = edgeLines.map((line) => ({ isHiddenBySectionCollapse: false, bodyLine: line }));
+  const edges = connections.map(([source, target]) => ({
+    source: entities[source],
+    target: entities[target],
+    isHiddenBySectionCollapse: false,
+  }));
   const viewSize = viewRectangle.size.clone();
   const camera = {
     location: viewRectangle.center.clone(),
@@ -97,7 +98,7 @@ function createFakeProject(nodeRectangles: Rectangle[], edgeLines: Line[], viewR
     stopImmediately: vi.fn(),
   };
   return {
-    stage: [...nodeRectangles, ...edgeLines],
+    stage: [...entities, ...edges],
     stageManager: {
       isHiddenByBranchCollapse: () => false,
       getEntities: () => entities,
@@ -130,9 +131,10 @@ function attachMinimapBounds(overlay: HTMLCanvasElement) {
 describe("小地图绘制", () => {
   it("静态层依次画坐标轴、连线和节点", () => {
     const nodes = [rectangleOf(0, 0, 100, 100), rectangleOf(300, 300, 100, 100)];
-    const edges = [lineOf(100, 100, 300, 300)];
-    const project = createFakeProject(nodes, edges, rectangleOf(0, 0, 100, 100));
+    const project = createFakeProject(nodes, [[0, 1]], rectangleOf(0, 0, 100, 100));
     const geometry = collectGeometry(project);
+    expect(geometry.edgeLines[0].start).toEqual(nodes[0].center);
+    expect(geometry.edgeLines[0].end).toEqual(nodes[1].center);
     const { context, operations } = createRecordingContext();
 
     drawStaticLayer(context as unknown as CanvasRenderingContext2D, geometry);
@@ -235,7 +237,7 @@ describe("小地图组件", () => {
 
   it("渲染出静态层与动态层两块画布，并画出内容", async () => {
     const nodes = [rectangleOf(0, 0, 100, 100), rectangleOf(300, 300, 100, 100)];
-    const project = createFakeProject(nodes, [lineOf(100, 100, 300, 300)], rectangleOf(0, 0, 100, 100));
+    const project = createFakeProject(nodes, [[0, 1]], rectangleOf(0, 0, 100, 100));
 
     let canvasCount = 0;
     const contexts = await renderMinimap(project, (container) => {

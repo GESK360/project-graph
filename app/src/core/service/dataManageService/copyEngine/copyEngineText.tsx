@@ -3,7 +3,6 @@ import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { PathString } from "@/utils/pathString";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -33,15 +32,10 @@ export class CopyEngineText {
         collisionBox,
       });
     } else if (PathString.isValidURL(item)) {
-      // 是URL类型
-      entity = new UrlNode(this.project, {
-        title: "链接",
-        url: item,
-        collisionBox: new CollisionBox([new Rectangle(pasteLocation.clone(), new Vector(300, 150))]),
+      entity = new TextNode(this.project, {
+        text: item,
+        collisionBox,
       });
-      entity.move(
-        new Vector(-entity.collisionBox.getRectangle().width / 2, -entity.collisionBox.getRectangle().height / 2),
-      );
     } else if (isMermaidGraphString(item)) {
       // 是Mermaid图表类型
       entity = new TextNode(this.project, {
@@ -52,17 +46,11 @@ export class CopyEngineText {
     } else {
       const { valid, text, url } = PathString.isMarkdownUrl(item);
       if (valid) {
-        // 是Markdown链接类型
-        // [text](https://www.example.text.com)
-        entity = new UrlNode(this.project, {
-          title: text,
-          uuid: crypto.randomUUID(),
-          url: url,
-          collisionBox: new CollisionBox([new Rectangle(pasteLocation.clone(), new Vector(300, 150))]),
+        entity = new TextNode(this.project, {
+          text: TextNode.isWebLink(url) ? text || url : `${text} (${url})`,
+          hyperlink: TextNode.isWebLink(url) ? url : "",
+          collisionBox,
         });
-        entity.move(
-          new Vector(-entity.collisionBox.getRectangle().width / 2, -entity.collisionBox.getRectangle().height / 2),
-        );
       } else if (PathString.isAbsolutePath(item)) {
         // 处理 Windows 11 下复制文件路径可能带有的双引号
         let processedItem = item.trim();

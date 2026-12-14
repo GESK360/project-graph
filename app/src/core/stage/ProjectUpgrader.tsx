@@ -353,6 +353,7 @@ export namespace ProjectUpgrader {
     "ReferenceBlockNode",
     "ExtensionEntity",
     "PenStroke",
+    "HeaderTableNode",
   ]);
 
   /**
@@ -413,6 +414,14 @@ export namespace ProjectUpgrader {
       [data, metadata] = convertN9toN10(data, metadata);
     }
 
+    for (const item of data) {
+      if (item?._ !== "UrlNode") continue;
+      item._ = "TextNode";
+      const url = typeof item.url === "string" ? item.url : "";
+      const web = /^https?:\/\//i.test(url) && URL.canParse(url);
+      item.text = item.title && url && !web ? `${item.title}\n${url}` : item.title || url;
+      item.hyperlink = web ? url : "";
+    }
     return [data, metadata];
   }
 

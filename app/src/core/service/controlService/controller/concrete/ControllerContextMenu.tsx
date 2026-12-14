@@ -1,4 +1,5 @@
 import { Settings } from "@/core/service/Settings";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { Vector } from "@graphif/data-structures";
 import { ControllerClass } from "../ControllerClass";
 
@@ -33,7 +34,12 @@ export class ControllerContextMenuClass extends ControllerClass {
     const clickedConnectableEntity = this.project.stageManager.findConnectableEntityByLocation(worldLocation);
 
     // 如果启用了右键点击连线功能、有实体被选中，并且点击位置在可连接对象上，并且点击的对象未选中，则触发连接，不触发右键菜单
-    if (Settings.enableRightClickConnect && hasSelectedConnectableEntities && clickedConnectableEntity !== null) {
+    if (
+      Settings.enableRightClickConnect &&
+      hasSelectedConnectableEntities &&
+      clickedConnectableEntity !== null &&
+      !(clickedConnectableEntity instanceof HeaderTableNode)
+    ) {
       if (!clickedConnectableEntity.isSelected) {
         return;
       }

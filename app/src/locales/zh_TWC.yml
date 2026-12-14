@@ -1,3 +1,125 @@
+ribbon:
+  title: 功能區
+  sections:
+    file: 檔案
+    view: 檢視
+    node: 節點
+    text: 文字
+    insert: 插入
+    drawing: 繪圖
+    ai: AI
+    legacy: 舊版
+  doubleClickToCollapse: 雙擊收起功能區
+  collapse: 收起功能區
+  expand: 展開功能區
+  zoom: 畫布縮放比例
+  customFont: 其他字型…
+  fontHint: 輸入已安裝的字型名稱，留空恢復預設字型。
+  arrow: 箭頭
+  fitView: 配合視野
+  origin: 移至原點
+  zoomOut: 縮小畫布
+  zoomIn: 放大畫布
+  resetZoom: 重設縮放
+  grid: 背景網格
+  background:
+    horizontal: 水平線
+    vertical: 垂直線
+    dots: 點狀
+    cartesian: 笛卡兒
+    none: 無背景
+  resizeInk: 調整塗鴉大小
+  opacity: 視窗透明度
+  sniper: 狙擊鏡
+  font: 字體
+  defaultFont: 預設字體
+  smallerText: 縮小文字
+  largerText: 放大文字
+  bold: 粗體
+  italic: 斜體
+  underline: 底線
+  strikethrough: 刪除線
+  link: 連結
+  openLink: 開啟連結
+  newLink: 新增連結
+  editLink: 修改連結
+  linkLabel: 顯示文字
+  detectLink: 自動辨識
+  detectHint: 貼上文字和網址，留空則辨識剪貼簿
+  linkCancel: 取消
+  linkConfirm: 確認
+  multipleLinks: 偵測到多個連結，請一次只辨識一個連結。
+  invalidLink: 請輸入有效網址，例如 example.com。
+  linkTargetChanged: 節點內容已變更，請重新選取文字。
+  headerGrid: 表頭節點
+  openSpace: 開啟工作空間
+  settings: 設定
+  normalNode: 一般節點
+  sectionNode: 群組框
+  border:
+    solid: 實線
+    dashed: 虛線
+    none: 無框線
+  wrap: 切換換行模式
+  mergeNodes: 合併節點
+  splitNodes: 拆分節點
+  gridHint: 拖曳左上角移動整個表格。Ctrl 多選、Shift 連選列或欄，拖至提示線處插入，Delete 刪除。右鍵可分割或縮放儲存格。按 Alt 投射，拖曳模式可直接拖入。
+  cells:
+    cell: 儲存格
+    edit: 編輯標題
+    split: 分割儲存格
+    horizontal: 上下兩格
+    vertical: 左右兩格
+    four: 四等分
+    merge: 合併分割的儲存格
+    select: 選取格內節點
+    clear: 清空儲存格
+    row: 列
+    column: 欄
+    above: 在上方插入列
+    below: 在下方插入列
+    left: 在左側插入欄
+    right: 在右側插入欄
+    height: 列高
+    width: 欄寬
+    sizeHint: 輸入大於 0 且不超過 100000 的畫布尺寸。會為內容保留足夠的空間。
+    deleteRows: 刪除列
+    deleteColumns: 刪除欄
+    appendRow: 在最後新增列
+    appendColumn: 在最後新增欄
+    scale: 縮放尺寸
+    larger: 放大至 125%
+    smaller: 縮小至 80%
+    fit: 依內容自動調整
+    focus: 縮放至儲存格
+    focusTable: 縮放至整個表格
+    deleteTable: 刪除整個表格
+  columnLabel: 第 {{index}} 欄
+  rowLabel: 第 {{index}} 列
+  addColumn: 新增欄
+  addRow: 新增列
+  gridLimit: 一張表格最多能放 10000 格。
+  rectangle: 矩形
+  circle: 圓形
+  diamond: 菱形
+  triangle: 三角形
+  line: 直線
+  editText: 編輯文字
+  textSize: 調整字體大小
+  outlineMark: 大綱標記
+  repeatMark: 重複標記
+  select: 選擇
+  draw: 繪圖
+  drawingToolsHint: 畫筆、顏色同橡皮擦設定仍然喺右邊工具列。
+  aiPlaceholder: AI 工具暫時未開放。
+  selectNode: 請先揀至少一個文字節點或者分組框。
+  selectedCount: 已揀 {{count}} 項
+  outlineTitle: 大綱
+  untitledOutlineNode: 未命名
+  moveOutlineUp: 喺呢一級上移
+  moveOutlineDown: 喺呢一級下移
+  outlineOrder: 調整大綱順序
+
 handwritingTools:
   palette: 畫盤
   title: 繪圖
@@ -272,7 +394,6 @@ stageTable:
     image: "[圖片]"
     svg: "[SVG]"
     media: "[媒體]"
-    url: "[連結]"
     latex: "[公式]"
     reference: "[引用區塊]"
   views:
@@ -421,6 +542,7 @@ stageTable:
     sideBackShort: 背面
     resetDefault: 恢復預設
     emptyDue: 目前沒有待複習的卡片
+    emptyMarked: 還沒有複習卡片。選取畫布上的節點，點「插入 → 重複標記」就能加入。
     emptyQueue: 目前分組暫無卡片
     viewAllCards: 檢視全部卡片
     emptyField: 未填寫
@@ -553,7 +675,6 @@ globalMenu:
     plainText: 純文字
     exportSuccess: 匯出成功
     attachments: 附件管理器
-    tags: 標籤管理器
   view:
     title: 視野
     resetViewAll: 根據全部內容重設視野
@@ -692,7 +813,6 @@ contextMenu:
   mtuEdgeArrowNone: 關閉箭頭顯示
   switchMTUEdgeRenderType: 切換渲染形態
   convertToDirectedEdge: 轉換為有向邊
-  editUrlNodeLink: 編輯URL節點的連結
   confirm: 確定
   cancel: 取消
 tabMenu:
@@ -962,11 +1082,6 @@ settings:
       開啟後，螢幕左上角將會顯示偵錯資訊。
 
       若您遇到bug截圖回饋時，建議開啟此選項。'
-  enableTagTextNodesBigDisplay:
-    title: 標籤文字節點巨大化顯示
-    description: '開啟後，標籤文字節點的顯示在攝影機縮小到廣袤的全域視野時，
-
-      標籤會巨大化顯示，以便更容易辨識整個檔案的佈局分佈'
   forceHideTextNodeBorder:
     title: 強制隱藏文字節點邊框
     description: |
@@ -1009,6 +1124,16 @@ settings:
     description: '當攝影機縮放比例大於此閾值時，不顯示縮略大標題
 
       攝影機縮放比例需要打開偵錯資訊才能顯示'
+  sectionTitleOpacityMode:
+    title: 群組框標題透明度模式
+    description: 套用至一般、收合及縮小時的大標題。若跟隨透明背景，文字也會透明。
+    options:
+      fixed: 固定透明度
+      fill: 跟隨群組框背景
+      window: 跟隨視窗背景
+  sectionTitleOpacity:
+    title: 群組框標題文字不透明度
+    description: 固定模式下，0 為透明，1 為不透明，預設為 0.5。
   sectionBigTitleOpacity:
     title: 框的縮略大標題透明度
     description: 控制半透明覆蓋大標題的透明度，取值範圍0-1
@@ -2542,17 +2667,13 @@ keyBinds:
   renameNode:
     title: 重新命名節點
     description: |
-      選取節點（文字節點、分組框、URL節點、LaTeX節點）後按下即可重新命名
+      選取文字節點、分組框或 LaTeX 節點後按下即可重新命名
       預設快速鍵為 F2，可在設定中修改
   editEntityDetails:
     title: 編輯選取實體的詳細資訊
     description: '按下後，選取的實體的詳細資訊會被開啟編輯
 
       只有選取的物件數量為1時才有效'
-  editUrlNodeLink:
-    title: 編輯URL節點的連結
-    description: |-
-      按下後，會彈出一個對話框來編輯選中的URL節點的連結地址。
   openColorPanel:
     title: 開啟顏色面板快速鍵
     description: 按下後，開啟顏色面板，可用於快速切換節點顏色
@@ -2844,9 +2965,6 @@ keyBinds:
   clickAppMenuSettingsButton:
     title: 打開設定頁面
     description: 按下此鍵可代替滑鼠點擊功能表列裡的設定介面按鈕
-  clickTagPanelButton:
-    title: 開啟/關閉標籤面板
-    description: 按下此鍵可代替滑鼠點擊頁面上的標籤面板展開關閉按鈕
   openOutlineWindow:
     title: 開啟大綱
     description: 開啟大綱面板，查看畫布中各關聯結構的圖論類型
@@ -2862,9 +2980,6 @@ keyBinds:
   paste:
     title: 粘贴
     description: 按下后，粘贴剪贴板内容
-  changeTagBySelected:
-    title: 添加或删除标签
-    description: 按下后，为所有选中的实体添加或移除标签
   pasteImageIntoNode:
     title: 貼上圖片到節點
     description: 將剪貼簿中的圖片直接貼進選取或右鍵命中的節點/群組框中

@@ -7,6 +7,7 @@ import { RectangleRenderEffect } from "@/core/service/feedbackService/effectEngi
 import { Settings } from "@/core/service/Settings";
 import { Association } from "@/core/stage/stageObject/abstract/Association";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
+import { constrainTableDrag, dropTableNodes, HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import { Edge } from "@/core/stage/stageObject/association/Edge";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
@@ -32,6 +33,7 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
   }
 
   private isMovingEntity = false;
+  private tableOrigins?: Map<Entity, Vector>;
   private mindMapDrag: MindMapDrag | null = null;
   private mindMapCandidate: { node: ConnectableEntity; selected: ConnectableEntity[]; startWorld: Vector } | null =
     null;
@@ -166,6 +168,7 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
     }
     this.mindMapDrag = null;
     this.mindMapCandidate = null;
+    this.tableOrigins = undefined;
     this.beforeMovePositions = null;
     this.hasMovedEntity = false;
     if (Settings.mouseLeftMode !== "selectAndMove") {
@@ -191,6 +194,10 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
     }
 
     const clickedStageObject = this.project.controllerUtils.getClickedStageObject(pressWorldLocation);
+    if (clickedStageObject instanceof HeaderTableNode) {
+      const cell = clickedStageObject.cellAt(pressWorldLocation);
+      if (!cell || cell.row || cell.column) return;
+    }
 
     // 检查点击的物体是否在锁定的 section 内
     if (clickedStageObject && clickedStageObject instanceof Entity) {
@@ -224,7 +231,7 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
 
     const pinnedDrag = Settings.persistentDragToConnectMindMap || Settings.persistentDragToConnectMindMapAligned;
     const selectingWithModifier = pinnedDrag && (event.shiftKey || (isMac ? event.metaKey : event.ctrlKey));
-    if (!Settings.viewerMode && !selectingWithModifier) {
+    if (!Settings.viewerMode && !selectingWithModifier && !(clickedStageObject instanceof HeaderTableNode)) {
       const node =
         clickedStageObject instanceof ConnectableEntity && !(clickedStageObject instanceof Section)
           ? clickedStageObject
@@ -391,6 +398,13 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
     }
 
     if (this.project.stageManager.isHaveEntitySelected()) {
+      if (!this.tableOrigins && this.project.stageManager.getHeaderTables?.().length) {
+        this.tableOrigins = new Map(
+          this.project.stageManager
+            .getSelectedEntities()
+            .map((entity) => [entity, entity.collisionBox.getRectangle().location.clone()]),
+        );
+      }
       if (!diffLocation.isZero()) this.hasMovedEntity = true;
       if (this.mindMapCandidate && !this.beforeMovePositions && !diffLocation.isZero()) {
         this.beforeMovePositions = new Map(
@@ -423,6 +437,8 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
         }
       }
 
+      if (this.tableOrigins)
+        constrainTableDrag(this.project, this.project.stageManager.getSelectedEntities(), this.tableOrigins);
       // 预瞄反馈
       if (Settings.enableDragAutoAlign) {
         this.project.autoAlign.preAlignAllSelected();
@@ -461,7 +477,8 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
         this.isMindMapKeyHeld(event, drag.mode) &&
         view.distance(this.mouseDownViewLocation) > 5
       ) {
-        drag.drop(this.project.renderer.transformView2World(view));
+        const world = this.project.renderer.transformView2World(view);
+        drag.drop(world);
       }
       this.isMovingEntity = false;
       this.hasMovedEntity = false;
@@ -494,6 +511,19 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
           this.project.autoAlign.alignAllSelectedToGrid();
         }
 
+        if (
+          this.tableOrigins &&
+          !Settings.persistentDragToConnectMindMap &&
+          !Settings.persistentDragToConnectMindMapAligned
+        ) {
+          constrainTableDrag(this.project, this.project.stageManager.getSelectedEntities(), this.tableOrigins);
+        } else
+          dropTableNodes(
+            this.project,
+            this.project.renderer.transformView2World(mouseUpViewLocation),
+            this.project.stageManager.getSelectedEntities(),
+            this.tableOrigins,
+          );
         this.project.historyManager.recordStep(); // 记录一次历史
       }
     }

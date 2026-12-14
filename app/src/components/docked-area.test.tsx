@@ -148,6 +148,13 @@ it("keeps the dragged workspace width at different window sizes and restores it 
   expect(workspace()!.className).not.toContain("outline-border");
   const pane = workspace()!.parentElement!;
   const handle = container.querySelector<HTMLElement>('[role="separator"]')!;
+  expect(handle.style.height).toBe("calc(100% - var(--pg-workspace-top))");
+  expect(pane.style.height).toBe(handle.style.height);
+  expect(handle.style.alignSelf).toBe("flex-end");
+  expect(pane.style.alignSelf).toBe("flex-end");
+  expect(workspace()!.querySelector("[data-pg-window-top-tabs]")).toBeNull();
+  const bar = () => container.querySelector<HTMLElement>('[data-pg-tab-group-id="main"] [data-pg-window-top-tabs]')!;
+  expect(bar().style.marginLeft).toContain("-260px");
   handle.setPointerCapture = vi.fn();
   expect(pane.style.flex).toBe("0 0 260px");
   const drag = (type: string, x: number) =>
@@ -159,6 +166,7 @@ it("keeps the dragged workspace width at different window sizes and restores it 
   });
   expect(pane.style.flex).toBe("0 0 340px");
   expect(localStorage.getItem("workspace:sidebar-width")).toBe("340");
+  expect(bar().style.marginLeft).toContain("-340px");
 
   groupRects.main = new DOMRect(340, 0, 360, 600);
   space = new DOMRect(120, 8, 460, 40);
@@ -167,6 +175,7 @@ it("keeps the dragged workspace width at different window sizes and restores it 
 
   await React.act(async () => store.set(tabGroupRootAtom, removeTabFromGroups(tree, "tree").root));
   expect(workspace()).toBeNull();
+  expect(bar().style.marginLeft).toBe("");
   expect(container.querySelector('[data-pg-tab-group-id="main"]')?.parentElement?.firstElementChild).toBe(
     container.querySelector('[data-pg-tab-group-id="main"]'),
   );

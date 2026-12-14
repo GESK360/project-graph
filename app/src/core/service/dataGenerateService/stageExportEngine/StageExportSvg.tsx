@@ -7,7 +7,9 @@ import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
+import { layoutText } from "@/core/stage/stageObject/entity/TextFormatting";
+import { HeaderTableNode, type TableAddress } from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { resolveFontFamily } from "@/utils/font";
 import { Path } from "@/utils/path";
 import { Color, colorInvert, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -49,13 +51,62 @@ export class StageExportSvg {
 
     // 根据 sizeAdjust 模式确定宽度限制
     // manual 模式下需要根据容器宽度自动换行
-    const limitWidth = node.sizeAdjust === "manual" ? node.rectangle.size.x - Renderer.NODE_PADDING * 2 : Infinity;
+    const limitWidth = node.sizeAdjust === "manual" ? node.rectangle.size.x - node.getPadding() * 2 : Infinity;
 
     // 获取节点的实际字体大小（考虑 fontScaleLevel）
     const fontSize = node.getFontSize();
 
     // 获取详细信息数据属性
     const detailsData = this.getEntityDetailsDataAttribute(node);
+    const label =
+      node.textRuns.length || node.hyperlink
+        ? layoutText(node, limitWidth).fragments.map(({ x, y, text, style }, i) => {
+            const fragment = (
+              <text
+                key={i}
+                x={node.rectangle.left + node.getPadding() + x}
+                y={node.rectangle.top + node.getPadding() + y + style.size / 2}
+                dominantBaseline="central"
+                fill={
+                  style.hyperlink
+                    ? "#267bf1"
+                    : colorInvert(
+                        node.color.a === 1 ? node.color : this.project.stageStyleManager.currentStyle.Background,
+                      ).toString()
+                }
+                xmlSpace="preserve"
+                fontSize={style.size}
+                fontFamily={resolveFontFamily(style.fontFamily, style.fontWeight)}
+                fontWeight={style.fontWeight || undefined}
+                fontStyle={style.italic ? "italic" : undefined}
+                textDecoration={
+                  [style.underline || style.hyperlink ? "underline" : "", style.strikethrough ? "line-through" : ""]
+                    .join(" ")
+                    .trim() || undefined
+                }
+              >
+                {text}
+              </text>
+            );
+            return TextNode.isWebLink(style.hyperlink) ? (
+              <a key={i} href={style.hyperlink}>
+                {fragment}
+              </a>
+            ) : (
+              fragment
+            );
+          })
+        : SvgUtils.multiLineTextFromLeftTopWithWrap(
+            node.text,
+            node.rectangle.leftTop.add(new Vector(0, fontSize / 4)),
+            fontSize,
+            node.color.a === 1
+              ? colorInvert(node.color)
+              : colorInvert(this.project.stageStyleManager.currentStyle.Background),
+            limitWidth,
+            1.5,
+            node,
+          );
 
     return (
       <g data-details={detailsData}>
@@ -63,23 +114,9 @@ export class StageExportSvg {
           node.rectangle,
           node.color,
           this.project.stageStyleManager.currentStyle.StageObjectBorder,
-          2,
+          node.borderStyle === "none" ? 0 : 2,
         )}
-
-        {SvgUtils.multiLineTextFromLeftTopWithWrap(
-          node.text,
-          node.rectangle.leftTop.add(
-            // 2025年1月23日 晚上，对这个地方进行了微调，但还没弄懂原理，只是看上去像是加了点偏移
-            // 着急发布节点多行文本的功能，所以先这样吧
-            new Vector(0, Renderer.NODE_PADDING + fontSize / 4),
-          ),
-          fontSize,
-          node.color.a === 1
-            ? colorInvert(node.color)
-            : colorInvert(this.project.stageStyleManager.currentStyle.Background),
-          limitWidth,
-          1.5,
-        )}
+        {label}
         {this.dumpEntityDetails(node)}
       </g>
     );
@@ -181,53 +218,6 @@ export class StageExportSvg {
     return detailsText;
   }
 
-  dumpUrlNode(node: UrlNode) {
-    if (node.isHiddenBySectionCollapse) {
-      return <></>;
-    }
-    const textColor =
-      node.color.a === 1
-        ? colorInvert(node.color)
-        : colorInvert(this.project.stageStyleManager.currentStyle.Background);
-    const displayUrl = node.url.length > 35 ? node.url.slice(0, 35) + "..." : node.url;
-
-    // 获取详细信息数据属性
-    const detailsData = this.getEntityDetailsDataAttribute(node);
-
-    return (
-      <g data-details={detailsData}>
-        {/* 节点主体矩形 */}
-        {SvgUtils.rectangle(
-          node.rectangle,
-          node.color,
-          this.project.stageStyleManager.currentStyle.StageObjectBorder,
-          2,
-        )}
-        {/* 标题 */}
-        {SvgUtils.textFromLeftTop(
-          node.title,
-          node.rectangle.leftTop.add(new Vector(0, Renderer.NODE_PADDING / 2)),
-          Renderer.FONT_SIZE,
-          textColor,
-        )}
-        {/* 分界线 */}
-        {SvgUtils.dashedLine(
-          node.rectangle.location.add(new Vector(0, UrlNode.titleHeight)),
-          node.rectangle.location.add(new Vector(node.rectangle.size.x, UrlNode.titleHeight)),
-          textColor,
-          1,
-        )}
-        {/* URL */}
-        {SvgUtils.textFromLeftTop(
-          displayUrl,
-          node.rectangle.location.add(new Vector(0, UrlNode.titleHeight + Renderer.NODE_PADDING / 2)),
-          Renderer.FONT_SIZE * 0.5,
-          textColor,
-        )}
-        {this.dumpEntityDetails(node)}
-      </g>
-    );
-  }
   /**
    *
    * @param node
@@ -330,8 +320,58 @@ export class StageExportSvg {
     return new Rectangle(new Vector(minX, minY), new Vector(maxX - minX, maxY - minY));
   }
 
+  private dumpTable(table: HeaderTableNode) {
+    if (table.isHiddenBySectionCollapse) return null;
+    const ink = this.project.stageStyleManager.currentStyle.StageObjectBorder.toString();
+    const header = (cell: TableAddress) => {
+      const bounds = table.bounds(cell);
+      return (
+        <g key={cell.row + "-" + cell.column}>
+          <rect x={bounds.left} y={bounds.top} width={bounds.width} height={bounds.height} fill={ink} opacity={0.12} />
+          <text
+            x={bounds.center.x}
+            y={bounds.center.y}
+            fontWeight="bold"
+            fontSize={24}
+            fill={ink}
+            textAnchor="middle"
+            dominantBaseline="central"
+          >
+            {table
+              .title(cell)
+              .split("\n")
+              .map((line, i, lines) => (
+                <tspan key={i} x={bounds.center.x} y={bounds.center.y + (i - (lines.length - 1) / 2) * 30}>
+                  {line}
+                </tspan>
+              ))}
+          </text>
+        </g>
+      );
+    };
+    return (
+      <g key={table.uuid}>
+        {table.borderStyle !== "none" && (
+          <g stroke={ink} strokeOpacity={0.4} strokeDasharray={table.borderStyle === "dashed" ? "6 4" : undefined}>
+            {Array.from(table.gridLines(), ([x1, y1, x2, y2], i) => (
+              <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} />
+            ))}
+          </g>
+        )}
+        {table.grid.columns.map((_, column) => header({ row: 0, column }))}
+        {table.grid.rows.map((_, row) => (row ? header({ row, column: 0 }) : null))}
+      </g>
+    );
+  }
+
   private dumpSelected(): React.ReactNode {
     const selectedEntities = this.project.stageManager.getSelectedEntities();
+    for (const table of selectedEntities.filter((n) => n instanceof HeaderTableNode)) {
+      for (const { uuid } of table.grid.members) {
+        const item = this.project.stageManager.get(uuid);
+        if (item instanceof Entity && !selectedEntities.includes(item)) selectedEntities.push(item);
+      }
+    }
     if (selectedEntities.length === 0) {
       return "";
     }
@@ -374,6 +414,7 @@ export class StageExportSvg {
               return this.dumpSectionBase(entity);
             }
           })}
+        {selectedEntities.filter((entity) => entity instanceof HeaderTableNode).map((table) => this.dumpTable(table))}
         {selectedEntities.map((entity) => {
           if (entity instanceof TextNode) {
             return this.dumpNode(entity);
@@ -383,8 +424,6 @@ export class StageExportSvg {
             return this.dumpSection(entity);
           } else if (entity instanceof ImageNode) {
             return this.dumpImageNode(entity, this.svgConfig);
-          } else if (entity instanceof UrlNode) {
-            return this.dumpUrlNode(entity);
           }
         })}
 
@@ -425,11 +464,11 @@ export class StageExportSvg {
         {this.project.sectionMethods
           .getSortedSectionsByZ(this.project.stageManager.getSections())
           .map((section) => this.dumpSectionBase(section))}
+        {this.project.stageManager.getHeaderTables().map((table) => this.dumpTable(table))}
         {this.project.stageManager.getTextNodes().map((node) => this.dumpNode(node))}
         {this.project.stageManager.getLineEdges().map((edge) => this.dumpEdge(edge))}
         {this.project.stageManager.getSections().map((section) => this.dumpSection(section))}
         {this.project.stageManager.getImageNodes().map((imageNode) => this.dumpImageNode(imageNode, this.svgConfig))}
-        {this.project.stageManager.getUrlNodes().map((urlNode) => this.dumpUrlNode(urlNode))}
       </svg>
     );
   }

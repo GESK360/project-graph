@@ -23,6 +23,9 @@ export abstract class Entity extends StageObject {
    * 例如涂鸦就不吸附对齐
    */
   public isAlignExcluded = false;
+  public get receivesCollisionPush(): boolean {
+    return true;
+  }
   /**
    * 将某个物体移动到某个位置
    * 注意：看的是最小外接矩形的左上角位置，不是中心位置
@@ -47,6 +50,15 @@ export abstract class Entity extends StageObject {
 
   @serializable
   public tableFields: TableFields = {};
+
+  @serializable
+  public outlineMarked = false;
+
+  @serializable
+  public spacedRepetitionMarked = false;
+
+  @serializable
+  public outlineOrder = 0;
 
   protected restoreEntityTableMetadata(raw?: {
     createdAt?: number;
@@ -139,7 +151,11 @@ export abstract class Entity extends StageObject {
    * 此函数在move函数中被调用，更新
    */
   protected updateOtherEntityLocationByMove() {
-    if (!Settings.isEnableEntityCollision || this.project.sectionMoveDepth > 0) {
+    if (
+      !Settings.isEnableEntityCollision ||
+      this.project.sectionMoveDepth > 0 ||
+      this.project.stageManager?.tableFor?.(this)
+    ) {
       return;
     }
     const candidates =
@@ -159,7 +175,11 @@ export abstract class Entity extends StageObject {
    * @param other 其他实体
    */
   protected collideWithOtherEntity(other: Entity) {
-    if (!Settings.isEnableEntityCollision) {
+    if (
+      !Settings.isEnableEntityCollision ||
+      !other.receivesCollisionPush ||
+      this.project?.stageManager?.tableFor?.(other)
+    ) {
       return;
     }
     const selfRectangle = this.collisionBox.getRectangle();

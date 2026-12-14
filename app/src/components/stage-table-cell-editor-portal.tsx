@@ -33,7 +33,6 @@ import {
   Film,
   Folder,
   Image as ImageIcon,
-  Link2,
   Plus,
   Search,
   Sigma,
@@ -89,8 +88,6 @@ export function RowKindIcon({ kind, className }: { kind: StageTableRowKind; clas
   switch (kind) {
     case "section":
       return <Boxes className={cls} />;
-    case "url":
-      return <Link2 className={cls} />;
     case "media":
       return <Film className={cls} />;
     case "latex":
@@ -120,8 +117,6 @@ export function getDisplayLabel(
       return t("untitledSection");
     case "image":
       return t("untitledImage");
-    case "url":
-      return t("untitledUrl");
     case "media":
       return t("untitledMedia");
     case "latex":

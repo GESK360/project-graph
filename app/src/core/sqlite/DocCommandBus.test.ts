@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Color, Vector } from "@graphif/data-structures";
-import { Rectangle } from "@graphif/shapes";
+import { Line, Rectangle } from "@graphif/shapes";
+import { Settings } from "@/core/service/Settings";
+import { MindMapDrag } from "@/core/service/controlService/controller/concrete/MindMapDrag";
+import { ControllerCuttingClass } from "@/core/service/controlService/controller/concrete/ControllerCutting";
 
 vi.mock("@/core/Project", () => ({
   Project: class Project {},
@@ -17,6 +20,8 @@ vi.mock("@/core/render/canvas2d/renderer", () => ({
 vi.mock("@/core/service/Settings", () => ({
   Settings: {
     historySize: 500,
+    mouseLeftMode: "selectAndMove",
+    mouseRightDragBackground: "cut",
     showDebug: false,
     isEnableEntityCollision: false,
     sectionInitBorderStyle: "solid",
@@ -34,13 +39,15 @@ vi.mock("@/utils/font", () => ({
   getTextSize: () => new Vector(80, 32),
 }));
 vi.mock("@/core/service/feedbackService/SoundService", () => ({
-  SoundService: { play: { entityJumpSoundFile: vi.fn() } },
+  SoundService: { play: { entityJumpSoundFile: vi.fn(), cuttingLineStart: vi.fn(), cuttingLineRelease: vi.fn() } },
 }));
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { warning: vi.fn(), error: vi.fn(), success: vi.fn(), info: vi.fn() }),
 }));
 
 import { StageTableService } from "@/core/service/dataManageService/stageTableService/StageTableService";
+import { ControllerLayerMovingClass } from "@/core/service/controlService/controller/concrete/ControllerEntityLayerMoving";
+import { EntityMoveManager } from "@/core/stage/stageManager/concreteMethods/StageEntityMoveManager";
 import { StageManager } from "@/core/stage/stageManager/StageManager";
 import { HistoryManager } from "@/core/stage/stageManager/StageHistoryManager";
 import { GraphMethods } from "@/core/stage/stageManager/basicMethods/GraphMethods";
@@ -52,10 +59,22 @@ import { SectionInOutManager } from "@/core/stage/stageManager/concreteMethods/S
 import { SectionPackManager } from "@/core/stage/stageManager/concreteMethods/StageSectionPackManager";
 import { StageSyncAssociationManager } from "@/core/stage/stageManager/concreteMethods/StageSyncAssociationManager";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
+import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { createDefaultTableData } from "@/types/table";
 import { DocCommandBus } from "./DocCommandBus";
+import { insertHeaderGrid, extendHeaderGrid } from "@/core/stage/stageManager/concreteMethods/HeaderGrid";
+import {
+  HeaderTableNode,
+  insertHeaderTable,
+  dropTableBranch,
+  dropTableNodes,
+  constrainTableDrag,
+  projectIntoTable,
+} from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { formatText } from "@/core/stage/stageObject/entity/TextFormatting";
+import { TableInteraction, tableButtons } from "@/core/service/controlService/controller/TableInteraction";
 
 function createM2Harness() {
   const services = new Map<string, unknown>();
@@ -108,6 +127,547 @@ function createM2Harness() {
 }
 
 describe("DocCommandBus & M2 row-level undo/redo performance and semantic updatedAt rules", () => {
+  it("keeps identity, selection, edges and children through type changes and undo", async () => {
+    const project = createM2Harness();
+    const stage = project.stageManager;
+    const node = new TextNode(project, { text: "Topic", outlineMarked: true, borderStyle: "dashed" });
+    const target = new TextNode(project, { text: "End" });
+    stage.add(node);
+    stage.add(target);
+    const edge = new LineEdge(project, { associationList: [node, target] });
+    stage.add(edge);
+    node.isSelected = true;
+    project.historyManager.recordStep();
+    const convert = (kind: string) => {
+      project.sectionPackManager.convertNodes([stage.get(node.uuid)], kind, kind);
+      const current = stage.get(node.uuid);
+      expect(current.isSelected).toBe(true);
+      expect(current.outlineMarked).toBe(true);
+      expect(current.borderStyle).toBe("dashed");
+      expect(stage.get(edge.uuid).source).toBe(current);
+      return current;
+    };
+    const section = convert("sectionNode");
+    expect(section).toBeInstanceOf(Section);
+    const child = new TextNode(project, { text: "Child" });
+    stage.add(child);
+    project.sectionInOutManager.goInSection([child], section);
+    project.historyManager.recordStep();
+    const table = convert("headerGrid");
+    expect(table).toBeInstanceOf(HeaderTableNode);
+    expect(table.grid.title).toBe("Topic");
+    expect(table.grid.members).toEqual([{ uuid: child.uuid, row: 1, column: 1 }]);
+    expect(child.parentSection).toBeNull();
+    expect(convert("sectionNode").children.map((n: TextNode) => n.uuid)).toEqual([child.uuid]);
+    expect(convert("normalNode").text).toBe("Topic");
+    expect(stage.get(child.uuid)).toBe(child);
+    expect(child.parentSection).toBeNull();
+    await project.docCommandBus.undo();
+    expect(stage.get(node.uuid)).toBeInstanceOf(Section);
+    expect(stage.get(child.uuid).parentSection).toBe(stage.get(node.uuid));
+    await project.docCommandBus.undo();
+    expect(stage.get(node.uuid)).toBeInstanceOf(HeaderTableNode);
+    expect(stage.get(edge.uuid).source).toBe(stage.get(node.uuid));
+    expect(stage.get(node.uuid).grid.members).toHaveLength(1);
+  });
+  it("targets a single subcell, preserving offsets on resize, insertion, merge and undo", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    project.renderer.transformView2World = (v: Vector) => v;
+    const table = insertHeaderTable(project);
+    const control = new TableInteraction(project);
+    const cell = { row: 1, column: 1 };
+    const original = table.bounds(cell);
+    const adjacent = table.bounds({ row: 2, column: 1 });
+    const target = control.contextAt(original.center);
+    expect(target?.cell).toEqual(cell);
+    expect(table.activeCell).toEqual(cell);
+    table.splitCell(cell, 2, 2);
+    expect(table.bounds({ row: 2, column: 1 })).toEqual(adjacent);
+    expect(table.bounds(cell).size).toEqual(original.size.multiply(0.5));
+    const corner = { ...cell, part: 3 };
+    const child = new TextNode(project, { text: "Child" });
+    project.stageManager.add(child);
+    projectIntoTable(project, table.bounds(corner).center, [child]);
+    expect(table.membersAt(cell)).toHaveLength(0);
+    expect(table.membersAt(corner)[0]).toBe(child);
+    const local = child.rectangle.location.subtract(table.bounds(corner).location);
+    table.resize("column", 1, 470);
+    table.resize("row", 1, 270);
+    expect(child.rectangle.location.subtract(table.bounds(corner).location)).toEqual(local);
+    expect(control.contextAt(child.rectangle.center)?.onMember).toBe(true);
+    table.extend("row", 1);
+    const moved = { ...corner, row: 2 };
+    expect(table.cellAt(child.rectangle.center)).toEqual(moved);
+    expect(table.membersAt(moved)[0]).toBe(child);
+    table.splitCell(moved, 1, 1);
+    expect(table.cellAt(child.rectangle.center)).toEqual({ row: 2, column: 1 });
+    await project.docCommandBus.undo();
+    expect(table.cellAt(child.rectangle.center)).toEqual(moved);
+    await project.docCommandBus.undo();
+    expect(table.cellAt(child.rectangle.center)).toEqual(corner);
+    table.selectHeaders("row", { selected: new Set([1, 3]), anchor: 1 });
+    control.contextAt(table.bounds({ row: 3, column: 0 }).center);
+    expect(table.selectedHeaders).toHaveLength(2);
+    control.contextAt(table.bounds({ row: 0, column: 1 }).center);
+    expect(table.selectedHeaders).toEqual([{ row: 0, column: 1 }]);
+  });
+  it("measures all lines of corner, row and column titles, including after manual resizing", () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    for (const cell of [
+      { row: 0, column: 0 },
+      { row: 0, column: 2 },
+      { row: 1, column: 0 },
+    ]) {
+      table.setTitle(cell, "A\nB\nC\nD\nE");
+      table.resize("row", cell.row, 42);
+      expect(table.bounds(cell).height).toBeGreaterThanOrEqual(150);
+      expect(table.title(cell).split("\n")).toHaveLength(5);
+    }
+  });
+  it("keeps plus buttons in world coordinates and only moves the row when dragging its label", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 2 };
+    project.renderer.transformWorld2View = (p: Vector) => p.multiply(2);
+    project.renderer.transformView2World = (p: Vector) => p.divide(2);
+    const table = insertHeaderTable(project);
+    const control = new TableInteraction(project);
+    const plus = tableButtons(project, table).column;
+    expect(plus).toEqual(table.rectangle.rightTop.add(new Vector(16, 13)).multiply(2));
+    expect(control.cursor(plus.add(new Vector(16, 0)))).toBe("pointer");
+    table.setTitle({ row: 1, column: 0 }, "任务");
+    const pos = (row: number) => table.bounds({ row, column: 0 }).center.multiply(2);
+    const node = new TextNode(project, { text: "A" });
+    project.stageManager.add(node);
+    projectIntoTable(project, table.bounds({ row: 1, column: 1 }).center, [node]);
+    const start = node.rectangle.location;
+    const origin = table.origin.clone();
+    expect(control.down(pos(1))).toBe(true);
+    expect(table.isSelected).toBe(false);
+    expect(table.selectedAxis).toBe("row");
+    control.move(pos(3));
+    control.up(pos(3));
+    expect(table.origin).toEqual(origin);
+    expect(table.grid.rows[3].title).toBe("任务");
+    expect(table.grid.members[0].row).toBe(3);
+    expect(node.rectangle.location).toEqual(start.add(new Vector(0, 260)));
+    project.stageManager.deleteSelectedStageObjects();
+    expect(table.grid.rows).toHaveLength(3);
+    expect(project.stageManager.get(node.uuid)).toBeUndefined();
+    await project.docCommandBus.undo();
+    expect(table.grid.rows).toHaveLength(4);
+    expect(table.grid.members[0]).toMatchObject({ row: 3, uuid: node.uuid });
+    expect(project.stageManager.get(node.uuid)).toBeInstanceOf(TextNode);
+  });
+
+  it("inserts multiple rows or columns at a gap, retaining order, sizes, membership and undo", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    project.renderer.transformWorld2View = project.renderer.transformView2World = (v: Vector) => v;
+    project.curveRenderer = { renderSolidLine: vi.fn() };
+    project.shapeRenderer = { renderCircle: vi.fn() };
+    const table = insertHeaderTable(project);
+    table.extend("row");
+    table.extend("column");
+    table.extend("column");
+    for (let index = 1; index <= 4; index++) {
+      table.setTitle({ row: index, column: 0 }, "R" + index);
+      table.setTitle({ row: 0, column: index }, "C" + index);
+    }
+    table.resize("row", 3, 200);
+    table.resize("column", 2, 320);
+    const occupant = new TextNode(project, { text: "R3 C2" });
+    project.stageManager.add(occupant);
+    projectIntoTable(project, table.bounds({ row: 3, column: 2 }).center, [occupant]);
+    const control = new TableInteraction(project);
+    const row = (i: number) => table.bounds({ row: i, column: 0 }).center;
+    const col = (i: number) => table.bounds({ row: 0, column: i }).center;
+    const pick = (point: Vector, modifiers: MouseEventInit = {}) => {
+      expect(control.down(point, modifiers)).toBe(true);
+      control.up(point);
+    };
+    const rows = () => table.grid.rows.slice(1).map((r) => r.title);
+    const columns = () => table.grid.columns.slice(1).map((c) => c.title);
+    pick(row(3));
+    pick(row(1), { ctrlKey: true });
+    expect(table.selectedHeaders).toHaveLength(2);
+    const after4 = row(4).add(new Vector(0, 30));
+    control.down(row(3));
+    control.move(after4);
+    control.renderGuide();
+    expect(project.curveRenderer.renderSolidLine).toHaveBeenLastCalledWith(
+      table.rectangle.leftBottom,
+      table.rectangle.rightBottom,
+      Color.Green,
+      2,
+    );
+    control.up(after4);
+    expect(rows()).toEqual(["R2", "R4", "R1", "R3"]);
+    expect(table.grid.rows[4].size).toBe(200);
+    expect(table.grid.members[0]).toMatchObject({ row: 4, column: 2 });
+    expect(table.selectedHeaders).toEqual([
+      { row: 3, column: 0 },
+      { row: 4, column: 0 },
+    ]);
+    pick(col(2), { ctrlKey: true });
+    expect(table.selectedHeaders).toEqual([{ row: 0, column: 2 }]);
+    pick(col(3), { shiftKey: true });
+    const before1 = col(1).subtract(new Vector(20, 0));
+    control.down(col(2));
+    control.move(before1);
+    control.renderGuide();
+    expect(project.curveRenderer.renderSolidLine).toHaveBeenLastCalledWith(
+      new Vector(table.xs[1], table.rectangle.top),
+      new Vector(table.xs[1], table.rectangle.bottom),
+      Color.Green,
+      2,
+    );
+    control.up(before1);
+    expect(columns()).toEqual(["C2", "C3", "C1", "C4"]);
+    expect(table.grid.columns[1].size).toBe(320);
+    expect(table.grid.members[0]).toMatchObject({ row: 4, column: 1 });
+    expect(table.bounds({ row: 4, column: 1 }).isPointIn(occupant.rectangle.center)).toBe(true);
+    project.stageManager.deleteSelectedStageObjects();
+    expect(columns()).toEqual(["C1", "C4"]);
+    await project.docCommandBus.undo();
+    expect(columns()).toEqual(["C2", "C3", "C1", "C4"]);
+    await project.docCommandBus.undo();
+    expect(columns()).toEqual(["C1", "C2", "C3", "C4"]);
+    expect(table.grid.members[0]).toMatchObject({ row: 4, column: 2 });
+    await project.docCommandBus.undo();
+    expect(rows()).toEqual(["R1", "R2", "R3", "R4"]);
+    expect(table.grid.members[0]).toMatchObject({ row: 3, column: 2 });
+  });
+
+  it("cuts only the crossed headers, closes gaps with the original widths and leaves the body border harmless", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    table.resize("column", 1, 340);
+    const node = new TextNode(project, { text: "保留" });
+    project.stageManager.add(node);
+    projectIntoTable(project, table.bounds({ row: 2, column: 2 }).center, [node]);
+    const before = node.rectangle.location;
+    const header = table.bounds({ row: 0, column: 1 }).center;
+    const cut = table.cutHeaders(new Line(header.subtract(new Vector(0, 80)), header.add(new Vector(0, 45))));
+    expect(cut).toEqual([{ row: 0, column: 1 }]);
+    project.controller = { setCursorName: vi.fn(), penStrokeControl: { isAdjusting: false } };
+    project.renderer.transformView2World = (pt: Vector) => pt;
+    project.stageStyleManager.currentStyle.effects = { warningShadow: Color.Green };
+    const cutter = new ControllerCuttingClass(project);
+    const slash = (from: Vector, to: Vector) => {
+      cutter.mousedown(new MouseEvent("mousedown", { button: 2, clientX: from.x, clientY: from.y }));
+      cutter.mouseup(new MouseEvent("mouseup", { button: 2, clientX: to.x, clientY: to.y }));
+    };
+    slash(header.subtract(new Vector(0, 80)), header.add(new Vector(0, 45)));
+    expect(table.grid.columns).toHaveLength(2);
+    expect(node.rectangle.location).toEqual(before.subtract(new Vector(340, 0)));
+    expect(table.grid.members[0].column).toBe(1);
+    const p = table.rectangle.rightBottom;
+    expect(table.cutHeaders(new Line(p.subtract(Vector.same(20)), p.add(Vector.same(20))))).toEqual([]);
+    const corner = table.bounds({ row: 0, column: 0 }).center;
+    expect(table.cutHeaders(new Line(corner.subtract(new Vector(150, 0)), corner.add(new Vector(300, 0))))).toEqual([
+      { row: 0, column: 0 },
+    ]);
+    slash(corner.subtract(new Vector(150, 0)), corner.add(new Vector(300, 0)));
+    cutter.dispose();
+    expect(project.stage).toHaveLength(0);
+    await project.docCommandBus.undo();
+    expect(project.stageManager.get(table.uuid).grid.members).toEqual([{ row: 2, column: 1, uuid: node.uuid }]);
+    expect(project.stageManager.get(node.uuid)).toBeInstanceOf(TextNode);
+  });
+
+  it("blocks ordinary entry, allows Alt projection, separates colliding members and grows and shrinks during edit", () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    const point = table.bounds({ row: 1, column: 1 }).center;
+    const a = new TextNode(project, { text: "卡片" });
+    const b = new TextNode(project, { text: "另一张" });
+    project.stageManager.add(a);
+    project.stageManager.add(b);
+    a.moveTo(point);
+    constrainTableDrag(project, [a], new Map([[a, new Vector(-900, 0)]]));
+    expect(a.rectangle.right).toBeLessThan(table.rectangle.left);
+    expect(table.grid.members).toHaveLength(0);
+    projectIntoTable(project, point, [a]);
+    projectIntoTable(project, point, [b]);
+    expect(table.grid.members).toHaveLength(2);
+    expect(a.rectangle.isCollideWith(b.rectangle)).toBe(false);
+    const width = table.grid.columns[1].size;
+    b.rectangle.size = new Vector(500, 52);
+    table.settle(b, "edit");
+    expect(table.grid.columns[1].size).toBeGreaterThan(500);
+    b.rectangle.size = new Vector(60, 52);
+    table.settle(b, "edit");
+    expect(table.grid.columns[1].size).toBeLessThanOrEqual(width);
+  });
+
+  it("fits the entire cell after a branch expands past its top and left edges, preserving sibling positions", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    const cell = { row: 2, column: 1 };
+    const adjacent = { row: 3, column: 2 };
+    const [root, first, second, third, neighbour] = ["root", "first", "second", "third", "other"].map((text) => {
+      const node = new TextNode(project, { text });
+      project.stageManager.add(node);
+      return node;
+    });
+    const original = table.bounds(cell);
+    projectIntoTable(project, original.center, [root]);
+    projectIntoTable(project, table.bounds(adjacent).center, [neighbour]);
+    const neighbourOffset = neighbour.rectangle.location.subtract(table.bounds(adjacent).location);
+    table.inheritCell(root, first);
+    table.inheritCell(first, second);
+    const positions = [new Vector(-42, 42), new Vector(200, -50), new Vector(200, 42), new Vector(200, 134)];
+    const branch = [root, first, second, third];
+    branch.forEach((item, i) => item.moveTo(original.location.add(positions[i])));
+    dropTableBranch(project, original.center, [third]);
+    const assertFits = () => {
+      const current = table.bounds(cell);
+      for (const [i, item] of branch.entries()) {
+        const box = item.rectangle;
+        expect(box.left).toBeGreaterThanOrEqual(current.left + 10);
+        expect(box.top).toBeGreaterThanOrEqual(current.top + 10);
+        expect(box.bottom).toBeLessThanOrEqual(current.bottom - 10);
+        expect(box.right).toBeLessThanOrEqual(current.right - 10);
+        expect(box.location.subtract(root.rectangle.location)).toEqual(positions[i].subtract(positions[0]));
+      }
+      expect(neighbour.rectangle.location.subtract(table.bounds(adjacent).location)).toEqual(neighbourOffset);
+    };
+    assertFits();
+    const after = root.rectangle.location.clone();
+    project.historyManager.recordStep();
+    table.fitContents();
+    expect(root.rectangle.location).toEqual(after);
+    await project.docCommandBus.undo();
+    expect(table.grid.members).toHaveLength(2);
+    await project.docCommandBus.redo();
+    expect(table.grid.members).toHaveLength(5);
+    assertFits();
+    for (const node of branch) node.move(new Vector(-60, -90));
+    table.settle(second, "edit");
+    assertFits();
+  });
+
+  it("continues mind map dragging into, within, and out of a table", () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    project.entityMoveManager = new EntityMoveManager(project);
+    const table = insertHeaderTable(project);
+    const node = new TextNode(project, { text: "思维导图" });
+    node.moveTo(new Vector(-700, 0));
+    project.stageManager.add(node);
+    Settings.persistentDragToConnectMindMap = true;
+    try {
+      const drag = (dest: Vector) => new MindMapDrag(project, node, node.rectangle.center).drop(dest);
+      drag(table.bounds({ row: 1, column: 1 }).center);
+      expect(table.grid.members).toEqual([{ row: 1, column: 1, uuid: node.uuid }]);
+      drag(table.bounds({ row: 2, column: 2 }).center);
+      expect(table.grid.members).toEqual([{ row: 2, column: 2, uuid: node.uuid }]);
+      drag(new Vector(1100, 1100));
+      expect(table.grid.members).toEqual([]);
+      expect(node.rectangle.center).toEqual(new Vector(1100, 1100));
+    } finally {
+      Settings.persistentDragToConnectMindMap = false;
+    }
+  });
+
+  it("edits only headers, resizes columns by dragging and appends an empty row using the plus button", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    project.renderer.transformWorld2View = project.renderer.transformView2World = (v: Vector) => v;
+    project.canvas = { viewToClient: (v: Vector) => v, viewToClientScale: () => new Vector(1, 1) };
+    project.inputElement = { textarea: vi.fn().mockResolvedValue("任务\n安排") };
+    const table = insertHeaderTable(project);
+    const control = new TableInteraction(project);
+    const add = tableButtons(project, table).row;
+    const rows = table.grid.rows.length;
+    expect(control.down(add)).toBe(true);
+    expect(control.up(add)).toBe(true);
+    expect(table.grid.rows).toHaveLength(rows + 1);
+    const divider = new Vector(table.xs[2], table.origin.y + 15);
+    const width = table.grid.columns[1].size;
+    expect(control.cursor(divider)).toBe("col-resize");
+    expect(control.down(divider)).toBe(true);
+    const end = divider.add(new Vector(52, 0));
+    control.move(end);
+    control.up(end);
+    expect(table.grid.columns[1].size).toBe(width + 52);
+    const header = { row: 1, column: 0 };
+    expect(control.down(table.bounds(header).center)).toBe(true);
+    expect(control.up(table.bounds(header).center)).toBe("title");
+    expect(control.doubleClick(table.bounds(header).center)).toBe(true);
+    await Promise.resolve();
+    expect(table.title(header)).toBe("任务\n安排");
+    expect(control.doubleClick(table.bounds({ row: 1, column: 1 }).center)).toBe(false);
+    expect(project.inputElement.textarea).toHaveBeenCalledTimes(1);
+    expect(table.grid.members).toEqual([]);
+  });
+
+  it("stores one independent header table with empty cells, moves dropped nodes and restores history", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    expect(project.stage).toHaveLength(1);
+    expect(table).toBeInstanceOf(HeaderTableNode);
+    expect(table).not.toBeInstanceOf(Section);
+    expect(table.grid.members).toEqual([]);
+    const header = { row: 0, column: 1 },
+      body = { row: 1, column: 1 };
+    table.setTitle(header, "主题");
+    expect(project.stageManager.findEntityByLocation(table.bounds(header).center)).toBe(table);
+    expect(project.stageManager.findEntityByLocation(table.bounds(body).center)).toBeNull();
+    table.extend("row");
+    expect(table.grid.rows).toHaveLength(5);
+    await project.docCommandBus.undo();
+    expect(table.grid.rows).toHaveLength(4);
+    table.extend("column");
+    expect(table.grid.columns).toHaveLength(4);
+    const node = new TextNode(project, { text: "卡片" });
+    project.stageManager.add(node);
+    project.historyManager.recordStep();
+    dropTableNodes(project, table.bounds(header).center, [node]);
+    expect(table.grid.members).toHaveLength(0);
+    dropTableNodes(project, table.bounds(body).center, [node]);
+    project.historyManager.recordStep();
+    expect(table.grid.members).toEqual([{ uuid: node.uuid, ...body }]);
+    const pt = node.rectangle.location.clone();
+    table.move(new Vector(50, 20));
+    expect(node.rectangle.location).toEqual(pt.add(new Vector(50, 20)));
+    table.resize("column", 0, 210);
+    expect(node.rectangle.location).toEqual(pt.add(new Vector(100, 20)));
+    project.historyManager.recordStep();
+    node.moveTo(new Vector(1500, 500));
+    dropTableNodes(project, node.rectangle.center, [node]);
+    project.historyManager.recordStep();
+    expect(table.grid.members).toHaveLength(0);
+    expect(project.stage).toHaveLength(2);
+    await project.docCommandBus.undo();
+    expect(table.grid.members).toEqual([{ uuid: node.uuid, ...body }]);
+    expect(table.title(header)).toBe("主题");
+    await project.docCommandBus.redo();
+    expect(table.grid.members).toHaveLength(0);
+  });
+
+  it("replays local text styles without changing the base style", async () => {
+    const project = createM2Harness();
+    const node = new TextNode(project, { text: "甲乙丙" });
+    project.stageManager.add(node);
+    project.historyManager.recordStep();
+    formatText(node, { underline: true, size: 40 }, { from: 1, to: 2 });
+    project.docCommandBus.markStyleDirty(node);
+    project.historyManager.recordStep();
+    await project.docCommandBus.undo();
+    expect(node.textRuns).toEqual([]);
+    await project.docCommandBus.redo();
+    expect(node.textRuns).toEqual([{ from: 1, to: 2, style: { underline: true, size: 40 } }]);
+    expect(node.underline).toBe(false);
+  });
+  it("projects text through a real grid cell, keeping the original node and undoing the refill atomically", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    project.renderer.transformView2World = (pt: Vector) => pt;
+    project.entityMoveManager = new EntityMoveManager(project);
+    project.controller = { pressingKeySet: new Set(["alt"]) };
+    const controller = new ControllerLayerMovingClass(project);
+    const click = (point: Vector) =>
+      controller.mouseup(
+        new MouseEvent("mouseup", {
+          altKey: true,
+          clientX: point.x,
+          clientY: point.y,
+        }),
+      );
+    const grid = insertHeaderGrid(project);
+    const cell = grid.children[4] as Section;
+    const placeholder = cell.children[0] as TextNode;
+    const incoming = new TextNode(project, {
+      text: "复习题",
+      outlineMarked: true,
+      spacedRepetitionMarked: true,
+      hyperlink: "https://example.org",
+      collisionBox: new CollisionBox([new Rectangle(new Vector(810, 20), new Vector(115, 55))]),
+    });
+    project.stageManager.add(incoming);
+    project.stageManager.clearSelectAll();
+    incoming.isSelected = true;
+    project.historyManager.recordStep();
+    click(placeholder.rectangle.center);
+    expect(cell.children.map((child) => child.uuid)).toEqual([incoming.uuid]);
+    expect(incoming.parentSection).toBe(cell);
+    expect(incoming.rectangle.center).toEqual(cell.rectangle.center);
+    expect(project.stageManager.get(placeholder.uuid)).toBeUndefined();
+    click(new Vector(900, 500));
+    expect(incoming.parentSection).toBeNull();
+    expect(cell.children).toHaveLength(1);
+    expect(cell.children[0]).toMatchObject({ gridPlaceholder: true });
+    expect(incoming).toMatchObject({
+      outlineMarked: true,
+      spacedRepetitionMarked: true,
+      hyperlink: "https://example.org",
+    });
+    await project.docCommandBus.undo();
+    expect(cell.children.map((child) => child.uuid)).toEqual([incoming.uuid]);
+    await project.docCommandBus.undo();
+    expect(cell.children.map((child) => child.uuid)).toEqual([placeholder.uuid]);
+    expect(incoming.parentSection).toBeNull();
+  });
+
+  it("keeps styled blank nodes and treats a projected blank as a regular node", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero() };
+    const grid = insertHeaderGrid(project);
+    const source = grid.children[4] as Section;
+    const target = grid.children[5] as Section;
+    const projected = source.children[0] as TextNode;
+    const styled = target.children[0] as TextNode;
+    styled.italic = true;
+    project.docCommandBus.markStyleDirty(styled);
+    project.historyManager.recordStep();
+    project.sectionInOutManager.goInSection([projected], target);
+    project.historyManager.recordStep();
+    expect(projected.gridPlaceholder).toBe(false);
+    expect(target.children.map((node) => node.uuid)).toEqual([styled.uuid, projected.uuid]);
+    expect(source.children[0].uuid).not.toEqual(projected.uuid);
+    await project.docCommandBus.undo();
+    expect(source.children[0]).toMatchObject({ uuid: projected.uuid, gridPlaceholder: true });
+    expect(target.children).toHaveLength(1);
+    expect(styled.italic).toBe(true);
+  });
+
+  it("undoes and redoes grid growth and an Alt projection without duplicating the replacement", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero() };
+    const root = insertHeaderGrid(project);
+    const cell = root.children[4] as Section;
+    const original = cell.children[0] as TextNode;
+    original.rename("保留这张卡片");
+    project.historyManager.recordStep();
+    extendHeaderGrid(project, root, "column");
+    expect(root.children).toHaveLength(16);
+    await project.docCommandBus.undo();
+    expect(root.children).toHaveLength(12);
+    expect(root.headerGrid?.columns).toBe(3);
+    await project.docCommandBus.redo();
+    expect(root.children).toHaveLength(16);
+    project.sectionInOutManager.goOutSection([original], cell);
+    original.moveTo(new Vector(950, 920));
+    project.historyManager.recordStep();
+    const replacement = cell.children[0].uuid;
+    expect(replacement).not.toBe(original.uuid);
+    await project.docCommandBus.undo();
+    expect(cell.children.map((child) => child.uuid)).toEqual([original.uuid]);
+    expect(project.stageManager.get(replacement)).toBeUndefined();
+    await project.docCommandBus.redo();
+    expect(cell.children.map((child) => child.uuid)).toEqual([replacement]);
+    expect(original.parentSection).toBeNull();
+    expect(original.text).toBe("保留这张卡片");
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
   });

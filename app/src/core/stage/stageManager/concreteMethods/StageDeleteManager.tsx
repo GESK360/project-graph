@@ -10,10 +10,10 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { Color, ProgressNumber } from "@graphif/data-structures";
 import { ConnectableEntity } from "../../stageObject/abstract/ConnectableEntity";
 import { ExtensionEntity } from "../../stageObject/entity/ExtensionEntity";
@@ -39,8 +39,11 @@ export class DeleteManager {
     this.registerHandler(ConnectPoint, this.deleteConnectPoint.bind(this));
     this.registerHandler(ImageNode, this.deleteImageNode.bind(this));
     this.registerHandler(MediaNode, this.deleteMediaNode.bind(this));
-    this.registerHandler(UrlNode, this.deleteUrlNode.bind(this));
     this.registerHandler(PenStroke, this.deletePenStroke.bind(this));
+    this.registerHandler(HeaderTableNode, (table) => {
+      if (table.parentSection) this.project.sectionInOutManager.entityDropParent(table);
+      this.project.stageManager.delete(table);
+    });
     this.registerHandler(SvgNode, this.deleteSvgNode.bind(this));
     this.registerHandler(LatexNode, this.deleteLatexNode.bind(this));
     this.registerHandler(ReferenceBlockNode, this.deleteReferenceBlockNode.bind(this));
@@ -144,13 +147,6 @@ export class DeleteManager {
       );
       this.deleteEntityAfterClearAssociation(entity);
       void entity.dispose();
-    }
-  }
-  private deleteUrlNode(entity: UrlNode) {
-    if (this.project.stageManager.getUrlNodes().includes(entity)) {
-      this.project.stageManager.delete(entity);
-      // 删除所有相关的边
-      this.deleteEntityAfterClearAssociation(entity);
     }
   }
 

@@ -37,6 +37,10 @@ function openOneEntity(node: Entity, project: Project) {
  * @param node
  */
 function openOneTextNode(node: TextNode, project: Project) {
+  if (node.hyperlink && TextNode.isWebLink(node.hyperlink)) {
+    void open(node.hyperlink);
+    return;
+  }
   let targetUrl = node.text;
   targetUrl = splitDoubleQuote(targetUrl);
   if (node.details.length > 0) {

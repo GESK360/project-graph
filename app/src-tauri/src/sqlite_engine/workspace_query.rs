@@ -58,6 +58,8 @@ fn default_page_limit() -> usize {
 pub struct WorkspaceTableFilterBucketsQuery {
     #[serde(default)]
     pub scope: WorkspaceScope,
+    #[serde(default)]
+    pub marked_only: bool,
     pub column_id: String,
     pub search: Option<String>,
     #[serde(default = "default_buckets_limit")]
@@ -1046,7 +1048,9 @@ fn build_ws_where_clause(
     ];
 
     for flt in filters {
-        if let Some(sql) = build_ws_column_filter_sql(flt, col_map, params) {
+        if flt.column_id == "role:sr:marked" {
+            clauses.push("e.sr_marked = 1".to_string());
+        } else if let Some(sql) = build_ws_column_filter_sql(flt, col_map, params) {
             clauses.push(sql);
         }
     }
@@ -1441,17 +1445,24 @@ pub fn query_workspace_table_page(
     let col_map = load_ws_column_meta_map(conn)?;
     let today_key = resolve_today_key(conn, query.today_key.as_deref());
 
+    let marker_clause = if query.filters.iter().any(|f| f.column_id == "role:sr:marked") {
+        " AND e.sr_marked = 1"
+    } else {
+        ""
+    };
     let unfiltered_total_count: usize = if query.scope.kind == "all" {
-        conn.query_row("SELECT COUNT(*) FROM entities WHERE is_row = 1", [], |r| {
-            r.get::<_, i64>(0)
-        })
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM entities e WHERE e.is_row = 1{marker_clause}"),
+            [],
+            |r| r.get::<_, i64>(0),
+        )
         .map_err(|e| format!("查询跨文件总行数失败: {e}"))? as usize
     } else {
         let mut unflt_params = SqlParams::new();
         let scope_sql = build_scope_sql(&query.scope, &mut unflt_params);
         conn.query_row(
             &format!(
-                "SELECT COUNT(*) FROM entities e JOIN docs d ON d.doc_id = e.doc_id WHERE e.is_row = 1 AND {scope_sql}"
+                "SELECT COUNT(*) FROM entities e JOIN docs d ON d.doc_id = e.doc_id WHERE e.is_row = 1 AND {scope_sql}{marker_clause}"
             ),
             params_from_iter(unflt_params.values.iter()),
             |r| r.get::<_, i64>(0),
@@ -1584,8 +1595,16 @@ pub fn query_workspace_filter_buckets(
         });
     }
 
+    let bucket_scope = |params: &mut SqlParams| {
+        let scope = build_scope_sql(&query.scope, params);
+        if query.marked_only {
+            format!("({scope}) AND e.sr_marked = 1")
+        } else {
+            scope
+        }
+    };
     let mut scope_params = SqlParams::new();
-    let scope_sql = build_scope_sql(&query.scope, &mut scope_params);
+    let scope_sql = bucket_scope(&mut scope_params);
     let total_rows: usize = conn
         .query_row(
             &format!(
@@ -1602,7 +1621,7 @@ pub fn query_workspace_filter_buckets(
     match query.column_id.as_str() {
         "name" => {
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT TRIM(e.text) AS k, COUNT(*) FROM entities e JOIN docs d ON d.doc_id = e.doc_id
@@ -1629,7 +1648,7 @@ pub fn query_workspace_filter_buckets(
         }
         "sourceFile" => {
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT d.doc_id, d.title, d.rel_path, COUNT(*)
@@ -1663,7 +1682,7 @@ pub fn query_workspace_filter_buckets(
         }
         "sourceFolder" => {
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT TRIM(d.folder_path) AS f, COUNT(*)
@@ -1695,7 +1714,7 @@ pub fn query_workspace_filter_buckets(
         }
         "images" => {
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT e.image_count, COUNT(*) FROM entities e JOIN docs d ON d.doc_id = e.doc_id
@@ -1731,7 +1750,7 @@ pub fn query_workspace_filter_buckets(
                 "e.updated_at"
             };
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT CASE WHEN {col_sql} > 0 THEN strftime('%Y-%m-%d', {col_sql} / 1000, 'unixepoch', 'localtime') ELSE '' END AS dt, COUNT(*)
@@ -1762,7 +1781,7 @@ pub fn query_workspace_filter_buckets(
         }
         "isRoot" => {
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let true_count: usize = conn
                 .query_row(
                     &format!(
@@ -1795,7 +1814,7 @@ pub fn query_workspace_filter_buckets(
         }
         "outer" => {
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT e.parent_section_uuid, COALESCE(TRIM(e.outer_label), ''), COUNT(*)
@@ -1834,7 +1853,7 @@ pub fn query_workspace_filter_buckets(
                 _ => "e.inner_json",
             };
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT json_extract(je.value, '$.uuid') AS uid,
@@ -1865,7 +1884,7 @@ pub fn query_workspace_filter_buckets(
                 });
             }
             let mut p2 = SqlParams::new();
-            let s2 = build_scope_sql(&query.scope, &mut p2);
+            let s2 = bucket_scope(&mut p2);
             let non_empty: usize = conn
                 .query_row(
                     &format!(
@@ -1882,7 +1901,7 @@ pub fn query_workspace_filter_buckets(
         _ => {
             let meta = col_meta.unwrap();
             let mut p = SqlParams::new();
-            let s = build_scope_sql(&query.scope, &mut p);
+            let s = bucket_scope(&mut p);
             let p_ck = p.bind_str(meta.canonical_key.clone());
             match meta.col_type.as_str() {
                 "number" => {
@@ -2007,7 +2026,7 @@ pub fn query_workspace_filter_buckets(
                         }
                     }
                     let mut p2 = SqlParams::new();
-                    let s2 = build_scope_sql(&query.scope, &mut p2);
+                    let s2 = bucket_scope(&mut p2);
                     let p_ck2 = p2.bind_str(meta.canonical_key.clone());
                     let non_empty: usize = conn
                         .query_row(

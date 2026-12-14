@@ -14,6 +14,7 @@ import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/
 import { SyncAssociation } from "@/core/stage/stageObject/association/SyncAssociation";
 import type { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { Section } from "@/core/stage/stageObject/entity/Section";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
@@ -30,6 +31,115 @@ import { SoundService } from "@/core/service/feedbackService/SoundService";
 @service("sectionPackManager")
 export class SectionPackManager {
   constructor(private readonly project: Project) {}
+
+  convertNodes(
+    nodes: (TextNode | Section | HeaderTableNode)[],
+    kind: "normalNode" | "sectionNode" | "headerGrid",
+    label: string,
+  ) {
+    const { stageManager: stage, sectionInOutManager: parents, docCommandBus: bus } = this.project;
+    let changed = false;
+    for (const node of [...nodes].sort((a, b) => b.sectionDepth - a.sectionDepth)) {
+      if (
+        stage.get(node.uuid) !== node ||
+        node.nearestLockedAncestorSection ||
+        (node instanceof Section && (node.locked || node.gridCell || node.headerGrid))
+      )
+        continue;
+      if (
+        (kind === "normalNode" && node instanceof TextNode) ||
+        (kind === "sectionNode" && node instanceof Section) ||
+        (kind === "headerGrid" && (node instanceof HeaderTableNode || stage.tableFor(node)))
+      )
+        continue;
+      const parent = node.parentSection;
+      const rect = node.collisionBox.getRectangle();
+      const common = {
+        uuid: node.uuid,
+        text: node instanceof HeaderTableNode ? node.grid.title : node.text,
+        collisionBox: new CollisionBox([new Rectangle(rect.location.clone(), rect.size.clone())]),
+        color: node instanceof HeaderTableNode ? undefined : node.color,
+        details: node.details,
+        createdAt: node.createdAt,
+        updatedAt: node.updatedAt,
+        tableFields: node.tableFields,
+        outlineMarked: node.outlineMarked,
+        outlineOrder: node.outlineOrder,
+        spacedRepetitionMarked: node.spacedRepetitionMarked,
+        borderStyle: node.borderStyle,
+      };
+      const children =
+        node instanceof Section
+          ? [...node.children]
+          : node instanceof HeaderTableNode
+            ? node.grid.members
+                .map((m) => stage.get(m.uuid))
+                .filter((c): c is Entity => c instanceof Entity && c !== node)
+            : [];
+      if (node instanceof Section) {
+        for (const child of children) {
+          parents.entityDropParent(child);
+          if (parent) parents.attachEntityToSection(child, parent);
+          stage.tableFor(node)?.inheritCell(node, child);
+        }
+      }
+      const next =
+        kind === "normalNode"
+          ? new TextNode(this.project, common)
+          : kind === "sectionNode"
+            ? new Section(this.project, common)
+            : new HeaderTableNode(this.project, {
+                ...common,
+                origin: rect.location.clone(),
+                grid: { title: common.text, borderStyle: common.borderStyle },
+              });
+      if (next instanceof HeaderTableNode) {
+        Object.assign(next, {
+          details: common.details,
+          tableFields: common.tableFields,
+          outlineMarked: common.outlineMarked,
+          spacedRepetitionMarked: common.spacedRepetitionMarked,
+          outlineOrder: common.outlineOrder,
+        });
+      }
+      next.isSelected = node.isSelected;
+      stage.replaceStageObject(node, next);
+      if (parent) {
+        parent.children = parent.children.map((child) => (child === node ? next : child));
+        next.parentSection = parent;
+      }
+      this.reconnect(node, next);
+      if (next instanceof Section) {
+        for (const child of children) parents.attachEntityToSection(child, next);
+        next.adjustLocationAndSize();
+      } else if (next instanceof HeaderTableNode) {
+        next.fitHeader({ row: 0, column: 0 });
+        for (const child of children) {
+          if (child instanceof HeaderTableNode || stage.tableFor(child)) continue;
+          next.grid.members.push({ row: 1, column: 1, uuid: child.uuid });
+        }
+        next.fitContents();
+      }
+      bus?.markSemanticDirty(next);
+      changed = true;
+    }
+    if (!changed) return;
+    stage.updateReferences();
+    this.project.historyManager.recordStep(label);
+  }
+
+  private reconnect(from: ConnectableEntity, to: ConnectableEntity) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(from.uuid)) {
+      if (edge instanceof Edge) {
+        if (edge.target.uuid === from.uuid) edge.target = to;
+        if (edge.source.uuid === from.uuid) edge.source = to;
+      } else if (edge instanceof MultiTargetUndirectedEdge || edge instanceof SyncAssociation) {
+        for (let i = 0; i < edge.associationList.length; i++) {
+          if (edge.associationList[i].uuid === from.uuid) edge.associationList[i] = to;
+        }
+      }
+    }
+  }
 
   private collectPreviousCenters(sections: Section[]): Map<string, Vector> {
     const previousCenters = new Map<string, Vector>();
@@ -259,6 +369,9 @@ export class SectionPackManager {
       createdAt: textNode.createdAt,
       updatedAt: textNode.updatedAt,
       tableFields: textNode.tableFields,
+      outlineMarked: textNode.outlineMarked,
+      spacedRepetitionMarked: textNode.spacedRepetitionMarked,
+      outlineOrder: textNode.outlineOrder,
     });
     newSection.adjustLocationAndSize();
 
@@ -304,22 +417,7 @@ export class SectionPackManager {
     }
 
     if (!ignoreEdges) {
-      for (const edge of this.project.stageManager.getAssociations()) {
-        if (edge instanceof Edge) {
-          if (edge.target.uuid === textNode.uuid) {
-            edge.target = newSection;
-          }
-          if (edge.source.uuid === textNode.uuid) {
-            edge.source = newSection;
-          }
-        } else if (edge instanceof MultiTargetUndirectedEdge || edge instanceof SyncAssociation) {
-          for (let i = 0; i < edge.associationList.length; i++) {
-            if (edge.associationList[i].uuid === textNode.uuid) {
-              edge.associationList[i] = newSection;
-            }
-          }
-        }
-      }
+      this.reconnect(textNode, newSection);
     } else {
       // ignoreEdges 为 true 时清理关联到原 textNode 的边
       for (const edge of [...this.project.stageManager.getAssociations()]) {
@@ -384,6 +482,9 @@ export class SectionPackManager {
         createdAt: section.createdAt,
         updatedAt: section.updatedAt,
         tableFields: section.tableFields,
+        outlineMarked: section.outlineMarked,
+        spacedRepetitionMarked: section.spacedRepetitionMarked,
+        outlineOrder: section.outlineOrder,
       });
       // 将textNode添加到舞台
       this.project.stageManager.add(textNode);

@@ -160,6 +160,7 @@ export class InputElement {
      */
     fixedWidth?: number,
     onPaste?: (event: ClipboardEvent, finish: (value?: string) => void) => void,
+    onReady?: (editor: HTMLTextAreaElement) => void,
   ): Promise<string> {
     return new Promise((resolve) => {
       const textareaElement = document.createElement("textarea");
@@ -248,6 +249,7 @@ export class InputElement {
       if (selectAllWhenCreated) {
         textareaElement.select();
       }
+      onReady?.(textareaElement);
       // 以上这两部必须在appendChild之后执行
       const removeElement = () => {
         if (document.body.contains(textareaElement)) {

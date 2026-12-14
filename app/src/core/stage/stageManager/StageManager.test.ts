@@ -473,6 +473,20 @@ describe("branch folding", () => {
     expect(recordStep).toHaveBeenCalledTimes(4);
   });
 
+  it("reveals a nested outline target without opening an unrelated branch", () => {
+    const root = textNode("root");
+    const child = textNode("child", 250);
+    const target = textNode("target", 500);
+    const other = textNode("other", -250);
+    const edges = [lineEdge([root, child]), lineEdge([child, target]), lineEdge([root, other])];
+    for (const edge of edges) edge.isBranchCollapsed = true;
+    const manager = createFoldingManager([root, child, target, other, ...edges]);
+    expect(manager.isHiddenByBranchCollapse(target)).toBe(true);
+    manager.revealBranch(target);
+    expect(manager.isHiddenByBranchCollapse(target)).toBe(false);
+    expect(manager.isHiddenByBranchCollapse(other)).toBe(true);
+  });
+
   it("merges old node folds into a single count for the side", () => {
     const root = textNode("root");
     root.legacyBranchCollapsed = true;

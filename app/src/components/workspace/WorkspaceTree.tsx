@@ -11,6 +11,7 @@ import type {
   WorkspaceNode,
 } from "@/core/service/workspace/WorkspaceManager";
 import { cn } from "@/utils/cn";
+import { INDENT, IndentGuides, InsertionLine } from "./TreeGuides";
 import {
   AppWindow,
   ArrowDown,
@@ -114,7 +115,6 @@ export interface WorkspaceTreeProps extends TreeState {
   finishEdit: (value: string | undefined, restoreFocus: boolean) => Promise<void>;
 }
 
-const INDENT = 14;
 const DIR_DOUBLE_CLICK_MS = 500;
 const RENAME_EVENT = "pg-workspace-rename";
 
@@ -198,20 +198,7 @@ function DropIndicatorLine({
   ) {
     return null;
   }
-  const targetDepth = dropTarget.depth ?? depth;
-  const left = 4 + targetDepth * INDENT;
-  return (
-    <span
-      aria-hidden="true"
-      data-pg-workspace-drop-line={dropTarget.type}
-      data-pg-workspace-drop-depth={targetDepth}
-      className={cn(
-        "bg-primary before:bg-primary pointer-events-none absolute right-0 z-10 h-0.5 rounded-full before:absolute before:top-1/2 before:-left-1 before:size-1.5 before:-translate-y-1/2 before:rounded-full",
-        dropTarget.type === "before" ? "top-0" : "bottom-0",
-      )}
-      style={{ left }}
-    />
-  );
+  return <InsertionLine side={dropTarget.type} depth={dropTarget.depth ?? depth} />;
 }
 
 /**
@@ -495,24 +482,6 @@ function FolderToggleIcon({
       <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
       {collapsed ? <path d="m10.5 10 3.5 3.5-3.5 3.5" /> : <path d="m8.5 12 3.5 3.5 3.5-3.5" />}
     </svg>
-  );
-}
-
-/** 展开文件夹时的层级引导竖线：对齐各祖先目录图标中心 */
-function IndentGuides({ depth }: { depth: number }) {
-  if (depth <= 0) return null;
-  return (
-    <>
-      {Array.from({ length: depth }, (_, level) => (
-        <span
-          key={level}
-          aria-hidden="true"
-          data-pg-workspace-indent-guide={level}
-          className="bg-muted-foreground/30 pointer-events-none absolute inset-y-0 w-px"
-          style={{ left: 4 + level * INDENT + 7 }}
-        />
-      ))}
-    </>
   );
 }
 

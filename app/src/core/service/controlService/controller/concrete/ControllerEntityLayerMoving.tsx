@@ -4,6 +4,8 @@ import { EntityShakeEffect } from "@/core/service/feedbackService/effectEngine/c
 import { RectanglePushInEffect } from "@/core/service/feedbackService/effectEngine/concrete/RectanglePushInEffect";
 import { SoundService } from "@/core/service/feedbackService/SoundService";
 import { Settings } from "@/core/service/Settings";
+import { isEmptyGridSlot } from "@/core/stage/stageManager/concreteMethods/HeaderGrid";
+import { projectIntoTable, dropTableNodes } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { Vector } from "@graphif/data-structures";
@@ -49,10 +51,11 @@ export class ControllerLayerMovingClass extends ControllerClass {
       return;
     }
     const mouseLocation = this.project.renderer.transformView2World(new Vector(event.clientX, event.clientY));
+    if (projectIntoTable(this.project, mouseLocation, this.project.stageManager.getSelectedEntities())) return;
 
     // 提前检查点击的位置是否有一个TextNode，如果有，则转换成Section
     const entity = this.project.stageManager.findEntityByLocation(mouseLocation);
-    if (entity && entity instanceof TextNode) {
+    if (entity instanceof TextNode && !entity.parentSection?.gridCell) {
       // 防止无限循环嵌套：当跳入的实体是选中的所有内容当中任意一个Section的内部时，禁止触发该操作
       const selectedEntities = this.project.stageManager.getSelectedEntities();
       for (const selectedEntity of selectedEntities) {
@@ -149,7 +152,16 @@ export class ControllerLayerMovingClass extends ControllerClass {
     // 1 计算所有节点应该移动的 delta
     // 1.0 计算当前框选的所有实体的中心位置
 
-    const delta = mouseLocation.subtract(
+    if (targetSection && (targetSection.headerGrid || selectedEntities.includes(targetSection))) return;
+    const content = targetSection?.gridCell
+      ? targetSection.children.filter((child) => !child.isSelected && !isEmptyGridSlot(this.project, child))
+      : [];
+    const destination = content.length
+      ? Rectangle.getBoundingRectangle(content.map((child) => child.collisionBox.getRectangle())).leftBottom.add(
+          new Vector(0, 14),
+        )
+      : mouseLocation;
+    const delta = destination.subtract(
       Rectangle.getBoundingRectangle(
         selectedEntities.map((entity) => {
           return entity.collisionBox.getRectangle();
@@ -213,6 +225,7 @@ export class ControllerLayerMovingClass extends ControllerClass {
 
     // 3 移动所有选中的实体 的位置
     this.project.entityMoveManager.moveSelectedEntities(delta);
+    dropTableNodes(this.project, mouseLocation, selectedEntities);
     if (targetSection !== null || oldParentSections.size > 0) {
       this.project.stageManager.updateReferences();
       if (isPersistentMindMapDragEnabled()) {

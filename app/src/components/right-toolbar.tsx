@@ -431,13 +431,14 @@ export default function RightToolbar({
   return (
     <div
       className={cn(
-        "absolute top-[4.75rem] right-2 z-20 flex flex-col items-center transition-all hover:opacity-100",
-        isClassroomMode && "opacity-0",
+        "absolute top-2 right-2 z-20 flex max-h-[calc(100%-1rem)] flex-col items-center transition-opacity hover:opacity-100",
+        isClassroomMode &&
+          "top-[var(--pg-titlebar-band-h)] max-h-[calc(100%-var(--pg-titlebar-band-h)-0.5rem)] opacity-0",
       )}
     >
       <Toolbar
         orientation="vertical"
-        className="bg-popover/95 supports-backdrop-blur:bg-popover/80 border-border/50 max-h-[calc(100dvh-5.25rem)] flex-col items-stretch gap-0 rounded-lg border px-1 py-1.5 shadow-xl backdrop-blur-md"
+        className="bg-popover/95 supports-backdrop-blur:bg-popover/80 border-border/50 min-h-0 flex-col items-stretch gap-0 rounded-lg border px-1 py-1.5 shadow-xl backdrop-blur-md"
       >
         <MouseModeControls project={project} />
         <div className="bg-border my-1 h-px shrink-0" />

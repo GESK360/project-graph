@@ -2,13 +2,13 @@ use crate::sqlite_engine::document_actor::DocumentActorPool;
 use crate::sqlite_engine::media_protocol::handle_flux_media_request_with_workspace;
 use crate::sqlite_engine::schema;
 use crate::sqlite_engine::table_query::{
-    TableFilterConditionInput, TableFilterGroupInput, TableSortInput,
+    TableColumnFilterInput, TableFilterConditionInput, TableFilterGroupInput, TableSortInput,
 };
 use crate::sqlite_engine::workspace_engine::{WorkspaceEngine, WorkspaceScope};
 use crate::sqlite_engine::workspace_query::{
-    query_workspace_date_range, query_workspace_group_counts, query_workspace_table_page,
+    query_workspace_date_range, query_workspace_filter_buckets, query_workspace_group_counts, query_workspace_table_page,
     search_workspace_fts, WorkspaceSearchFtsQuery, WorkspaceTableDateRangeQuery,
-    WorkspaceTableGroupCountsQuery, WorkspaceTablePageQuery,
+    WorkspaceTableFilterBucketsQuery, WorkspaceTableGroupCountsQuery, WorkspaceTablePageQuery,
 };
 use rusqlite::{params, Connection};
 use std::fs;
@@ -731,6 +731,56 @@ fn m4_workspace_file_ops_cross_doc_ref_repair_copy_reissue_and_delete() {
     assert_eq!(deleted, 1);
     let docs_after_del = ws.list_docs().expect("list_docs after delete");
     assert_eq!(docs_after_del.len(), 2);
+}
+
+#[test]
+fn review_marker_applies_to_workspace_index_and_counts() {
+    let tmp = TempDirGuard::new("review_marker");
+    create_v3_prg_file(&tmp.path.join("review.prg"), "doc-review", |conn| {
+        for (uuid, props) in [("a", r#"{"spacedRepetitionMarked":true}"#), ("b", "{}") ] {
+            conn.execute(
+                "INSERT INTO entities (uuid, kind, text, x, y, w, h, props_json, created_at, updated_at, is_row, sort_order)
+                 VALUES (?1, 'text', ?1, 0, 0, 120, 60, ?2, 1, 1, 1, 0)",
+                params![uuid, props],
+            ).unwrap();
+        }
+    }).unwrap();
+    let ws = WorkspaceEngine::new(Arc::new(DocumentActorPool::new(4)));
+    ws.open_workspace(&tmp.path).unwrap();
+    ws.with_index_conn(|conn, _| {
+        let filters = vec![TableColumnFilterInput {
+            column_id: "role:sr:marked".into(), values: vec!["1".into()], include_empty: false,
+        }];
+        let page = query_workspace_table_page(conn, &WorkspaceTablePageQuery {
+            scope: WorkspaceScope::default(), offset: 0, limit: 10, filters: filters.clone(),
+            filter_group: None, sort: None, today_key: None, extra_group_filter: None,
+        })?;
+        assert_eq!((page.total_count, page.unfiltered_total_count), (1, 1));
+        assert_eq!(page.rows[0].uuid, "a");
+        let buckets = query_workspace_filter_buckets(conn, &WorkspaceTableFilterBucketsQuery {
+            scope: WorkspaceScope::default(), column_id: "name".into(), marked_only: true,
+            search: None, limit: 20,
+        })?;
+        assert_eq!(buckets.buckets.len(), 1);
+        assert_eq!(buckets.buckets[0].label, "a");
+        let counts = query_workspace_group_counts(conn, &WorkspaceTableGroupCountsQuery {
+            scope: WorkspaceScope::default(), group_by_column_id: "role:sr:dueStatus".into(),
+            filters, filter_group: None, today_key: None,
+        })?;
+        assert_eq!(counts.total_count, 1);
+        assert_eq!(counts.groups[0].count, 1);
+        Ok(())
+    }).unwrap();
+    let created = ws.create_row("doc-review", "new card", &[], true, "test").unwrap();
+    ws.with_index_conn(|conn, _| {
+        let marked: bool = conn.query_row(
+            "SELECT sr_marked FROM entities WHERE doc_id = 'doc-review' AND uuid = ?1",
+            [&created.uuid],
+            |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        assert!(marked);
+        Ok(())
+    }).unwrap();
 }
 
 #[test]

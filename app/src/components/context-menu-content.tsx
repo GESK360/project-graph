@@ -1,5 +1,6 @@
 import {
   ContextMenuContent,
+  ContextMenuSeparator,
   ContextMenuItem,
   ContextMenuShortcut,
   ContextMenuSub,
@@ -7,6 +8,9 @@ import {
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
 import { Project } from "@/core/Project";
+import type { TableMenuTarget } from "@/core/service/controlService/controller/TableInteraction";
+import type { TableAxis } from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { Dialog } from "./ui/dialog";
 import { KeyBindsUI } from "@/core/service/controlService/shortcutKeysEngine/KeyBindsUI";
 import { allKeyBinds } from "@/core/service/controlService/shortcutKeysEngine/shortcutKeysRegister";
 import { ColorManager } from "@/core/service/feedbackService/ColorManager";
@@ -22,6 +26,7 @@ import type { ComponentType, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import KeyTooltip from "./key-tooltip";
+import { toast } from "sonner";
 import { Button } from "./ui/button";
 
 // 简化色盘：红绿各有低饱和度行 + 高饱和度行，其余色系各4个 + 黑白灰
@@ -89,7 +94,7 @@ const SubContent = ContextMenuSubContent;
  * 右键菜单
  * @returns
  */
-export default function MyContextMenuContent() {
+export default function MyContextMenuContent({ tableMenu }: { tableMenu?: TableMenuTarget } = {}) {
   const [tab] = useAtom(activeResourceTabAtom);
   const p = tab instanceof Project ? tab : undefined;
   const { t } = useTranslation("contextMenu");
@@ -450,5 +455,146 @@ export default function MyContextMenuContent() {
     return rendered;
   };
 
+  if (tableMenu && !Settings.viewerMode && p.stageManager.get(tableMenu.table.uuid) === tableMenu.table) {
+    return (
+      <Content>
+        <TableMenu project={p} target={tableMenu} />
+        {tableMenu.onMember && (
+          <>
+            <ContextMenuSeparator />
+            {renderItems(config)}
+          </>
+        )}
+      </Content>
+    );
+  }
   return <Content>{renderItems(config)}</Content>;
+}
+
+function TableMenu({ project, target }: { project: Project; target: TableMenuTarget }) {
+  const { t } = useTranslation("ribbon");
+  const { table, cell, onMember } = target;
+  const { row, column } = cell;
+  const body = !!row && !!column;
+  const corner = !row && !column;
+  const stage = project.stageManager;
+  const members = body ? table.membersAt(cell) : [];
+  const live = () => !Settings.viewerMode && !table.nearestLockedAncestorSection && stage.get(table.uuid) === table;
+  const item = (name: string, run: () => void, disabled = false) => (
+    <Item
+      disabled={disabled}
+      onSelect={() => {
+        if (live()) run();
+      }}
+    >
+      {t("cells." + name)}
+    </Item>
+  );
+  const sub = (name: string, items: ReactNode) => (
+    <Sub>
+      <SubTrigger>{t("cells." + name)}</SubTrigger>
+      <SubContent>{items}</SubContent>
+    </Sub>
+  );
+  const indices = (axis: TableAxis) =>
+    table.selectedAxis === axis ? table.selectedHeaders.map((h) => h[axis]) : [cell[axis]];
+  const entries = (axis: TableAxis) => (axis === "row" ? table.grid.rows : table.grid.columns);
+  const resize = async (axis: TableAxis) => {
+    const label = t(axis === "row" ? "cells.height" : "cells.width");
+    const targets = indices(axis).map((i) => entries(axis)[i]);
+    const value = await Dialog.input(label, t("cells.sizeHint"), {
+      defaultValue: String(Math.round(entries(axis)[cell[axis]].size)),
+    });
+    if (value === undefined || !live()) return;
+    const size = Number(value);
+    if (!Number.isFinite(size) || size <= 0 || size > 100000) {
+      toast.warning(t("cells.sizeHint"));
+      return;
+    }
+    for (const entry of targets) {
+      const i = entries(axis).indexOf(entry);
+      if (i >= 0) table.resize(axis, i, size);
+    }
+    project.historyManager.recordStep(label);
+  };
+  const scale = (factor: number) => {
+    for (const axis of ["row", "column"] as const) {
+      if (!body && !corner && !cell[axis]) continue;
+      const order = corner ? [...entries(axis).keys()] : indices(axis);
+      for (const i of order) table.resize(axis, i, entries(axis)[i].size * factor);
+    }
+    project.historyManager.recordStep(t("cells.scale"));
+  };
+  const axisItems = (axis: TableAxis) => {
+    const isRow = axis === "row";
+    const selected = indices(axis);
+    return (
+      <>
+        {item(isRow ? "above" : "left", () => table.extend(axis, Math.min(...selected)))}
+        {item(isRow ? "below" : "right", () => table.extend(axis, Math.max(...selected) + 1))}
+        {item(isRow ? "height" : "width", () => resize(axis))}
+        {item(isRow ? "deleteRows" : "deleteColumns", () =>
+          stage.deleteTableHeaders(
+            new Map([[table, selected.map((i) => (isRow ? { row: i, column: 0 } : { row: 0, column: i }))]]),
+          ),
+        )}
+      </>
+    );
+  };
+  const content = (
+    <>
+      {!body && item("edit", () => table.editHeader(cell))}
+      {body && (
+        <>
+          {sub(
+            "split",
+            <>
+              {item("horizontal", () => table.splitCell(cell, 2, 1))}
+              {item("vertical", () => table.splitCell(cell, 1, 2))}
+              {item("four", () => table.splitCell(cell, 2, 2))}
+            </>,
+          )}
+          {item("merge", () => table.splitCell(cell, 1, 1), !table.splitAt(cell))}
+          {item(
+            "select",
+            () => {
+              stage.clearSelectAll();
+              for (const member of members) member.isSelected = true;
+            },
+            !members.length,
+          )}
+          {item("clear", () => stage.deleteEntities(members), !members.length)}
+        </>
+      )}
+      <ContextMenuSeparator />
+      {body ? (
+        <>
+          {sub("row", axisItems("row"))}
+          {sub("column", axisItems("column"))}
+        </>
+      ) : corner ? (
+        <>
+          {item("appendRow", () => table.extend("row"))}
+          {item("appendColumn", () => table.extend("column"))}
+          {item("height", () => resize("row"))}
+          {item("width", () => resize("column"))}
+        </>
+      ) : (
+        axisItems(row ? "row" : "column")
+      )}
+      <ContextMenuSeparator />
+      {sub(
+        "scale",
+        <>
+          {item("larger", () => scale(1.25))}
+          {item("smaller", () => scale(0.8))}
+          {item("fit", () => scale(0))}
+        </>,
+      )}
+      {body && item("focus", () => project.camera.resetByRectangle(table.bounds(cell)))}
+      {item("focusTable", () => project.camera.resetByRectangle(table.rectangle))}
+      {corner && item("deleteTable", () => stage.deleteEntities([table]))}
+    </>
+  );
+  return onMember ? sub("cell", content) : content;
 }

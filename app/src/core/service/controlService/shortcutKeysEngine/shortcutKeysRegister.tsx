@@ -19,7 +19,6 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { TabWorkspace } from "@/core/TabWorkspace";
 import { TestTab } from "@/core/TestTab";
 import { activeTabAtom, commandPaletteVisibleAtom, isWindowMaxsizedAtom, store, tabsAtom } from "@/state";
@@ -28,7 +27,6 @@ import { Image as TauriImage } from "@tauri-apps/api/image";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
 // import ColorWindow from "@/sub/ColorWindow";
-import EditUrlNodeLinkWindow from "@/sub/EditUrlNodeLinkWindow";
 import FindWindow from "@/sub/FindWindow";
 // import KeyboardRecentFilesWindow from "@/sub/KeyboardRecentFilesWindow";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
@@ -50,7 +48,6 @@ import OutlineWindow from "@/sub/OutlineWindow";
 import RecentFilesWindow from "@/sub/RecentFilesWindow";
 import ReferencesWindow from "@/sub/ReferencesWindow";
 import SettingsWindow from "@/sub/SettingsWindow";
-import TagWindow from "@/sub/TagWindow";
 import TestWindow from "@/sub/TestWindow";
 import { openTextImportWindow } from "@/sub/TextImportWindow";
 import { Direction } from "@/types/directions";
@@ -232,7 +229,6 @@ import {
   SquareSquare,
   Store,
   Sun,
-  Tag,
   Terminal,
   TextQuote,
   Trash2,
@@ -388,20 +384,12 @@ const whenHasSelectedSections: KeyBindWhen = (project) =>
   !!project && project.stageManager.getSelectedEntities().some((entity) => entity instanceof Section);
 const whenHasSelectedImageNodes: KeyBindWhen = (project) =>
   !!project && project.stageManager.getSelectedEntities().some((entity) => entity instanceof ImageNode);
-const whenHasSelectedUrlNodes: KeyBindWhen = (project) =>
-  !!project && project.stageManager.getSelectedEntities().some((entity) => entity instanceof UrlNode);
 const whenHasSelectedRenameableEntity: KeyBindWhen = (project) =>
   !!project &&
   !Settings.viewerMode &&
   project.stageManager
     .getSelectedEntities()
-    .some(
-      (entity) =>
-        entity instanceof TextNode ||
-        entity instanceof Section ||
-        entity instanceof UrlNode ||
-        entity instanceof LatexNode,
-    );
+    .some((entity) => entity instanceof TextNode || entity instanceof Section || entity instanceof LatexNode);
 const whenHasSelectedLineEdges: KeyBindWhen = (project) =>
   !!project && project.stageManager.getLineEdges().some((edge) => edge.isSelected);
 const whenHasSelectedEdgeWithLineType: KeyBindWhen = (project) =>
@@ -990,7 +978,12 @@ export const allKeyBinds: KeyBindItem[] = [
     id: "deleteSelectedStageObjects",
     defaultKey: isMac ? "backspace" : "delete",
     icon: Trash2,
-    when: whenKeyboardOnlyOpenWithSelectedStageObjects,
+    when: (project) =>
+      whenKeyboardOnlyOpenWithSelectedStageObjects(project) ||
+      !!(
+        project?.keyboardOnlyEngine.isOpenning() &&
+        project.stageManager.getHeaderTables?.().some((table) => table.selectedAxis)
+      ),
     onPress: (project) => {
       if (!project!.keyboardOnlyEngine.isOpenning()) return;
       project!.stageManager.deleteSelectedStageObjects();
@@ -1300,20 +1293,12 @@ export const allKeyBinds: KeyBindItem[] = [
       if (!project) return;
       const target = project.stageManager
         .getSelectedEntities()
-        .find(
-          (entity) =>
-            entity instanceof TextNode ||
-            entity instanceof Section ||
-            entity instanceof UrlNode ||
-            entity instanceof LatexNode,
-        );
+        .find((entity) => entity instanceof TextNode || entity instanceof Section || entity instanceof LatexNode);
       if (!target) return;
       if (target instanceof TextNode) {
         project.controllerUtils.editTextNode(target);
       } else if (target instanceof Section) {
         project.controllerUtils.editSectionTitle(target);
-      } else if (target instanceof UrlNode) {
-        project.controller.nodeEdit.editUrlNodeTitle(target);
       } else if (target instanceof LatexNode) {
         project.controller.nodeEdit.editLatexNode(target);
       }
@@ -1329,23 +1314,6 @@ export const allKeyBinds: KeyBindItem[] = [
       project!.controllerUtils.editNodeDetailsByKeyboard();
     },
   },
-  {
-    id: "editUrlNodeLink",
-    defaultKey: "",
-    icon: Link,
-    when: whenHasSelectedUrlNodes,
-    onPress: (project) => {
-      if (!project) return;
-      const urlNodes = project.stageManager
-        .getSelectedEntities()
-        .filter((entity): entity is UrlNode => entity instanceof UrlNode);
-      if (urlNodes.length === 0) return;
-      EditUrlNodeLinkWindow.open(urlNodes[0].url, (newUrl) => {
-        urlNodes[0].url = newUrl;
-      });
-    },
-  },
-
   /*------- 面板/窗口 -------*/
   {
     id: "openColorPanel",
@@ -1453,13 +1421,6 @@ export const allKeyBinds: KeyBindItem[] = [
     icon: History,
     when: whenAlways,
     onPress: () => RecentFilesWindow.open(),
-  },
-  {
-    id: "clickTagPanelButton",
-    defaultKey: "S-@",
-    icon: Tag,
-    when: whenAlways,
-    onPress: () => TagWindow.open(),
   },
   {
     id: "openOutlineWindow",
@@ -1977,14 +1938,6 @@ export const allKeyBinds: KeyBindItem[] = [
       void project!.copyEngine.paste({ preserveOriginLocation: true });
     },
   },
-  {
-    id: "changeTagBySelected",
-    defaultKey: "t a g g",
-    icon: Tag,
-    when: whenHasSelectedStageObjectsOrSelectionRectangle,
-    onPress: (project) => project!.tagManager.changeTagBySelected(),
-  },
-
   /*------- 鼠标模式切换 -------*/
   {
     id: "toggleLeftMouseDrawingMode",
@@ -4538,7 +4491,6 @@ export const allKeyBinds: KeyBindItem[] = [
           "2. 文件从json升级为了prg文件，能够内置图片了，打开旧版本json文件时会自动转为prg文件",
           "3. 快捷键与秘籍键合并了",
           "4. 节点详细信息不是markdown格式了",
-          "5. 标签面板暂时关闭了，后续会用更高级的功能代替",
         ].join("\n"),
       );
     },

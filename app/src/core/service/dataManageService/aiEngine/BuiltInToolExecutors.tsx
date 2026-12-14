@@ -11,7 +11,6 @@ import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { extractPlainTextFromDetails, serializeColumnToV3Record } from "@/core/sqlite/V3Serializer";
 import { type TableCellValue } from "@/types/table";
 import { Color, Vector } from "@graphif/data-structures";
@@ -46,10 +45,7 @@ function toAgentObjectInfo(object: StageObject, references: AIObjectReferenceReg
     size: { width: rect.size.x, height: rect.size.y },
   };
   if (object instanceof TextNode) info.text = object.text;
-  if (object instanceof UrlNode) {
-    info.text = object.title;
-    info.url = object.url;
-  }
+  if (object instanceof TextNode && object.hyperlink) info.url = object.hyperlink;
   if (object instanceof MediaNode) info.text = object.title;
   if (object instanceof LatexNode) info.text = object.latexSource;
   if (object instanceof ImageNode) {

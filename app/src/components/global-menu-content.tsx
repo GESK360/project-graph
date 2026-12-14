@@ -91,6 +91,18 @@ function RecentFilesSection() {
 
 // ----------------- 主组件 -----------------
 
+export function menuAction(id: string, project?: Project) {
+  const ui = KeyBindsUI.getUIKeyBind(id);
+  const command = allKeyBinds.find((k) => k.id === id);
+  const run = ui?.onPress ?? command?.onPress;
+  const when = ui?.when ?? command?.when;
+  return {
+    disabled: !run || when?.(project) === false,
+    onClick: () => run?.(project),
+    shortcut: ui?.key ? formatKeyBindSequenceToString(ui.key, "+", ",") : undefined,
+  };
+}
+
 export default function GlobalMenuContent() {
   const [nativeMenuReady, setNativeMenuReady] = useState(false);
   const [tab] = useAtom(activeResourceTabAtom);
@@ -132,16 +144,9 @@ export default function GlobalMenuContent() {
     }
 
     if (item.type === "item") {
-      const uiKb = KeyBindsUI.getUIKeyBind(item.id);
-      const staticKb = allKeyBinds.find((k) => k.id === item.id);
-      const onClick = uiKb?.onPress ?? staticKb?.onPress;
-      const shortcut = uiKb?.key ? formatKeyBindSequenceToString(uiKb.key, "+", ",") : undefined;
-      const whenFn = uiKb?.when ?? staticKb?.when;
-      // when 异步时简单处理：true 为可用，Promise 视为可用
-      const whenOk = whenFn ? whenFn(activeProject) : true;
-      const enabled = !!onClick && whenOk !== false;
+      const { disabled, onClick, shortcut } = menuAction(item.id, activeProject);
       return (
-        <Item key={item.id} disabled={!enabled} onClick={() => onClick?.(activeProject)}>
+        <Item key={item.id} disabled={disabled} onClick={onClick}>
           {resolveIcon(item.id, item.icon)}
           {t(`${item.id}.title`, item.label ?? item.id)}
           {shortcut && <MenubarShortcut>{shortcut}</MenubarShortcut>}
@@ -190,7 +195,16 @@ export default function GlobalMenuContent() {
  * 标题栏最左侧的「空间」按钮：一眼能找到工作空间文件树，不用翻文件菜单。
  * 没打开工作空间时点了直接选目录，打开中就只切换面板显示。
  */
-function WorkspaceToggleButton() {
+export async function chooseWorkspace() {
+  const { WorkspaceManager, openWorkspaceFolderByDialog } = await import("@/core/service/workspace/WorkspaceManager");
+  const path = await openWorkspaceFolderByDialog();
+  if (!path) return;
+  await WorkspaceManager.openWorkspace(path);
+  const { default: WorkspaceWindow, findWorkspaceTab } = await import("@/sub/WorkspaceWindow");
+  if (!findWorkspaceTab()) WorkspaceWindow.open();
+}
+
+export function WorkspaceToggleButton({ ribbon = false }: { ribbon?: boolean }) {
   const { t } = useTranslation("workspace");
   const [root] = Settings.use("activeWorkspaceRoot");
   const [open, setOpen] = useState(false);
@@ -206,23 +220,17 @@ function WorkspaceToggleButton() {
     <Button
       variant={open ? "secondary" : "ghost"}
       size="sm"
-      className="h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-xs"
+      className={ribbon ? "h-13 min-w-14 flex-col gap-1" : "h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-xs"}
+      aria-pressed={open}
       title={root || t("openFolder")}
-      onClick={() => {
-        void (async () => {
-          const { default: WorkspaceWindow, findWorkspaceTab } = await import("@/sub/WorkspaceWindow");
-          if (!Settings.activeWorkspaceRoot) {
-            const { WorkspaceManager } = await import("@/core/service/workspace/WorkspaceManager");
-            await WorkspaceManager.openWorkspace();
-            if (Settings.activeWorkspaceRoot && !findWorkspaceTab()) WorkspaceWindow.open();
-            return;
-          }
-          WorkspaceWindow.toggle();
-        })();
+      onClick={async () => {
+        if (!Settings.activeWorkspaceRoot && !open) return chooseWorkspace();
+        const { default: WorkspaceWindow } = await import("@/sub/WorkspaceWindow");
+        WorkspaceWindow.toggle();
       }}
     >
       <FolderTree />
-      <span className="hidden sm:inline">{t("title")}</span>
+      <span className={ribbon ? "text-xs" : "hidden sm:inline"}>{t("title")}</span>
     </Button>
   );
 }

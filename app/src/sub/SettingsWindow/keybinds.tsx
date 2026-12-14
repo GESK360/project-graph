@@ -637,7 +637,6 @@ export const shortcutKeysGroups: ShortcutKeysGroup[] = [
       "windowOpacityAlphaDecrease",
       "openColorPanel",
       "clickAppMenuSettingsButton",
-      "clickTagPanelButton",
       "openOutlineWindow",
       "clickAppMenuRecentFileButton",
       "clickStartFilePanelButton",
@@ -838,7 +837,6 @@ export const shortcutKeysGroups: ShortcutKeysGroup[] = [
       "connectTopToBottom",
       "connectLeftToRight",
       "connectAllSelectedEntities",
-      "editUrlNodeLink",
     ],
   },
   {

@@ -99,6 +99,10 @@ export class Section extends ConnectableEntity implements ResizeAble {
    */
   @serializable
   sizeAdjust: "auto" | "manual" = "auto";
+  @serializable
+  headerGrid?: { rows: number; columns: number };
+  @serializable
+  gridCell?: { row: number; column: number };
   isHiddenBySectionCollapse = false;
 
   constructor(
@@ -115,6 +119,11 @@ export class Section extends ConnectableEntity implements ResizeAble {
       details = [] as Value,
       borderStyle = "solid" as "solid" | "dashed" | "none",
       sizeAdjust = "auto" as "auto" | "manual",
+      headerGrid = undefined as Section["headerGrid"],
+      gridCell = undefined as Section["gridCell"],
+      outlineMarked = false,
+      spacedRepetitionMarked = false,
+      outlineOrder = 0,
       createdAt = undefined as number | undefined,
       updatedAt = undefined as number | undefined,
       tableFields = undefined as TableFields | undefined,
@@ -127,14 +136,18 @@ export class Section extends ConnectableEntity implements ResizeAble {
     this.uuid = uuid;
     this.restoreEntityTableMetadata({ createdAt, updatedAt, tableFields, tableFieldsOwned });
 
+    this.headerGrid = headerGrid;
+    this.gridCell = gridCell;
+    this.text = text;
     if (collisionBoxNormal) {
       // 从序列化数据恢复：直接使用保存的 _collisionBoxNormal（含正确位置）
       this._collisionBoxNormal = collisionBoxNormal;
       // v3 持久化矩形快路径：补齐标题栏可拖动命中矩形，避免开页期重算 adjustLocationAndSize
       if (skipInitialAdjust && this._collisionBoxNormal.shapes.length === 4) {
         const rect = this.getNormalRectangle();
-        if (rect.size.x > 0 && rect.size.y > 0) {
-          this._collisionBoxNormal.shapes.push(new Rectangle(rect.location.clone(), new Vector(rect.size.x, 50)));
+        const height = this.titleHitHeight;
+        if (height > 0 && rect.size.x > 0 && rect.size.y > 0) {
+          this._collisionBoxNormal.shapes.push(new Rectangle(rect.location.clone(), new Vector(rect.size.x, height)));
         }
       }
     } else {
@@ -146,13 +159,15 @@ export class Section extends ConnectableEntity implements ResizeAble {
     this._collisionBoxWhenCollapsed = null;
 
     this.color = color;
-    this.text = text;
     this.locked = locked;
     this.isCollapsed = isCollapsed;
     this.details = details;
     this.children = children;
     this.borderStyle = borderStyle;
     this.sizeAdjust = sizeAdjust;
+    this.outlineMarked = outlineMarked;
+    this.spacedRepetitionMarked = spacedRepetitionMarked;
+    this.outlineOrder = outlineOrder;
     // 一定要放在最后；v3 水合第一遍（children 尚未挂载）可跳过重复计算，由第二遍或持久化几何接管
     if (!skipInitialAdjust) {
       this.adjustLocationAndSize();
@@ -252,15 +267,28 @@ export class Section extends ConnectableEntity implements ResizeAble {
     this.project?.docCommandBus?.markGeometryDirty(this);
   }
 
+  private get titleHitHeight() {
+    if (this.headerGrid) return this.text ? 56 : 14;
+    return this.gridCell ? 0 : 50;
+  }
+
+  setGridBounds(rect: Rectangle) {
+    this.applyNormalRectangle(rect, this.titleHitHeight);
+  }
+
   /**
    * 根据子内容 自动调整分组框的位置和大小
    * 如果没有子内容，则
    *   自动调整大小为 标题+padding，位置为 当前碰撞箱外接矩形的左上角
    */
   adjustLocationAndSize() {
+    if (this.headerGrid || this.gridCell) {
+      this.setGridBounds(this.getNormalRectangle());
+      return;
+    }
     let rectangle: Rectangle;
     const titleSize = getTextSize(this.text, Renderer.FONT_SIZE);
-    const titleBarHeight = 50;
+    const titleBarHeight = this.titleHitHeight;
     const minWidth = Math.max(titleSize.x + Renderer.NODE_PADDING * 2, Section.MIN_WIDTH);
 
     if (this.sizeAdjust === "manual") {
@@ -293,6 +321,7 @@ export class Section extends ConnectableEntity implements ResizeAble {
   }
 
   resizeHandle(delta: Vector) {
+    if (this.headerGrid || (this.gridCell && this.parentSection?.headerGrid)) return;
     if (this.isCollapsed || this.locked || this.nearestLockedAncestorSection !== null) {
       return;
     }

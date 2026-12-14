@@ -288,7 +288,6 @@ export const categories = {
       "stealthModeMaskShape",
     ],
     node: [
-      "enableTagTextNodesBigDisplay",
       "forceHideTextNodeBorder",
       "textNodeInitBorderStyle",
       "showTreeDirectionHint",
@@ -302,6 +301,8 @@ export const categories = {
       "sectionBigTitleThresholdRatio",
       "sectionBigTitleCameraScaleThreshold",
       "sectionBigTitleOpacity",
+      "sectionTitleOpacityMode",
+      "sectionTitleOpacity",
       "hideSectionContentsWhenBigTitleActive",
       "sectionBackgroundFillMode",
       "sectionInitBorderStyle",

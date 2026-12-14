@@ -9,7 +9,6 @@ vi.mock("@/core/stage/stageObject/abstract/StageEntity", () => ({ Entity: class 
 vi.mock("@/core/stage/stageObject/association/Edge", () => ({ Edge: class {} }));
 vi.mock("@/core/stage/stageObject/entity/Section", () => ({ Section: class {} }));
 vi.mock("@/core/stage/stageObject/entity/TextNode", () => ({ TextNode: class {} }));
-vi.mock("@/core/stage/stageObject/entity/UrlNode", () => ({ UrlNode: class {} }));
 
 import { ContentSearch, SearchScope } from "./contentSearchEngine";
 

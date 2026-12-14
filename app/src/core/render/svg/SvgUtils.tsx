@@ -1,4 +1,5 @@
 import { Renderer } from "@/core/render/canvas2d/renderer";
+import type { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { superellipseSvgPath } from "@/utils/superellipse";
 import { Settings } from "@/core/service/Settings";
 import { getTextSize, textToTextArray } from "@/utils/font";
@@ -77,17 +78,25 @@ export namespace SvgUtils {
     );
   }
 
-  export function textFromLeftTop(text: string, location: Vector, fontSize: number, color: Color) {
-    const textSize = getTextSize(text, fontSize);
+  export function textFromLeftTop(text: string, location: Vector, fontSize: number, color: Color, node?: TextNode) {
+    const textSize = getTextSize(text, fontSize, node?.fontFamily, node?.fontWeight);
+    const padding = node?.getPadding() ?? Renderer.NODE_PADDING;
     return (
       <text
-        x={(location.x + Renderer.NODE_PADDING).toFixed(1)}
-        y={(location.y + textSize.y / 2 + Renderer.NODE_PADDING).toFixed(1)}
+        x={(location.x + padding).toFixed(1)}
+        y={(location.y + textSize.y / 2 + padding).toFixed(1)}
         key={v4()}
         fill={color.toString()}
         fontSize={fontSize}
         textAnchor="start"
-        fontFamily={Settings.defaultFontFamily}
+        fontFamily={node?.fontFamily || Settings.defaultFontFamily}
+        fontWeight={node?.fontWeight || undefined}
+        fontStyle={node?.italic ? "italic" : undefined}
+        textDecoration={
+          [node?.underline || node?.hyperlink ? "underline" : "", node?.strikethrough ? "line-through" : ""]
+            .join(" ")
+            .trim() || undefined
+        }
       >
         {text}
       </text>
@@ -127,15 +136,21 @@ export namespace SvgUtils {
     color: Color,
     limitWidth: number = Infinity,
     lineHeight: number = 1.5,
+    node?: TextNode,
   ) {
     // 如果没有宽度限制，使用原来的简单分割逻辑
-    const lines = limitWidth === Infinity ? text.split("\n") : textToTextArray(text, fontSize, limitWidth);
+    const lines =
+      limitWidth === Infinity
+        ? text.split("\n")
+        : textToTextArray(text, fontSize, limitWidth, node?.fontFamily, node?.fontWeight);
 
-    const textSizeHeight = getTextSize(text, fontSize).y;
+    const textSizeHeight = getTextSize(text, fontSize, node?.fontFamily, node?.fontWeight).y;
     const result: React.ReactNode[] = [];
     for (let y = 0; y < lines.length; y++) {
       const line = lines[y];
-      result.push(textFromLeftTop(line, location.add(new Vector(0, y * textSizeHeight * lineHeight)), fontSize, color));
+      result.push(
+        textFromLeftTop(line, location.add(new Vector(0, y * textSizeHeight * lineHeight)), fontSize, color, node),
+      );
     }
     return <>{result.map((item) => item)}</>;
   }

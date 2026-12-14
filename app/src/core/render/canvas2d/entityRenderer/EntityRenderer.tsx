@@ -6,6 +6,9 @@ import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { HeaderTableNode, type TableAddress } from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { tableButtons } from "@/core/service/controlService/controller/TableInteraction";
+import { resolveFont } from "@/utils/font";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
@@ -13,7 +16,6 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
-import { UrlNode } from "@/core/stage/stageObject/entity/UrlNode";
 import { DetailsManager } from "@/core/stage/stageObject/tools/entityDetailsManager";
 import { Color, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -101,6 +103,7 @@ export class EntityRenderer {
   private shouldSkipEntity(entity: Entity, viewRectangle: Rectangle): boolean {
     return (
       entity instanceof Section ||
+      entity instanceof HeaderTableNode ||
       entity instanceof PenStroke ||
       this.project.sectionMethods.isEntityHiddenByBigTitleSection(entity) ||
       this.project.renderer.isOverView(viewRectangle, entity)
@@ -121,6 +124,13 @@ export class EntityRenderer {
 
     // 1. 先渲染可视背景图片
     for (const entity of visibleEntities) {
+      if (
+        entity instanceof HeaderTableNode &&
+        !entity.isHiddenBySectionCollapse &&
+        !this.project.stageManager.isHiddenByBranchCollapse(entity) &&
+        !this.project.sectionMethods.isEntityHiddenByBigTitleSection(entity)
+      )
+        this.renderTable(entity);
       if (this.isBackgroundImageNode(entity) && !this.project.renderer.isOverView(viewRectangle, entity)) {
         this.renderEntity(entity);
       }
@@ -158,11 +168,113 @@ export class EntityRenderer {
         this.project.entityDetailsButtonRenderer.render(section);
       }
       this.renderEntityDebug(section);
-      this.renderEntityTagShap(section);
+      this.renderNodeMarks(section);
     }
 
     // 4. 渲染可视涂鸦实体（已由 RBush 视口裁剪，批量走世界空间 Path2D 缓存）
     this.renderVisiblePenStrokes(visiblePenStrokes);
+  }
+
+  private renderTable(table: HeaderTableNode) {
+    const ctx = this.project.canvas.ctx;
+    const {
+      StageObjectBorder: ink,
+      Background,
+      CollideBoxSelected: accent,
+    } = this.project.stageStyleManager.currentStyle;
+    const scale = this.project.camera.currentScale;
+    const rect = this.project.renderer.transformWorld2View(table.rectangle);
+    const header = table.grid.rows[0].size * scale;
+    const sidebar = table.grid.columns[0].size * scale;
+    ctx.save();
+    ctx.fillStyle = ink.toNewAlpha(0.12).toString();
+    ctx.fillRect(rect.left, rect.top, rect.width, header);
+    ctx.fillRect(rect.left, rect.top + header, sidebar, rect.height - header);
+    ctx.strokeStyle = ink.toNewAlpha(0.4).toString();
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (table.borderStyle !== "none") {
+      if (table.borderStyle === "dashed") ctx.setLineDash([6, 4]);
+      for (const [x1, y1, x2, y2] of table.gridLines()) {
+        ctx.moveTo(rect.left + (x1 - table.origin.x) * scale, rect.top + (y1 - table.origin.y) * scale);
+        ctx.lineTo(rect.left + (x2 - table.origin.x) * scale, rect.top + (y2 - table.origin.y) * scale);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.font = resolveFont(24 * scale, "", "bold");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = ink.toString();
+    const draw = (cell: TableAddress) => {
+      const bounds = this.project.renderer.transformWorld2View(table.bounds(cell));
+      if (
+        bounds.right < 0 ||
+        bounds.bottom < 0 ||
+        bounds.left > this.project.renderer.w ||
+        bounds.top > this.project.renderer.h
+      )
+        return;
+      const lines = table.title(cell).split("\n");
+      lines.forEach((line, i) =>
+        ctx.fillText(
+          line,
+          bounds.center.x,
+          bounds.center.y + (i - (lines.length - 1) / 2) * 30 * scale,
+          Math.max(1, bounds.width - 14 * scale),
+        ),
+      );
+    };
+    if (scale > 0.16) {
+      table.grid.columns.forEach((_, column) => draw({ row: 0, column }));
+      table.grid.rows.forEach((_, row) => {
+        if (row) draw({ row, column: 0 });
+      });
+    }
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = accent.toString();
+    if (table.isSelected) ctx.strokeRect(rect.left, rect.top, rect.width, rect.height);
+    if (table.headerSelection) {
+      const { axis } = table.headerSelection;
+      for (const header of table.selectedHeaders) {
+        const band = this.project.renderer.transformWorld2View(table.axisBounds(axis, header[axis]));
+        ctx.fillStyle = accent.toNewAlpha(0.12).toString();
+        ctx.fillRect(band.left, band.top, band.width, band.height);
+        ctx.strokeRect(band.left, band.top, band.width, band.height);
+        const title = this.project.renderer.transformWorld2View(table.bounds(header));
+        ctx.fillStyle = accent.toNewAlpha(0.22).toString();
+        ctx.fillRect(title.left, title.top, title.width, title.height);
+        ctx.strokeRect(title.left, title.top, title.width, title.height);
+      }
+    }
+    if (table.activeCell) {
+      const cell = this.project.renderer.transformWorld2View(table.bounds(table.activeCell));
+      ctx.strokeRect(cell.left, cell.top, cell.width, cell.height);
+    }
+    for (const hit of this.project.controller.cutting?.warningHeaders?.get(table) ?? []) {
+      const band = this.project.renderer.transformWorld2View(
+        table.axisBounds(hit.row ? "row" : "column", hit.row || hit.column),
+      );
+      ctx.fillStyle = this.project.stageStyleManager.currentStyle.effects.warningShadow.toNewAlpha(0.25).toString();
+      ctx.fillRect(band.left, band.top, band.width, band.height);
+    }
+    ctx.restore();
+    if (Settings.viewerMode || table.nearestLockedAncestorSection) return;
+    for (const p of Object.values(tableButtons(this.project, table))) {
+      this.project.shapeRenderer.renderCircle(p, 10 * scale, Background, ink, scale);
+      this.project.curveRenderer.renderSolidLine(
+        p.subtract(new Vector(5 * scale, 0)),
+        p.add(new Vector(5 * scale, 0)),
+        ink,
+        1.5 * scale,
+      );
+      this.project.curveRenderer.renderSolidLine(
+        p.subtract(new Vector(0, 5 * scale)),
+        p.add(new Vector(0, 5 * scale)),
+        ink,
+        1.5 * scale,
+      );
+    }
   }
 
   private renderVisiblePenStrokes(visiblePenStrokes: PenStroke[]) {
@@ -235,9 +347,6 @@ export class EntityRenderer {
       if (Settings.showDebug) {
         this.renderEntityDebug(penStroke);
       }
-      if (this.project.tagManager.hasTag(penStroke.uuid)) {
-        this.renderEntityTagShap(penStroke);
-      }
     }
   }
 
@@ -259,8 +368,6 @@ export class EntityRenderer {
       this.renderConnectPoint(entity);
     } else if (entity instanceof ImageNode) {
       this.renderImageNode(entity);
-    } else if (entity instanceof UrlNode) {
-      this.project.urlNodeRenderer.render(entity);
     } else if (entity instanceof PenStroke) {
       this.renderPenStroke(entity);
     } else if (entity instanceof SvgNode) {
@@ -281,7 +388,7 @@ export class EntityRenderer {
     // 渲染详细信息
     this.renderEntityDetails(entity);
     this.renderEntityDebug(entity);
-    this.renderEntityTagShap(entity);
+    this.renderNodeMarks(entity);
     // 所有 ConnectableEntity 选中时渲染生长方向三角形
     if (
       entity instanceof ConnectableEntity &&
@@ -421,7 +528,7 @@ export class EntityRenderer {
     }
   }
 
-  private renderPenStrokeBody(penStroke: PenStroke) {
+  renderPenStrokeBody(penStroke: PenStroke) {
     if (typeof Path2D !== "undefined") {
       const ctx = this.project.canvas.ctx;
       const renderer = this.project.renderer;
@@ -515,21 +622,31 @@ export class EntityRenderer {
     );
   }
 
-  renderEntityTagShap(entity: Entity) {
-    if (!this.project.tagManager.hasTag(entity.uuid)) {
+  private renderNodeMarks(entity: Entity) {
+    if (
+      (!entity.spacedRepetitionMarked && !entity.outlineMarked) ||
+      entity.isHiddenBySectionCollapse ||
+      this.project.camera.currentScale < 0.1
+    )
       return;
+    const { x, y } = this.project.renderer.transformWorld2View(entity.collisionBox.getRectangle().leftBottom);
+    const ctx = this.project.canvas.ctx;
+    ctx.save();
+    const scale = this.project.camera.currentScale;
+    ctx.translate(x, y + 3 * scale);
+    ctx.scale(0.62 * scale, 0.62 * scale);
+    ctx.strokeStyle = this.project.stageStyleManager.currentStyle.StageObjectBorder.toString();
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (entity.spacedRepetitionMarked) {
+      ctx.stroke(new Path2D("M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"));
+      ctx.translate(28, 0);
     }
-    const rect = entity.collisionBox.getRectangle();
-    this.project.shapeRenderer.renderPolygonAndFill(
-      [
-        this.project.renderer.transformWorld2View(rect.leftTop.add(new Vector(0, 8))),
-        this.project.renderer.transformWorld2View(rect.leftCenter.add(new Vector(-15, 0))),
-        this.project.renderer.transformWorld2View(rect.leftBottom.add(new Vector(0, -8))),
-      ],
-      new Color(255, 0, 0, 0.5),
-      this.project.stageStyleManager.currentStyle.StageObjectBorder,
-      2 * this.project.camera.currentScale,
-    );
+    if (entity.outlineMarked) {
+      ctx.stroke(new Path2D("M3 4h6M5 8v11h5M5 12h5M14 12h7M14 19h7"));
+    }
+    ctx.restore();
   }
 
   /**

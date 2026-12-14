@@ -28,6 +28,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import StageTablePanel from "./stage-table-panel";
+import WorkspaceOutlineRail from "./workspace/WorkspaceOutlineRail";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -104,17 +105,23 @@ function SplitView({
   renderNode,
   workspaceWidth,
   resizeWorkspace,
+  atWindowTop,
 }: {
   node: Extract<TabGroupNode, { type: "split" }>;
   renderNode: (node: TabGroupNode) => React.ReactNode;
   workspaceWidth: number;
   resizeWorkspace: (width: number) => void;
+  atWindowTop: boolean;
 }) {
   const { t } = useTranslation("workspace");
   const horizontal = node.direction === "horizontal";
   const workspaceIndex = horizontal
     ? node.children.findIndex((child) => child.id === FIXED_SIDE_GROUP_IDS.workspace)
     : -1;
+  const belowTitlebar = atWindowTop && workspaceIndex >= 0;
+  const workspaceStyle: React.CSSProperties | undefined = belowTitlebar
+    ? { alignSelf: "flex-end", height: "calc(100% - var(--pg-workspace-top))" }
+    : undefined;
   const drag = useRef<{ id: number; startX: number; width: number; rect: DOMRect } | null>(null);
 
   function renderPanel(index: 0 | 1) {
@@ -122,20 +129,29 @@ function SplitView({
     if (workspaceIndex === index) flex = `0 0 ${workspaceWidth}px`;
     else if (workspaceIndex < 0 && index === 0) flex = `0 1 ${node.sizes[0]}%`;
     return (
-      <div className="min-h-0 min-w-0" style={{ flex }}>
+      <div className="min-h-0 min-w-0" style={{ flex, ...(workspaceIndex === index ? workspaceStyle : undefined) }}>
         {renderNode(node.children[index])}
       </div>
     );
   }
 
   return (
-    <div className={cn("flex size-full min-h-0 min-w-0", horizontal ? "flex-row" : "flex-col")}>
+    <div
+      className={cn(
+        "flex size-full min-h-0 min-w-0",
+        horizontal ? "flex-row" : "flex-col",
+        belowTitlebar &&
+          "[--pg-workspace-top:var(--pg-titlebar-band-h)] has-[[data-pg-tabs-separate-row]]:[--pg-workspace-top:calc(var(--pg-titlebar-band-h)+var(--pg-titlebar-tab-row-h))]",
+      )}
+    >
       {renderPanel(0)}
       <div
         className={cn(
-          "bg-background z-20 shrink-0 touch-none",
+          "bg-border hover:bg-primary/50 z-20 shrink-0 touch-none transition-colors",
+          horizontal && atWindowTop && !belowTitlebar && "mt-[var(--pg-titlebar-band-h)]",
           horizontal ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize",
         )}
+        style={workspaceStyle}
         role={workspaceIndex >= 0 ? "separator" : undefined}
         tabIndex={workspaceIndex >= 0 ? 0 : undefined}
         aria-label={workspaceIndex >= 0 ? t("title") : undefined}
@@ -224,12 +240,14 @@ function DropPreview({ groupId }: { groupId: string }) {
 }
 
 export default function DockedArea({
+  viewerMode = false,
   onTabClick,
   onTabClose,
   onTabCloseMany,
   onTitleBarMouseDown,
   isClassroomMode,
 }: {
+  viewerMode?: boolean;
   onTabClick: (tab: Tab) => void;
   onTabClose: (tab: Tab) => void | boolean | Promise<void | boolean>;
   onTabCloseMany?: (tabs: Tab[]) => void | Promise<void>;
@@ -296,11 +314,12 @@ export default function DockedArea({
     const observer = new ResizeObserver(update);
     observer.observe(container);
     observer.observe(tabSpace);
+    for (const bar of topBars) observer.observe(bar);
     update();
     return () => observer.disconnect();
   }, [root, showStageTable, stageTableWidth]);
 
-  const renderNode = (node: TabGroupNode, atWindowTop = true): React.ReactNode => {
+  const renderNode = (node: TabGroupNode, atWindowTop = true, extendTabs?: "left" | "right"): React.ReactNode => {
     if (node.type === "split") {
       const hasWorkspaceChild =
         node.direction === "horizontal" &&
@@ -308,26 +327,41 @@ export default function DockedArea({
       return (
         <SplitView
           key={hasWorkspaceChild ? "pg-split-workspace" : node.id}
+          atWindowTop={atWindowTop}
           node={node}
           workspaceWidth={workspaceWidth}
           resizeWorkspace={(width) => setWorkspaceWidth(clampWorkspaceWidth(width))}
-          renderNode={(child) =>
-            renderNode(child, atWindowTop && (node.direction === "horizontal" || child === node.children[0]))
-          }
+          renderNode={(child) => {
+            const first = child === node.children[0];
+            const top = atWindowTop && (node.direction === "horizontal" || first);
+            if (!top || child.id === FIXED_SIDE_GROUP_IDS.workspace) return renderNode(child, false);
+            if (hasWorkspaceChild) return renderNode(child, true, first ? "right" : "left");
+            const onOuterEdge =
+              node.direction === "vertical" || (first ? extendTabs === "left" : extendTabs === "right");
+            return renderNode(child, true, onOuterEdge ? extendTabs : undefined);
+          }}
         />
       );
     }
+    // 文件树和分隔条仅占画布宽度，靠近它的标签栏仍可使用完整的标题栏。
+    const tabStyle: React.CSSProperties | undefined = extendTabs
+      ? { [extendTabs === "left" ? "marginLeft" : "marginRight"]: `calc(-${workspaceWidth}px - 0.25rem)` }
+      : undefined;
     if (node.id === EMPTY_MAIN_GROUP_ID) {
       return (
         <section
           key={node.id}
           data-pg-empty-main-area=""
-          className="bg-background relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
+          className={cn(
+            "bg-background relative flex size-full min-h-0 min-w-0 flex-col",
+            !extendTabs && "overflow-hidden",
+          )}
         >
           {atWindowTop && (
             <div
               aria-hidden="true"
-              className="h-[var(--pg-titlebar-band-h)] shrink-0 cursor-grab active:cursor-grabbing"
+              className="bg-background relative h-[var(--pg-titlebar-band-h)] shrink-0 cursor-grab active:cursor-grabbing"
+              style={tabStyle}
               onMouseDown={onTitleBarMouseDown}
             />
           )}
@@ -347,7 +381,8 @@ export default function DockedArea({
         key={node.id}
         data-pg-tab-group-id={node.id}
         className={cn(
-          "group/docked-panel relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden",
+          "relative flex size-full min-h-0 min-w-0 flex-col",
+          !extendTabs && "overflow-hidden",
           activeTab &&
             !(activeTab instanceof Project) &&
             "bg-background has-[[data-pg-settings-view]]:bg-transparent has-[[data-pg-workspace-view]]:bg-transparent",
@@ -357,19 +392,13 @@ export default function DockedArea({
           if (activeTab && store.get(activeTabAtom) !== activeTab) TabWorkspace.focus(activeTab.id);
         }}
       >
-        {node.id === FIXED_SIDE_GROUP_IDS.workspace && groupTabs.length <= 1 ? (
-          atWindowTop && (
-            <div
-              aria-hidden="true"
-              className="border-border/60 bg-background h-[var(--pg-titlebar-band-h)] shrink-0 cursor-grab border-b active:cursor-grabbing"
-              onMouseDown={onTitleBarMouseDown}
-            />
-          )
-        ) : (
+        {(node.id !== FIXED_SIDE_GROUP_IDS.workspace || groupTabs.length > 1) && (
           <div
             data-pg-window-top-tabs={atWindowTop ? "" : undefined}
+            style={tabStyle}
             className={cn(
-              "group-has-[[data-pg-workspace-view]]/docked-panel:bg-background pointer-events-none relative z-10 flex shrink-0 flex-col",
+              "pointer-events-none relative z-10 flex shrink-0 flex-col",
+              !isClassroomMode && "bg-background",
               atWindowTop &&
                 "group [&_[data-pg-tab-bar]]:cursor-inherit pointer-events-auto h-[var(--pg-titlebar-band-h)] cursor-grab active:cursor-grabbing data-[pg-tabs-separate-row]:h-auto",
             )}
@@ -411,10 +440,15 @@ export default function DockedArea({
         <div
           className={cn(
             "min-h-0 min-w-0 overflow-hidden",
-            activeTab instanceof Project ? "absolute inset-0" : "relative flex-1",
+            isClassroomMode && activeTab instanceof Project ? "absolute inset-0" : "relative flex-1",
           )}
         >
           {activeTab && React.createElement(activeTab.getComponent())}
+          {activeProject && activeTab === activeProject && !isClassroomMode && !isWorkspaceTableFocused && (
+            <div className="pointer-events-none absolute top-0 bottom-14 left-2 z-10 w-40 max-w-[40%]">
+              <WorkspaceOutlineRail key={activeProject.id} project={activeProject} viewerMode={viewerMode} />
+            </div>
+          )}
           {activeTab instanceof Project && (
             <ProjectStatus key={activeTab.id} project={activeTab} isClassroomMode={isClassroomMode} />
           )}
@@ -451,7 +485,7 @@ export default function DockedArea({
       {showStageTable && activeProject && (
         <>
           <div
-            className="bg-background z-20 w-1 shrink-0 cursor-col-resize touch-none"
+            className="bg-background z-20 mt-[var(--pg-titlebar-band-h)] w-1 shrink-0 cursor-col-resize touch-none"
             role="separator"
             tabIndex={0}
             aria-label={tTable("expandPanel")}
