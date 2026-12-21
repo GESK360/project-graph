@@ -511,12 +511,17 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
           this.project.autoAlign.alignAllSelectedToGrid();
         }
 
+        let withinTableCell = false;
         if (
           this.tableOrigins &&
           !Settings.persistentDragToConnectMindMap &&
           !Settings.persistentDragToConnectMindMapAligned
         ) {
-          constrainTableDrag(this.project, this.project.stageManager.getSelectedEntities(), this.tableOrigins);
+          withinTableCell = constrainTableDrag(
+            this.project,
+            this.project.stageManager.getSelectedEntities(),
+            this.tableOrigins,
+          );
         } else
           dropTableNodes(
             this.project,
@@ -524,7 +529,7 @@ export class ControllerEntityClickSelectAndMoveClass extends ControllerClass {
             this.project.stageManager.getSelectedEntities(),
             this.tableOrigins,
           );
-        this.project.historyManager.recordStep(); // 记录一次历史
+        this.project.historyManager.recordStep("", { withinTableCell });
       }
     }
 

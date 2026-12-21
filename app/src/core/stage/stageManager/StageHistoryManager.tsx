@@ -22,8 +22,9 @@ export class HistoryManager {
   /**
    * 将当前脏追踪集编译为最小 `DocCommand` 批处理并记入行级历史。
    */
-  public recordStep(label = ""): void {
-    this.project.stageManager?.reconcileHeaderGrids?.();
+  public recordStep(label = "", options?: { withinTableCell?: boolean }): void {
+    // 格内拖动已经受单元格边界约束，提交时全表适配会挪动其他格的内容。
+    if (!options?.withinTableCell) this.project.stageManager?.reconcileHeaderGrids?.();
     const committed = this.project.docCommandBus?.commitDirtyStep({ label }) ?? false;
     if (!committed && (!this.project.isSqliteV3 || this.project.isDraft || !this.project.docCommandBus)) {
       this.project.projectState = ProjectState.Unsaved;

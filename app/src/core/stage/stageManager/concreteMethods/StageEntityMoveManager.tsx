@@ -235,7 +235,12 @@ export class EntityMoveManager {
       }
     }
     if (selectedConnectables.length > 0) {
-      this.moveWithChildrenOf(selectedConnectables, delta, skipDashed);
+      const first = selectedConnectables[0];
+      const table = this.project.stageManager.tableFor?.(first);
+      const cell = table?.grid.members.find((member) => member.uuid === first.uuid);
+      if (!cell || !table?.moveBranchWithinCell(cell, selectedConnectables, delta, skipDashed)) {
+        this.moveWithChildrenOf(selectedConnectables, delta, skipDashed);
+      }
     }
     if (selectedNonConnectables.length > 0) {
       const movedEntities = new Set(

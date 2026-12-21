@@ -902,6 +902,12 @@ export class MindMapDrag {
     };
     if (!attachment) {
       if (offset.isZero()) return;
+      // 同格平移不改变归属或分组框边界，重排外层树会把其他格里的节点一起带走。
+      if (table && cell && table.moveBranchWithinCell(cell, this.roots, offset)) {
+        table.activeCell = cell;
+        historyManager.recordStep("", { withinTableCell: true });
+        return;
+      }
       const targetSection = table ? table.parentSection : this.getDropSection(world, branch);
       const changedContainers = collectChangedContainers(targetSection);
       const prevCenters = changedContainers.size > 0 ? collectTreeCenters(this.project, changedContainers) : undefined;

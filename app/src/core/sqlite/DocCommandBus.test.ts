@@ -4,6 +4,7 @@ import { Color, Vector } from "@graphif/data-structures";
 import { Line, Rectangle } from "@graphif/shapes";
 import { Settings } from "@/core/service/Settings";
 import { MindMapDrag } from "@/core/service/controlService/controller/concrete/MindMapDrag";
+import { AutoLayoutFastTree } from "@/core/service/controlService/autoLayoutEngine/autoLayoutFastTreeMode";
 import { ControllerCuttingClass } from "@/core/service/controlService/controller/concrete/ControllerCutting";
 
 vi.mock("@/core/Project", () => ({
@@ -451,6 +452,136 @@ describe("DocCommandBus & M2 row-level undo/redo performance and semantic update
     for (const node of branch) node.move(new Vector(-60, -90));
     table.settle(second, "edit");
     assertFits();
+  });
+
+  it.each(["ordinary", "preserve", "align"] as const)(
+    "isolates a %s drag inside a grouped table cell",
+    async (mode) => {
+      const project = createM2Harness();
+      project.camera = { location: Vector.getZero(), currentScale: 1 };
+      project.entityMoveManager = new EntityMoveManager(project);
+      project.autoLayoutFastTree = new AutoLayoutFastTree(project);
+      const table = insertHeaderTable(project);
+      table.resize("row", 1, 500);
+      const group = new Section(project, { text: "Group", children: [table] });
+      project.stageManager.add(group);
+      const moving = new TextNode(project, { text: "left" });
+      const peer = new TextNode(project, { text: "right" });
+      const below = new TextNode(project, { text: "below" });
+      project.stageManager.add(moving);
+      project.stageManager.add(peer);
+      project.stageManager.add(below);
+      const cell = table.bounds({ row: 1, column: 1 });
+      projectIntoTable(project, cell.center, [moving]);
+      projectIntoTable(project, table.bounds({ row: 1, column: 2 }).center, [peer]);
+      projectIntoTable(project, table.bounds({ row: 2, column: 1 }).center, [below]);
+      expect(moving.parentSection).toBe(group);
+      project.stageManager.add(
+        new LineEdge(project, {
+          associationList: [group, peer],
+          sourceRectangleRate: new Vector(0.5, 0.99),
+          targetRectangleRate: new Vector(0.5, 0.01),
+        }),
+      );
+      project.stageManager.clearSelectAll();
+      moving.isSelected = true;
+      // 模拟打开已有文件，另一格的节点还在格内，但距离底边不足 10。
+      const right = table.bounds({ row: 1, column: 2 });
+      peer.moveTo(new Vector(peer.rectangle.left, right.bottom - peer.rectangle.height - 2));
+      project.docCommandBus.resetBaseline();
+      const initial = moving.rectangle.center;
+      const otherPositions = [peer.rectangle.clone(), below.rectangle.clone()];
+      const bounds = table.rectangle.clone();
+      const check = () => {
+        expect([peer.rectangle, below.rectangle]).toEqual(otherPositions);
+        expect(table.rectangle).toEqual(bounds);
+      };
+      Settings.persistentDragToConnectMindMap = mode === "preserve";
+      Settings.persistentDragToConnectMindMapAligned = mode === "align";
+      Settings.isEnableEntityCollision = true;
+      try {
+        const delta = new Vector(20, -80);
+        if (mode === "ordinary") {
+          const starts = new Map([[moving, moving.rectangle.location.clone()]]);
+          project.entityMoveManager.moveSelectedEntities(delta);
+          const withinTableCell = constrainTableDrag(project, [moving], starts);
+          project.historyManager.recordStep("", { withinTableCell });
+        } else {
+          new MindMapDrag(project, moving, initial, mode).drop(initial.add(delta));
+        }
+        check();
+        expect(moving.rectangle.center).toEqual(initial.add(delta));
+        await project.docCommandBus.undo();
+        check();
+        expect(moving.rectangle.center).toEqual(initial);
+        await project.docCommandBus.redo();
+        check();
+        expect(moving.rectangle.center).toEqual(initial.add(delta));
+      } finally {
+        Settings.persistentDragToConnectMindMap = false;
+        Settings.persistentDragToConnectMindMapAligned = false;
+        Settings.isEnableEntityCollision = false;
+      }
+    },
+  );
+
+  it("keeps a crowded cell from expanding during an ordinary drag", () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    project.stageManager.add(new Section(project, { children: [table] }));
+    const cell = table.bounds({ row: 1, column: 1 });
+    const [moving, other, below] = ["left", "right", "below"].map((text) => {
+      const node = new TextNode(project, { text });
+      project.stageManager.add(node);
+      return node;
+    });
+    projectIntoTable(project, cell.center.add(new Vector(-65, 0)), [moving]);
+    projectIntoTable(project, cell.center.add(new Vector(65, 0)), [other]);
+    projectIntoTable(project, table.bounds({ row: 2, column: 1 }).center, [below]);
+    const start = moving.rectangle.location.clone();
+    const before = below.rectangle.clone();
+    moving.move(new Vector(65, 0));
+    const withinTableCell = constrainTableDrag(project, [moving], new Map([[moving, start]]));
+    project.historyManager.recordStep("", { withinTableCell });
+    expect(table.bounds({ row: 1, column: 1 })).toEqual(cell);
+    expect(below.rectangle).toEqual(before);
+    expect(moving.rectangle.isCollideWith(other.rectangle)).toBe(false);
+  });
+
+  it.each(["tree", "mind map"])("stops a %s drag at a split cell boundary even across a link", (mode) => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    project.entityMoveManager = new EntityMoveManager(project);
+    const table = insertHeaderTable(project);
+    project.stageManager.add(new Section(project, { children: [table] }));
+    table.resize("row", 1, 500);
+    const cell = { row: 1, column: 1 };
+    table.splitCell(cell, 2, 1);
+    const top = table.bounds(cell);
+    const bottom = table.bounds({ ...cell, part: 1 });
+    const [root, child, peer] = [
+      top.center.add(new Vector(-60, 0)),
+      top.center.add(new Vector(60, 0)),
+      bottom.center,
+    ].map((point) => {
+      const node = new TextNode(project, { text: "node" });
+      project.stageManager.add(node);
+      projectIntoTable(project, point, [node]);
+      return node;
+    });
+    project.stageManager.add(LineEdge.fromTwoEntity(project, root, child));
+    project.stageManager.add(LineEdge.fromTwoEntity(project, child, peer));
+    project.stageManager.clearSelectAll();
+    root.isSelected = true;
+    const dest = new Vector(root.rectangle.center.x, top.bottom - 1);
+    if (mode === "tree") project.entityMoveManager.moveEntitiesWithChildren(dest.subtract(root.rectangle.center));
+    else new MindMapDrag(project, root, root.rectangle.center).drop(dest);
+    expect(root.rectangle.bottom).toBe(top.bottom - 10);
+    expect(child.rectangle.bottom).toBe(root.rectangle.bottom);
+    expect(peer.rectangle.center).toEqual(bottom.center);
+    expect(table.membersAt({ ...cell, part: 1 })).toEqual([peer]);
+    expect(table.bounds(cell)).toEqual(top);
   });
 
   it("continues mind map dragging into, within, and out of a table", () => {

@@ -223,6 +223,33 @@ export class HeaderTableNode extends ConnectableEntity {
           item instanceof Entity && !(item instanceof HeaderTableNode) && !item.nearestLockedAncestorSection,
       );
   }
+  moveBranchWithinCell(cell: TableAddress, roots: ConnectableEntity[], delta: Vector, skipDashed = true) {
+    if (!roots.length) return false;
+    const members = new Set(this.membersAt(cell));
+    if (!roots.every((root) => members.has(root))) return false;
+
+    // 连线可以跨格，拖动只沿当前格内的连线传递。
+    const moving = new Set(roots);
+    for (const node of moving) {
+      for (const child of this.project.graphMethods.nodeChildrenArray(node, skipDashed)) {
+        if (members.has(child)) moving.add(child);
+      }
+    }
+    const box = Rectangle.getBoundingRectangle([...moving].map((node) => node.collisionBox.getRectangle()));
+    const rect = this.bounds(cell);
+    const offset = delta
+      .limitX(rect.left + 10 - box.left, rect.right - 10 - box.right)
+      .limitY(rect.top + 10 - box.top, rect.bottom - 10 - box.bottom);
+    if (!offset.isZero()) {
+      this.project.sectionMoveDepth++;
+      try {
+        for (const node of moving) this.project.entityMoveManager.moveEntityUtils(node, offset, false, false);
+      } finally {
+        this.project.sectionMoveDepth--;
+      }
+    }
+    return true;
+  }
   bounds(cell: TableAddress) {
     const { row, column, part = 0 } = cell;
     const split = this.splitAt(cell);
@@ -535,7 +562,7 @@ export class HeaderTableNode extends ConnectableEntity {
       if (height > rect.height + 1e-6) this.resize("row", cell.row, height * (split?.rows ?? 1), true);
     }
   }
-  settle(entity: Entity, mode: "drag" | "edit" | "drop") {
+  settle(entity: Entity, mode: "drag" | "edit" | "drop", previous?: Vector) {
     const cell = this.grid.members.find((m) => m.uuid === entity.uuid);
     if (!cell) return;
     const rect = this.bounds(cell);
@@ -556,6 +583,7 @@ export class HeaderTableNode extends ConnectableEntity {
           (item): item is Entity =>
             item instanceof Entity && !(item instanceof HeaderTableNode) && !item.isHiddenBySectionCollapse,
         );
+      const placements = new Map<Entity, Vector>();
       for (const other of others) {
         const b = other.collisionBox.getRectangle();
         const blocked = (p: Vector) =>
@@ -574,20 +602,31 @@ export class HeaderTableNode extends ConnectableEntity {
             2 * Math.max(0, p.x + b.width + 10 - rect.right, p.y + b.height + 10 - rect.bottom);
           const next = candidates
             .filter((p) => p.x >= minX && p.y >= minY)
+            .filter((p) => mode !== "drag" || (p.x + b.width <= rect.right - 10 && p.y + b.height <= rect.bottom - 10))
             .sort((a, b) => cost(a) - cost(b))
             .find((p) => !blocked(p));
-          if (next) other.moveTo(next);
+          if (next) {
+            placements.set(other, next);
+            fixed.push(new Rectangle(next, b.size));
+            continue;
+          }
+          if (mode === "drag" && previous) {
+            entity.moveTo(previous);
+            return cell;
+          }
         }
-        fixed.push(other.collisionBox.getRectangle());
+        fixed.push(b);
       }
+      for (const [other, next] of placements) other.moveTo(next);
     }
-    this.fitContents(cell);
+    if (mode !== "drag") this.fitContents(cell);
     if (mode === "edit") {
       const row = this.grid.rows[cell.row],
         column = this.grid.columns[cell.column];
       if (row.minimum !== undefined) this.resize("row", cell.row, row.minimum, true);
       if (column.minimum !== undefined) this.resize("column", cell.column, column.minimum, true);
     }
+    return cell;
   }
   place(entity: Entity, cell: TableAddress) {
     if (!cell.row || !cell.column || entity instanceof HeaderTableNode || entity.nearestLockedAncestorSection) return;
@@ -634,14 +673,27 @@ export function tableAt(project: Project, point: Vector) {
 export function constrainTableDrag(project: Project, entities: Entity[], origins: Map<Entity, Vector>) {
   const tables = project.stageManager.getHeaderTables?.();
   if (!tables?.length || Settings.persistentDragToConnectMindMap || Settings.persistentDragToConnectMindMapAligned)
-    return;
+    return false;
+  let withinTableCell = entities.length > 0;
+  let dragTable: HeaderTableNode | undefined;
+  let dragCell: TableAddress | undefined;
   for (const entity of entities) {
-    if (entity instanceof HeaderTableNode || entity.nearestLockedAncestorSection) continue;
-    const owner = project.stageManager.tableFor(entity);
-    if (owner) {
-      if (!entities.includes(owner)) owner.settle(entity, "drag");
+    if (entity instanceof HeaderTableNode || entity.nearestLockedAncestorSection) {
+      withinTableCell = false;
       continue;
     }
+    const owner = project.stageManager.tableFor(entity);
+    if (owner) {
+      if (!entities.includes(owner)) {
+        const cell = owner.settle(entity, "drag", origins.get(entity));
+        dragTable ??= owner;
+        dragCell ??= cell;
+        if (owner !== dragTable || !cell || !dragCell || !sameCell(cell, dragCell)) withinTableCell = false;
+        origins.set(entity, entity.collisionBox.getRectangle().location.clone());
+      }
+      continue;
+    }
+    withinTableCell = false;
     for (const table of tables) {
       if (
         entities.includes(table) ||
@@ -670,6 +722,7 @@ export function constrainTableDrag(project: Project, entities: Entity[], origins
       entity.moveTo(options[0].position);
     }
   }
+  return withinTableCell;
 }
 
 export function dropTableBranch(project: Project, point: Vector, branch: Entity[]) {
