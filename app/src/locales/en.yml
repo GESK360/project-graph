@@ -119,6 +119,16 @@ ribbon:
   moveOutlineUp: Move up within this level
   moveOutlineDown: Move down within this level
   outlineOrder: Reorder outline items
+  shortcutPrefix: "Shortcut: "
+  setShortcut: Set shortcut
+  shortcutDialogTitle: Set Shortcut · {{label}}
+  shortcutKeyLabel: Current shortcut
+  shortcutEnabled: Enable shortcut
+  shortcutClear: Clear
+  shortcutResetDefault: Reset default
+  shortcutSave: Save
+  shortcutCancel: Cancel
+  shortcutConflictHint: "Overlaps with {{count}} enabled shortcut(s) ({{key}}):"
 
 handwritingTools:
   title: Drawing
@@ -2191,6 +2201,72 @@ keys:
   wheeldown: Scroll Wheel Down
 
 keyBinds:
+  ribbonCycleBackgroundGrid:
+    title: Cycle background grid
+    description: Cycle through horizontal, vertical, dots, cartesian, and none background grids.
+  ribbonConvertToTextNode:
+    title: Convert to text node
+    description: Convert selected nodes or sections into text nodes.
+  ribbonConvertToSection:
+    title: Convert to section
+    description: Convert selected nodes into sections.
+  ribbonConvertToHeaderTable:
+    title: Convert to header grid
+    description: Convert selected nodes into header grid nodes.
+  ribbonNodeBorderSolid:
+    title: Set border to solid
+    description: Set the border style of selected nodes or sections to solid.
+  ribbonNodeBorderDashed:
+    title: Set border to dashed
+    description: Set the border style of selected nodes or sections to dashed.
+  ribbonNodeBorderNone:
+    title: Set border to none
+    description: Hide the border of selected nodes or sections.
+  ribbonToggleBold:
+    title: Toggle bold
+    description: Toggle bold formatting on selected text nodes or text selection.
+  ribbonToggleItalic:
+    title: Toggle italic
+    description: Toggle italic formatting on selected text nodes or text selection.
+  ribbonToggleUnderline:
+    title: Toggle underline
+    description: Toggle underline formatting on selected text nodes or text selection.
+  ribbonToggleStrikethrough:
+    title: Toggle strikethrough
+    description: Toggle strikethrough formatting on selected text nodes or text selection.
+  ribbonEditLink:
+    title: Insert or edit link
+    description: Open the link editor for the canvas, selected text node, or text selection.
+  ribbonOpenLink:
+    title: Open link
+    description: Open the selected web link in the default browser.
+  ribbonToggleOutlineMark:
+    title: Toggle outline mark
+    description: Add or remove the outline mark on selected text nodes or sections.
+  ribbonToggleRepeatMark:
+    title: Toggle repetition mark
+    description: Add or remove the spaced repetition mark on selected text nodes or sections.
+  ribbonInsertHeaderTable:
+    title: Insert header grid
+    description: Insert a new header grid table on the canvas.
+  ribbonDrawRectangle:
+    title: Draw rectangle
+    description: Arm the rectangle drawing tool (trigger again to cancel).
+  ribbonDrawCircle:
+    title: Draw circle
+    description: Arm the circle drawing tool (trigger again to cancel).
+  ribbonDrawTriangle:
+    title: Draw triangle
+    description: Arm the triangle drawing tool (trigger again to cancel).
+  ribbonDrawDiamond:
+    title: Draw diamond
+    description: Arm the diamond drawing tool (trigger again to cancel).
+  ribbonDrawLine:
+    title: Draw line
+    description: Arm the line drawing tool (trigger again to cancel).
+  ribbonDrawArrow:
+    title: Draw arrow
+    description: Arm the arrow drawing tool (trigger again to cancel).
   toggleLeftMouseDrawingMode:
     title: Toggle left mouse button mode
     description: Switch between selecting and moving, and drawing.
@@ -2926,6 +3002,10 @@ effects:
   RectanglePushInEffect:
     title: Quadrilateral Vertex Morphing
 keyBindsGroup:
+  topRibbon:
+    title: Top Ribbon
+    description: |
+      Shortcuts for buttons in the top ribbon, grouped by section. Unassigned buttons are left empty by default.
   leftMouseModeCheckout:
     title: Mouse Modes
   ui:

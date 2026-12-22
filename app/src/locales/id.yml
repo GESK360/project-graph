@@ -119,6 +119,16 @@ ribbon:
   moveOutlineUp: Pindahkan ke atas pada tingkat ini
   moveOutlineDown: Pindahkan ke bawah pada tingkat ini
   outlineOrder: Atur ulang urutan outline
+  shortcutPrefix: "Pintasan: "
+  setShortcut: Atur pintasan
+  shortcutDialogTitle: Atur Pintasan · {{label}}
+  shortcutKeyLabel: Pintasan saat ini
+  shortcutEnabled: Aktifkan pintasan
+  shortcutClear: Kosongkan
+  shortcutResetDefault: Reset default
+  shortcutSave: Simpan
+  shortcutCancel: Batal
+  shortcutConflictHint: "Bertumpang tindih dengan {{count}} pintasan aktif ({{key}}):"
 
 handwritingTools:
   palette: Palet gambar
@@ -2077,6 +2087,10 @@ effects:
       Digunakan untuk menggerakkan entitas secara vertikal dengan keyboard
 
 keyBindsGroup:
+  topRibbon:
+    title: Pita Alat Atas
+    description: |
+      Pintasan untuk tombol di pita alat atas, dikelompokkan berdasarkan bagian. Tombol tanpa bawaan dibiarkan kosong.
   otherKeys:
     title: Pintasan Tidak Terkategori
     description: |
@@ -2533,6 +2547,72 @@ visualSettingsGroup:
     title: Pengaturan Latar Belakang
 
 keyBinds:
+  ribbonCycleBackgroundGrid:
+    title: Ganti kisi latar belakang
+    description: Beralih di antara kisi horizontal, vertikal, titik, kartesius, dan tanpa latar.
+  ribbonConvertToTextNode:
+    title: Ubah ke simpul teks
+    description: Ubah simpul atau grup terpilih menjadi simpul teks biasa.
+  ribbonConvertToSection:
+    title: Ubah ke grup
+    description: Ubah simpul terpilih menjadi grup (section).
+  ribbonConvertToHeaderTable:
+    title: Ubah ke tabel simpul
+    description: Ubah simpul terpilih menjadi tabel simpul (header grid).
+  ribbonNodeBorderSolid:
+    title: Atur bingkai garis utuh
+    description: Atur gaya bingkai simpul atau grup terpilih menjadi garis utuh.
+  ribbonNodeBorderDashed:
+    title: Atur bingkai garis putus-putus
+    description: Atur gaya bingkai simpul atau grup terpilih menjadi garis putus-putus.
+  ribbonNodeBorderNone:
+    title: Sembunyikan bingkai
+    description: Sembunyikan bingkai simpul atau grup terpilih.
+  ribbonToggleBold:
+    title: Tebalkan teks
+    description: Alihkan format tebal pada simpul teks atau teks terpilih.
+  ribbonToggleItalic:
+    title: Miringkan teks
+    description: Alihkan format miring pada simpul teks atau teks terpilih.
+  ribbonToggleUnderline:
+    title: Garis bawah teks
+    description: Alihkan format garis bawah pada simpul teks atau teks terpilih.
+  ribbonToggleStrikethrough:
+    title: Coret teks
+    description: Alihkan format coret pada simpul teks atau teks terpilih.
+  ribbonEditLink:
+    title: Sisipkan atau ubah tautan
+    description: Buka editor tautan untuk kanvas, simpul teks, atau teks terpilih.
+  ribbonOpenLink:
+    title: Buka tautan
+    description: Buka tautan web terpilih di peramban bawaan.
+  ribbonToggleOutlineMark:
+    title: Alihkan tanda outline
+    description: Tambah atau hapus tanda outline pada simpul teks atau grup terpilih.
+  ribbonToggleRepeatMark:
+    title: Alihkan tanda pengulangan
+    description: Tambah atau hapus tanda pengulangan berjarak pada simpul teks atau grup terpilih.
+  ribbonInsertHeaderTable:
+    title: Sisipkan tabel simpul
+    description: Sisipkan tabel simpul baru di kanvas.
+  ribbonDrawRectangle:
+    title: Gambar persegi panjang
+    description: Aktifkan alat gambar persegi panjang (picu lagi untuk batal).
+  ribbonDrawCircle:
+    title: Gambar lingkaran
+    description: Aktifkan alat gambar lingkaran (picu lagi untuk batal).
+  ribbonDrawTriangle:
+    title: Gambar segitiga
+    description: Aktifkan alat gambar segitiga (picu lagi untuk batal).
+  ribbonDrawDiamond:
+    title: Gambar belah ketupat
+    description: Aktifkan alat gambar belah ketupat (picu lagi untuk batal).
+  ribbonDrawLine:
+    title: Gambar garis lurus
+    description: Aktifkan alat gambar garis lurus (picu lagi untuk batal).
+  ribbonDrawArrow:
+    title: Gambar panah
+    description: Aktifkan alat gambar panah (picu lagi untuk batal).
   toggleLeftMouseDrawingMode:
     title: Alihkan mode tombol kiri tetikus
     description: Beralih antara memilih dan memindahkan, dan menggambar.

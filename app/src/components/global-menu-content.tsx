@@ -222,7 +222,7 @@ export function WorkspaceToggleButton({ ribbon = false }: { ribbon?: boolean }) 
       size="sm"
       className={ribbon ? "h-13 min-w-14 flex-col gap-1" : "h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-xs"}
       aria-pressed={open}
-      title={root || t("openFolder")}
+      title={ribbon ? undefined : root || t("openFolder")}
       onClick={async () => {
         if (!Settings.activeWorkspaceRoot && !open) return chooseWorkspace();
         const { default: WorkspaceWindow } = await import("@/sub/WorkspaceWindow");

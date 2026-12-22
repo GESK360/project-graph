@@ -1,29 +1,50 @@
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { GlobalMenu } from "@/core/service/GlobalMenu";
+import { openRibbonKeybindDialog } from "@/components/ribbon-keybind-dialog";
+import { useKeyBind } from "@/core/service/controlService/shortcutKeysEngine/useKeyBind";
+import {
+  applyRibbonTextStyle,
+  canConvertRibbonNodes,
+  canEditRibbonLink,
+  convertRibbonNodes,
+  getActiveRibbonBackgroundMode,
+  getRibbonTextSelectionState,
+  getSelectedEditableRibbonNodes,
+  getSelectedEditableTextNodes,
+  getSelectedMarkableRibbonNodes,
+  insertRibbonHeaderTable,
+  openRibbonLinkEditor,
+  RIBBON_OPEN_MENU_EVENT,
+  setRibbonBackgroundMode,
+  setRibbonNodeBorderStyle,
+  toggleRibbonInkShape,
+  toggleRibbonMarker,
+  toggleRibbonTextStyle,
+  type RibbonMenuId,
+  type RibbonNodeBorderStyle,
+  type RibbonNodeKind,
+  type RibbonTextEmphasisKey,
+} from "@/core/service/controlService/shortcutKeysEngine/ribbonShortcuts";
 import { chooseWorkspace, menuAction, WorkspaceToggleButton } from "./global-menu-content";
 import { Project } from "@/core/Project";
 import { Settings, settingsSchema } from "@/core/service/Settings";
 import type { ShapeName } from "@/core/service/controlService/controller/InkTransform";
-import { HeaderTableNode, insertHeaderTable } from "@/core/stage/stageObject/entity/HeaderTableNode";
-import { openLinkEditor, openWebLink } from "@/components/link-editor";
-import {
-  baseStyle,
-  formatText,
-  selectedText,
-  styledRanges,
-  watchSelection,
-  type TextStyle,
-} from "@/core/stage/stageObject/entity/TextFormatting";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { openWebLink } from "@/components/link-editor";
+import { watchSelection } from "@/core/stage/stageObject/entity/TextFormatting";
 import { activeResourceTabAtom } from "@/state";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
@@ -54,6 +75,7 @@ import {
   ExternalLink,
   Eye,
   Italic,
+  Keyboard,
   Link2,
   Rows4,
   Columns4,
@@ -83,8 +105,6 @@ import { useTranslation } from "react-i18next";
 export const RIBBON_SECTIONS = ["file", "view", "node", "text", "insert", "drawing", "ai", "legacy"] as const;
 export type RibbonSectionId = (typeof RIBBON_SECTIONS)[number];
 
-type RibbonMarker = "outlineMarked" | "spacedRepetitionMarked";
-
 const shapeIcons = {
   rectangle: RectangleHorizontal,
   circle: Circle,
@@ -93,38 +113,117 @@ const shapeIcons = {
   line: Minus,
   arrow: ArrowRight,
 };
-function isMarkableNode(entity: unknown): entity is TextNode | Section {
-  return entity instanceof TextNode || (entity instanceof Section && !entity.gridCell);
+
+const nodeBorderKeybindIds: Record<RibbonNodeBorderStyle, string> = {
+  solid: "ribbonNodeBorderSolid",
+  dashed: "ribbonNodeBorderDashed",
+  none: "ribbonNodeBorderNone",
+};
+
+const nodeKindKeybindIds: Record<RibbonNodeKind, string> = {
+  normalNode: "ribbonConvertToTextNode",
+  sectionNode: "ribbonConvertToSection",
+  headerGrid: "ribbonConvertToHeaderTable",
+};
+
+const textEmphasisKeybindIds: Record<RibbonTextEmphasisKey, string> = {
+  bold: "ribbonToggleBold",
+  italic: "ribbonToggleItalic",
+  underline: "ribbonToggleUnderline",
+  strikethrough: "ribbonToggleStrikethrough",
+};
+
+const shapeKeybindIds: Record<ShapeName, string> = {
+  rectangle: "ribbonDrawRectangle",
+  circle: "ribbonDrawCircle",
+  triangle: "ribbonDrawTriangle",
+  diamond: "ribbonDrawDiamond",
+  line: "ribbonDrawLine",
+  arrow: "ribbonDrawArrow",
+};
+
+function RibbonShortcutControl({
+  keybindId,
+  label,
+  description,
+  className,
+  children,
+}: {
+  keybindId: string;
+  label: string;
+  description?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("ribbon");
+  const { t: tKeyBinds } = useTranslation("keyBinds");
+  const shortcut = useKeyBind(keybindId);
+  const detail = description ?? tKeyBinds(`${keybindId}.description`, { defaultValue: "" });
+
+  return (
+    <ContextMenu modal={false}>
+      <ContextMenuTrigger asChild>
+        <span className={cn("inline-flex", className)} data-ribbon-keybind-id={keybindId}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className={cn("inline-flex", className)}>{children}</span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-72 space-y-1 text-left">
+              <div className="font-medium">{label}</div>
+              {detail && detail !== label && <div className="opacity-90">{detail}</div>}
+              <div data-ribbon-shortcut-line className="border-primary-foreground/20 border-t pt-1 opacity-85">
+                {t("shortcutPrefix")}
+                {shortcut}
+              </div>
+            </TooltipContent>
+          </Tooltip>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-40">
+        <ContextMenuItem
+          onSelect={() => {
+            openRibbonKeybindDialog({ keybindId, label, description: detail || label });
+          }}
+        >
+          <Keyboard className="size-4" />
+          {t("setShortcut")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
 }
 
 function RibbonCommand({
+  keybindId,
   label,
+  description,
   icon: Icon,
   onClick,
   active,
   disabled,
-  title,
 }: {
+  keybindId: string;
   label: string;
+  description?: string;
   icon: LucideIcon;
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
-  title?: string;
 }) {
   return (
-    <Button
-      variant={active ? "secondary" : "ghost"}
-      size="sm"
-      className="h-13 min-w-14 flex-col gap-1"
-      onClick={onClick}
-      aria-pressed={active}
-      disabled={disabled}
-      title={title}
-    >
-      <Icon data-icon="inline-start" />
-      <span className="text-xs">{label}</span>
-    </Button>
+    <RibbonShortcutControl keybindId={keybindId} label={label} description={description}>
+      <Button
+        variant={active ? "secondary" : "ghost"}
+        size="sm"
+        className="h-13 min-w-14 flex-col gap-1"
+        onClick={onClick}
+        aria-pressed={active}
+        disabled={disabled}
+      >
+        <Icon data-icon="inline-start" />
+        <span className="text-xs">{label}</span>
+      </Button>
+    </RibbonShortcutControl>
   );
 }
 
@@ -132,43 +231,57 @@ function RibbonDivider() {
   return <Separator orientation="vertical" className="mx-2 data-[orientation=vertical]:h-9" />;
 }
 
-function FileTools({ project }: { project?: Project }) {
+function FileTools({
+  project,
+  openMenu,
+  onOpenMenuChange,
+}: {
+  project?: Project;
+  openMenu: RibbonMenuId | null;
+  onOpenMenuChange: (menu: RibbonMenuId | null) => void;
+}) {
   const { t } = useTranslation("ribbon");
+  const { t: tWorkspace } = useTranslation("workspace");
   const { t: command } = useTranslation("keyBinds");
   const [config] = Settings.use("globalMenuConfig");
   const [viewer] = Settings.use("viewerMode");
+  const [workspaceRoot] = Settings.use("activeWorkspaceRoot");
   type Item = (typeof config)[number];
   const leaves = (items: Item[]): Item[] =>
     items.flatMap((item) =>
       item.visible === false ? [] : item.type === "item" ? [item] : leaves(item.children ?? []),
     );
-  const fileMenu = (id: string, Icon: LucideIcon) => {
+  const fileMenu = (id: RibbonMenuId, Icon: LucideIcon) => {
     const group = (menus: Item[]) =>
       menus.find((item) => item.id === "file")?.children?.find((item: Item) => item.id === id);
     const items = leaves(
       (group(config) ?? group(settingsSchema.shape.globalMenuConfig.parse(undefined)))?.children ?? [],
     );
+    const label = command(`${id}.title`);
     return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-13 min-w-14 flex-col gap-1"
-            disabled={!project || (viewer && id === "importSub") || !items.length}
-          >
-            <Icon />
-            <span className="flex items-center gap-0.5 text-xs">
-              {command(`${id}.title`)} <ChevronDown className="size-3" />
-            </span>
-          </Button>
-        </DropdownMenuTrigger>
+      <DropdownMenu open={openMenu === id} onOpenChange={(open) => onOpenMenuChange(open ? id : null)}>
+        <RibbonShortcutControl keybindId={id} label={label}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-13 min-w-14 flex-col gap-1"
+              disabled={!project || (viewer && id === "importSub") || !items.length}
+            >
+              <Icon />
+              <span className="flex items-center gap-0.5 text-xs">
+                {label} <ChevronDown className="size-3" />
+              </span>
+            </Button>
+          </DropdownMenuTrigger>
+        </RibbonShortcutControl>
         <DropdownMenuContent align="start">
           {items.map((item) => {
-            const { disabled, onClick } = menuAction(item.id, project);
+            const { disabled, onClick, shortcut } = menuAction(item.id, project);
             return (
               <DropdownMenuItem key={item.id} disabled={disabled} onSelect={onClick}>
                 {command(`${item.id}.title`, item.label ?? item.id)}
+                {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
               </DropdownMenuItem>
             );
           })}
@@ -178,29 +291,57 @@ function FileTools({ project }: { project?: Project }) {
   };
   return (
     <>
-      <WorkspaceToggleButton ribbon />
-      <RibbonCommand icon={FolderOpen} label={t("openSpace")} onClick={chooseWorkspace} />
+      <RibbonShortcutControl
+        keybindId="toggleWorkspacePanel"
+        label={tWorkspace("title")}
+        description={workspaceRoot || tWorkspace("openFolder")}
+      >
+        <WorkspaceToggleButton ribbon />
+      </RibbonShortcutControl>
+      <RibbonCommand keybindId="openWorkspace" icon={FolderOpen} label={t("openSpace")} onClick={chooseWorkspace} />
       <RibbonDivider />
-      <RibbonCommand icon={Settings2} label={t("settings")} {...menuAction("clickAppMenuSettingsButton", project)} />
+      <RibbonCommand
+        keybindId="clickAppMenuSettingsButton"
+        icon={Settings2}
+        label={t("settings")}
+        {...menuAction("clickAppMenuSettingsButton", project)}
+      />
       <RibbonDivider />
-      <RibbonCommand icon={Save} label={command("saveFile.title")} {...menuAction("saveFile", project)} />
-      <RibbonCommand icon={SaveAll} label={command("saveAs.title")} {...menuAction("saveAs", project)} />
+      <RibbonCommand
+        keybindId="saveFile"
+        icon={Save}
+        label={command("saveFile.title")}
+        {...menuAction("saveFile", project)}
+      />
+      <RibbonCommand
+        keybindId="saveAs"
+        icon={SaveAll}
+        label={command("saveAs.title")}
+        {...menuAction("saveAs", project)}
+      />
       <RibbonDivider />
-      <RibbonCommand icon={Archive} label={command("manualBackup.title")} {...menuAction("manualBackup", project)} />
+      <RibbonCommand
+        keybindId="manualBackup"
+        icon={Archive}
+        label={command("manualBackup.title")}
+        {...menuAction("manualBackup", project)}
+      />
       <div className="flex shrink-0 flex-col items-stretch">
         {["openCustomBackupFolder", "openDefaultBackupFolder"].map((id) => {
           const { disabled, onClick } = menuAction(id, project);
+          const label = command(`${id}.title`);
           return (
-            <Button
-              key={id}
-              size="sm"
-              variant="ghost"
-              className="h-6 justify-start px-2 text-xs"
-              disabled={disabled}
-              onClick={onClick}
-            >
-              {command(`${id}.title`)}
-            </Button>
+            <RibbonShortcutControl key={id} keybindId={id} label={label} className="flex w-full">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 w-full justify-start px-2 text-xs"
+                disabled={disabled}
+                onClick={onClick}
+              >
+                {label}
+              </Button>
+            </RibbonShortcutControl>
           );
         })}
       </div>
@@ -233,11 +374,12 @@ function NodeTools({ project, nodes }: { project?: Project; nodes: (TextNode | S
       ).map(([kind, icon, ctor]) => (
         <RibbonCommand
           key={kind}
+          keybindId={nodeKindKeybindIds[kind]}
           icon={icon}
           label={t(kind)}
           active={!disabled && nodes.every((node) => node instanceof ctor)}
-          disabled={disabled || (kind === "headerGrid" && nodes.some((n) => project?.stageManager.tableFor(n)))}
-          onClick={() => project?.sectionPackManager.convertNodes(nodes, kind, t(kind))}
+          disabled={!canConvertRibbonNodes(project, kind)}
+          onClick={() => convertRibbonNodes(project, kind, t(kind), nodes)}
         />
       ))}
       <RibbonDivider />
@@ -250,24 +392,23 @@ function NodeTools({ project, nodes }: { project?: Project; nodes: (TextNode | S
       ).map(([style, icon]) => (
         <RibbonCommand
           key={style}
+          keybindId={nodeBorderKeybindIds[style]}
           icon={icon}
           label={t(`border.${style}`)}
           active={!disabled && nodes.every((node) => node.borderStyle === style)}
           disabled={disabled}
-          onClick={() => {
-            if (!project || nodes.every((node) => node.borderStyle === style)) return;
-            for (const node of nodes) {
-              node.borderStyle = style;
-              project.docCommandBus?.markStyleDirty(node);
-            }
-            project.historyManager.recordStep(t(`border.${style}`));
-          }}
+          onClick={() => setRibbonNodeBorderStyle(project, style, t(`border.${style}`), nodes)}
         />
       ))}
       <RibbonDivider />
-      <RibbonCommand icon={WrapText} label={t("wrap")} {...operation("toggleTextNodeSizeMode")} />
-      <RibbonCommand icon={Merge} label={t("mergeNodes")} {...operation("mergeTextNodes")} />
-      <RibbonCommand icon={Split} label={t("splitNodes")} {...operation("splitTextNodes")} />
+      <RibbonCommand
+        keybindId="toggleTextNodeSizeMode"
+        icon={WrapText}
+        label={t("wrap")}
+        {...operation("toggleTextNodeSizeMode")}
+      />
+      <RibbonCommand keybindId="mergeTextNodes" icon={Merge} label={t("mergeNodes")} {...operation("mergeTextNodes")} />
+      <RibbonCommand keybindId="splitTextNodes" icon={Split} label={t("splitNodes")} {...operation("splitTextNodes")} />
     </>
   );
 }
@@ -320,34 +461,32 @@ const gridOptions = [
 
 function GridMenu() {
   const { t } = useTranslation("ribbon");
-  const [dots] = Settings.use("showBackgroundDots");
-  const [horizontal] = Settings.use("showBackgroundHorizontalLines");
-  const [vertical] = Settings.use("showBackgroundVerticalLines");
-  const [cartesian] = Settings.use("showBackgroundCartesian");
-  const active = cartesian ? "cartesian" : dots ? "dots" : horizontal ? "horizontal" : vertical ? "vertical" : "none";
+  Settings.use("showBackgroundDots");
+  Settings.use("showBackgroundHorizontalLines");
+  Settings.use("showBackgroundVerticalLines");
+  Settings.use("showBackgroundCartesian");
+  const active = getActiveRibbonBackgroundMode();
   const Icon = gridOptions.find(([id]) => id === active)![1];
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-13 min-w-14 flex-col gap-1" title={t(`background.${active}`)}>
-          <Icon />
-          <span className="flex items-center gap-0.5 text-xs">
-            {t("grid")}
-            <ChevronDown className="size-3!" />
-          </span>
-        </Button>
-      </DropdownMenuTrigger>
+      <RibbonShortcutControl
+        keybindId="ribbonCycleBackgroundGrid"
+        label={t("grid")}
+        description={t(`background.${active}`)}
+      >
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="sm" className="h-13 min-w-14 flex-col gap-1">
+            <Icon />
+            <span className="flex items-center gap-0.5 text-xs">
+              {t("grid")}
+              <ChevronDown className="size-3!" />
+            </span>
+          </Button>
+        </DropdownMenuTrigger>
+      </RibbonShortcutControl>
       <DropdownMenuContent align="start" className="min-w-32">
         {gridOptions.map(([id, GridIcon]) => (
-          <DropdownMenuItem
-            key={id}
-            onSelect={() => {
-              Settings.showBackgroundHorizontalLines = id === "horizontal";
-              Settings.showBackgroundVerticalLines = id === "vertical";
-              Settings.showBackgroundDots = id === "dots";
-              Settings.showBackgroundCartesian = id === "cartesian";
-            }}
-          >
+          <DropdownMenuItem key={id} onSelect={() => setRibbonBackgroundMode(id)}>
             <GridIcon />
             {t(`background.${id}`)}
             {id === active && <Check className="ml-auto" />}
@@ -381,56 +520,67 @@ function ViewTools({ project }: { project?: Project }) {
 
   return (
     <>
-      <RibbonCommand label={t("fitView")} icon={View} disabled={!camera} onClick={() => camera?.reset()} />
       <RibbonCommand
+        keybindId="resetViewAll"
+        label={t("fitView")}
+        icon={View}
+        disabled={!camera}
+        onClick={() => camera?.reset()}
+      />
+      <RibbonCommand
+        keybindId="moveViewToOrigin"
         label={t("origin")}
         icon={MapPin}
         disabled={!camera}
         onClick={() => camera?.resetLocationToZero()}
       />
       <RibbonDivider />
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={!camera}
-        title={t("zoomOut")}
-        aria-label={t("zoomOut")}
-        onClick={() => camera && zoom(camera.targetScale / 1.2)}
-      >
-        <Minus />
-      </Button>
+      <RibbonShortcutControl keybindId="CameraScaleZoomOut" label={t("zoomOut")}>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={!camera}
+          aria-label={t("zoomOut")}
+          onClick={() => camera && zoom(camera.targetScale / 1.2)}
+        >
+          <Minus />
+        </Button>
+      </RibbonShortcutControl>
       <NumberField
         label={t("zoom")}
         value={scale === undefined ? undefined : scale * 100}
         suffix="%"
         onCommit={(v) => zoom(v / 100)}
       />
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={!camera}
-        title={t("zoomIn")}
-        aria-label={t("zoomIn")}
-        onClick={() => camera && zoom(camera.targetScale * 1.2)}
-      >
-        <Plus />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={!camera}
-        title={t("resetZoom")}
-        aria-label={t("resetZoom")}
-        onClick={() => {
-          camera?.resetScale();
-          setScale(camera?.targetScale);
-        }}
-      >
-        <RotateCcw />
-      </Button>
+      <RibbonShortcutControl keybindId="CameraScaleZoomIn" label={t("zoomIn")}>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={!camera}
+          aria-label={t("zoomIn")}
+          onClick={() => camera && zoom(camera.targetScale * 1.2)}
+        >
+          <Plus />
+        </Button>
+      </RibbonShortcutControl>
+      <RibbonShortcutControl keybindId="resetCameraScale" label={t("resetZoom")}>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={!camera}
+          aria-label={t("resetZoom")}
+          onClick={() => {
+            camera?.resetScale();
+            setScale(camera?.targetScale);
+          }}
+        >
+          <RotateCcw />
+        </Button>
+      </RibbonShortcutControl>
       <RibbonDivider />
       <GridMenu />
       <RibbonCommand
+        keybindId="switchStealthMode"
         label={t("sniper")}
         icon={Crosshair}
         active={stealthMode}
@@ -466,27 +616,7 @@ const fontNames = ["Microsoft YaHei UI", "SimSun", "KaiTi", "SimHei", "Arial", "
 
 function TextTools({ project, nodes }: { project?: Project; nodes: TextNode[] }) {
   const { t } = useTranslation("ribbon");
-  const first = nodes[0];
-  const range = project && first && nodes.length === 1 ? selectedText(project, first) : undefined;
-  const canFormat = !!first && (!range || range.from < range.to);
-  const styles = nodes.flatMap((node) =>
-    node.textRuns.length ? styledRanges(node, range).map((p) => p.style) : [baseStyle(node)],
-  );
-  const style = styles[0];
-  const apply = (label: string, patch: Partial<TextStyle> | ((node: TextNode) => Partial<TextStyle>)) => {
-    if (!project || !canFormat) return;
-    const parents = new Set<Section>();
-    for (const node of nodes) {
-      const changes = typeof patch === "function" ? patch(node) : patch;
-      formatText(node, changes, range);
-      project.stageManager.tableFor?.(node)?.settle(node, "edit");
-      if (changes.hyperlink !== undefined) project.docCommandBus?.markSemanticDirty(node);
-      else project.docCommandBus?.markStyleDirty(node);
-      if (node.parentSection) parents.add(node.parentSection);
-    }
-    for (const parent of parents) parent.adjustLocationAndSize();
-    project.historyManager.recordStep(label);
-  };
+  const { first, range, canFormat, styles, style } = getRibbonTextSelectionState(project, nodes);
 
   const setFont = async (name: string) => {
     const family =
@@ -495,25 +625,24 @@ function TextTools({ project, nodes }: { project?: Project; nodes: TextNode[] })
         : name === "default"
           ? ""
           : name;
-    if (family !== undefined) apply(t("font"), { fontFamily: family.trim() });
-  };
-
-  const editLink = () => {
-    if (!project || Settings.viewerMode) return;
-    const selection = range && range.to > range.from ? { from: range.from, to: range.to } : undefined;
-    const url = selection && styles.every((s) => s.hyperlink === style?.hyperlink) ? style?.hyperlink : undefined;
-    openLinkEditor(project, { node: first, range: selection, url });
+    if (family !== undefined) applyRibbonTextStyle(project, t("font"), { fontFamily: family.trim() }, nodes);
   };
 
   const fonts =
     style?.fontFamily && !fontNames.includes(style.fontFamily) ? [style.fontFamily, ...fontNames] : fontNames;
   const resize = (factor: number) =>
-    apply(t("textSize"), (node) => ({
-      size: Math.max(1, Math.min(4096, Math.round((range ? style.size : node.getFontSize()) * factor))),
-    }));
+    applyRibbonTextStyle(
+      project,
+      t("textSize"),
+      (node) => ({
+        size: Math.max(1, Math.min(4096, Math.round((range ? style.size : node.getFontSize()) * factor))),
+      }),
+      nodes,
+    );
   return (
     <>
       <RibbonCommand
+        keybindId="renameNode"
         label={t("editText")}
         icon={Type}
         disabled={!first}
@@ -521,9 +650,11 @@ function TextTools({ project, nodes }: { project?: Project; nodes: TextNode[] })
       />
       <RibbonDivider />
       <Select value={style?.fontFamily || "default"} onValueChange={setFont} disabled={!canFormat}>
-        <SelectTrigger aria-label={t("font")} size="sm" className="w-44">
-          <SelectValue />
-        </SelectTrigger>
+        <RibbonShortcutControl keybindId="setFontFamily" label={t("font")}>
+          <SelectTrigger aria-label={t("font")} size="sm" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+        </RibbonShortcutControl>
         <SelectContent>
           <SelectGroup>
             <SelectItem value="default">{t("defaultFont")}</SelectItem>
@@ -536,32 +667,36 @@ function TextTools({ project, nodes }: { project?: Project; nodes: TextNode[] })
           </SelectGroup>
         </SelectContent>
       </Select>
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={!canFormat}
-        aria-label={t("smallerText")}
-        title={t("smallerText")}
-        onClick={() => resize(1 / Math.SQRT2)}
-      >
-        <Minus />
-      </Button>
+      <RibbonShortcutControl keybindId="decreaseFontSize" label={t("smallerText")}>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={!canFormat}
+          aria-label={t("smallerText")}
+          onClick={() => resize(1 / Math.SQRT2)}
+        >
+          <Minus />
+        </Button>
+      </RibbonShortcutControl>
       <NumberField
         key={first?.uuid}
         label={t("textSize")}
         value={canFormat ? style?.size : undefined}
-        onCommit={(size) => apply(t("textSize"), { size: Math.min(4096, Math.max(1, Math.round(size))) })}
+        onCommit={(size) =>
+          applyRibbonTextStyle(project, t("textSize"), { size: Math.min(4096, Math.max(1, Math.round(size))) }, nodes)
+        }
       />
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={!canFormat}
-        aria-label={t("largerText")}
-        title={t("largerText")}
-        onClick={() => resize(Math.SQRT2)}
-      >
-        <Plus />
-      </Button>
+      <RibbonShortcutControl keybindId="increaseFontSize" label={t("largerText")}>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={!canFormat}
+          aria-label={t("largerText")}
+          onClick={() => resize(Math.SQRT2)}
+        >
+          <Plus />
+        </Button>
+      </RibbonShortcutControl>
       <RibbonDivider />
       {(
         [
@@ -573,36 +708,34 @@ function TextTools({ project, nodes }: { project?: Project; nodes: TextNode[] })
       ).map(([key, Icon]) => {
         const active = canFormat && styles.every((s) => (key === "bold" ? s.fontWeight === "bold" : s[key]));
         return (
-          <Button
-            key={key}
-            size="icon"
-            variant={active ? "secondary" : "ghost"}
-            aria-label={t(key)}
-            title={t(key)}
-            aria-pressed={active}
-            disabled={!canFormat}
-            onClick={() => apply(t(key), key === "bold" ? { fontWeight: active ? "" : "bold" } : { [key]: !active })}
-          >
-            <Icon />
-          </Button>
+          <RibbonShortcutControl key={key} keybindId={textEmphasisKeybindIds[key]} label={t(key)}>
+            <Button
+              size="icon"
+              variant={active ? "secondary" : "ghost"}
+              aria-label={t(key)}
+              aria-pressed={active}
+              disabled={!canFormat}
+              onClick={() => toggleRibbonTextStyle(project, key, t(key), nodes)}
+            >
+              <Icon />
+            </Button>
+          </RibbonShortcutControl>
         );
       })}
       <RibbonDivider />
       <RibbonCommand
+        keybindId="ribbonEditLink"
         label={t("link")}
         icon={Link2}
         active={!!style?.hyperlink}
-        disabled={
-          !project ||
-          Settings.viewerMode ||
-          (project.stageManager.getSelectedEntities().length > 0 && nodes.length !== 1)
-        }
-        onClick={editLink}
+        disabled={!canEditRibbonLink(project, nodes)}
+        onClick={() => openRibbonLinkEditor(project, nodes)}
       />
       {style?.hyperlink && TextNode.isWebLink(style.hyperlink) && (
         <RibbonCommand
+          keybindId="ribbonOpenLink"
           label={t("openLink")}
-          title={style.hyperlink}
+          description={style.hyperlink}
           icon={ExternalLink}
           onClick={() => openWebLink(style.hyperlink)}
         />
@@ -633,15 +766,26 @@ export default function TopRibbon({
   const project = tab instanceof Project && !tab.closing ? tab : undefined;
   const [viewerMode] = Settings.use("viewerMode");
   const [, setSelectionRevision] = useState(0);
+  const [openFileMenu, setOpenFileMenu] = useState<RibbonMenuId | null>(null);
   const lastSection = useRef<RibbonSectionId>("view");
   useEffect(() => project?.controller.ink?.subscribe(() => setSelectionRevision((v) => v + 1)), [project]);
+  useEffect(() => {
+    const handleOpenMenu = (event: Event) => {
+      const menuId = (event as CustomEvent<RibbonMenuId>).detail;
+      if (menuId !== "importSub" && menuId !== "exportSub") return;
+      onSectionChange("file");
+      setOpenFileMenu(menuId);
+    };
+    window.addEventListener(RIBBON_OPEN_MENU_EVENT, handleOpenMenu);
+    return () => window.removeEventListener(RIBBON_OPEN_MENU_EVENT, handleOpenMenu);
+  }, [onSectionChange]);
+  useEffect(() => {
+    if (section !== "file") setOpenFileMenu(null);
+  }, [section]);
   const needsSelection = section === "text" || section === "insert" || section === "node" || section === "file";
-  const selected = (needsSelection && project && !viewerMode ? project.stageManager.getSelectedEntities() : [])
-    .filter(
-      (node): node is TextNode | Section | HeaderTableNode => isMarkableNode(node) || node instanceof HeaderTableNode,
-    )
-    .filter((node) => !node.nearestLockedAncestorSection && !(node instanceof Section && node.locked));
-  const nodes = selected.filter(isMarkableNode);
+  const selected = needsSelection && !viewerMode ? getSelectedEditableRibbonNodes(project) : [];
+  const nodes = needsSelection && !viewerMode ? getSelectedMarkableRibbonNodes(project) : [];
+  const textNodes = needsSelection && !viewerMode ? getSelectedEditableTextNodes(project) : [];
 
   useEffect(() => {
     if (section) lastSection.current = section;
@@ -660,60 +804,43 @@ export default function TopRibbon({
     };
   }, [project, needsSelection]);
 
-  const mark = (field: RibbonMarker, label: string) => {
-    if (!project || !nodes.length) return;
-    const enabled = nodes.some((node) => !node[field]);
-    for (const node of nodes) {
-      node[field] = enabled;
-      if (field === "outlineMarked" && !enabled) node.outlineOrder = 0;
-      project.docCommandBus?.markSemanticDirty(node);
-    }
-    project.historyManager.recordStep(label);
-  };
-
   const panel = () => {
     switch (section) {
       case "file":
-        return <FileTools project={project} />;
+        return <FileTools project={project} openMenu={openFileMenu} onOpenMenuChange={setOpenFileMenu} />;
       case "node":
         return <NodeTools project={viewerMode ? undefined : project} nodes={selected} />;
       case "view":
         return <ViewTools key={project?.id} project={project} />;
       case "text":
-        return (
-          <TextTools
-            project={viewerMode ? undefined : project}
-            nodes={nodes.filter((node): node is TextNode => node instanceof TextNode)}
-          />
-        );
+        return <TextTools project={viewerMode ? undefined : project} nodes={textNodes} />;
       case "insert":
         return (
           <>
             <RibbonCommand
+              keybindId="ribbonToggleOutlineMark"
               label={t("outlineMark")}
               icon={ListTree}
               active={!!nodes.length && nodes.every((n) => n.outlineMarked)}
               disabled={!nodes.length}
-              onClick={() => mark("outlineMarked", t("outlineMark"))}
+              onClick={() => toggleRibbonMarker(project, "outlineMarked", t("outlineMark"), nodes)}
             />
             <RibbonCommand
+              keybindId="ribbonToggleRepeatMark"
               label={t("repeatMark")}
               icon={Repeat}
               active={!!nodes.length && nodes.every((n) => n.spacedRepetitionMarked)}
               disabled={!nodes.length}
-              onClick={() => mark("spacedRepetitionMarked", t("repeatMark"))}
+              onClick={() => toggleRibbonMarker(project, "spacedRepetitionMarked", t("repeatMark"), nodes)}
             />
             <RibbonDivider />
             <RibbonCommand
+              keybindId="ribbonInsertHeaderTable"
               label={t("headerGrid")}
-              title={t("gridHint")}
+              description={t("gridHint")}
               icon={Table2}
               disabled={!project || viewerMode}
-              onClick={() => {
-                if (!project) return;
-                project.controller.setHandwritingMode(false);
-                insertHeaderTable(project);
-              }}
+              onClick={() => insertRibbonHeaderTable(project)}
             />
             <span className="text-muted-foreground px-3 text-xs">
               {nodes.length ? t("selectedCount", { count: nodes.length }) : t("selectNode")}
@@ -724,6 +851,7 @@ export default function TopRibbon({
         return (
           <>
             <RibbonCommand
+              keybindId="checkoutLeftMouseToSelectAndMove"
               label={t("select")}
               icon={MousePointer2}
               disabled={!project}
@@ -733,16 +861,12 @@ export default function TopRibbon({
             {(Object.keys(shapeIcons) as ShapeName[]).map((name) => (
               <RibbonCommand
                 key={name}
+                keybindId={shapeKeybindIds[name]}
                 label={t(name)}
                 icon={shapeIcons[name]}
                 disabled={!project || viewerMode}
                 active={project?.controller.ink?.shape === name}
-                onClick={() => {
-                  if (!project) return;
-                  const selected = project.controller.ink.shape === name;
-                  project.controller.setHandwritingMode(false);
-                  if (!selected) project.controller.ink.arm(name);
-                }}
+                onClick={() => toggleRibbonInkShape(project, name)}
               />
             ))}
           </>

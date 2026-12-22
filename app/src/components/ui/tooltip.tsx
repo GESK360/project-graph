@@ -21,46 +21,71 @@ function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimiti
   return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" asChild {...props} />;
 }
 
+const lastPointer = { x: 0, y: 0 };
+let pointerTrackingInstalled = false;
+
+function ensurePointerTracking() {
+  if (pointerTrackingInstalled || typeof window === "undefined") return;
+  pointerTrackingInstalled = true;
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      lastPointer.x = event.clientX;
+      lastPointer.y = event.clientY;
+    },
+    { passive: true },
+  );
+}
+
 function TooltipContent({
   className,
   sideOffset = 24,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+  ensurePointerTracking();
   const contentRef = React.useRef<HTMLDivElement>(null);
-  const [offset, setOffset] = React.useState({ left: 0, top: 0 });
+  const [offset, setOffset] = React.useState({ left: lastPointer.x + sideOffset, top: lastPointer.y + sideOffset });
+
+  const updateOffset = React.useCallback(
+    (x: number, y: number) => {
+      if (!contentRef.current) return;
+      const { width, height } = contentRef.current.getBoundingClientRect();
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+
+      let left = x + sideOffset;
+      let top = y + sideOffset;
+
+      if (left + width > viewportWidth) {
+        left = x - width - sideOffset;
+      }
+
+      if (top + height > viewportHeight) {
+        top = y - height - sideOffset;
+      }
+
+      left = Math.max(0, Math.min(left, viewportWidth - width));
+      top = Math.max(0, Math.min(top, viewportHeight - height));
+
+      setOffset({ left, top });
+    },
+    [sideOffset],
+  );
+
+  React.useLayoutEffect(() => {
+    updateOffset(lastPointer.x, lastPointer.y);
+  }, [updateOffset]);
 
   React.useEffect(() => {
     const handleMouseMove = (event: MouseEvent) => {
-      const x = event.clientX;
-      const y = event.clientY;
-
-      if (contentRef.current) {
-        const { width, height } = contentRef.current.getBoundingClientRect();
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
-
-        let left = x + sideOffset;
-        let top = y + sideOffset;
-
-        if (left + width > viewportWidth) {
-          left = x - width - sideOffset;
-        }
-
-        if (top + height > viewportHeight) {
-          top = y - height - sideOffset;
-        }
-
-        // Final boundary checks
-        left = Math.max(0, Math.min(left, viewportWidth - width));
-        top = Math.max(0, Math.min(top, viewportHeight - height));
-
-        setOffset({ left, top });
-      }
+      lastPointer.x = event.clientX;
+      lastPointer.y = event.clientY;
+      updateOffset(event.clientX, event.clientY);
     };
     window.addEventListener("mousemove", handleMouseMove);
     return () => window.removeEventListener("mousemove", handleMouseMove);
-  }, [sideOffset]);
+  }, [updateOffset]);
 
   return (
     <TooltipPrimitive.Portal>

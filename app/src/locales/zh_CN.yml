@@ -119,6 +119,16 @@ ribbon:
   moveOutlineUp: 在本级上移
   moveOutlineDown: 在本级下移
   outlineOrder: 调整大纲顺序
+  shortcutPrefix: "快捷键："
+  setShortcut: 设置快捷键
+  shortcutDialogTitle: 设置快捷键 · {{label}}
+  shortcutKeyLabel: 当前快捷键
+  shortcutEnabled: 启用快捷键
+  shortcutClear: 清空
+  shortcutResetDefault: 恢复默认
+  shortcutSave: 保存
+  shortcutCancel: 取消
+  shortcutConflictHint: "与 {{count}} 个已启用快捷键（{{key}}）重叠："
 
 handwritingTools:
   title: 绘图
@@ -2130,6 +2140,10 @@ effects:
       用于垂直方向键盘移动实体
 
 keyBindsGroup:
+  topRibbon:
+    title: 顶部功能区
+    description: |
+      顶部功能区各分区功能按钮对应的快捷键，按功能区分区排列，未预设项默认留空。
   otherKeys:
     title: 未分类的快捷键
     description: |
@@ -2234,6 +2248,72 @@ visualSettingsGroup:
     title: 背景设置
 
 keyBinds:
+  ribbonCycleBackgroundGrid:
+    title: 切换背景网格样式
+    description: 在水平线、垂直线、点状、笛卡尔和无背景之间循环切换。
+  ribbonConvertToTextNode:
+    title: 转换为普通节点
+    description: 将选中的节点或分组框转换为普通文本节点。
+  ribbonConvertToSection:
+    title: 转换为分组框
+    description: 将选中的节点转换为分组框。
+  ribbonConvertToHeaderTable:
+    title: 转换为表头节点
+    description: 将选中的节点转换为表头节点。
+  ribbonNodeBorderSolid:
+    title: 节点边框设为实线
+    description: 将选中节点或分组框的边框样式设为实线。
+  ribbonNodeBorderDashed:
+    title: 节点边框设为虚线
+    description: 将选中节点或分组框的边框样式设为虚线。
+  ribbonNodeBorderNone:
+    title: 节点边框设为无边框
+    description: 隐藏选中节点或分组框的边框。
+  ribbonToggleBold:
+    title: 文字加粗
+    description: 切换选中文本节点或选区文字的加粗样式。
+  ribbonToggleItalic:
+    title: 文字斜体
+    description: 切换选中文本节点或选区文字的斜体样式。
+  ribbonToggleUnderline:
+    title: 文字下划线
+    description: 切换选中文本节点或选区文字的下划线样式。
+  ribbonToggleStrikethrough:
+    title: 文字删除线
+    description: 切换选中文本节点或选区文字的删除线样式。
+  ribbonEditLink:
+    title: 插入或修改链接
+    description: 打开链接编辑窗口，为画布、选中文本节点或选区添加/修改链接。
+  ribbonOpenLink:
+    title: 打开链接
+    description: 使用系统默认浏览器打开当前选中文本的网页链接。
+  ribbonToggleOutlineMark:
+    title: 切换大纲标记
+    description: 为选中的文字节点或分组框添加或移除大纲标记。
+  ribbonToggleRepeatMark:
+    title: 切换重复标记
+    description: 为选中的文字节点或分组框添加或移除间隔重复标记。
+  ribbonInsertHeaderTable:
+    title: 插入表头节点
+    description: 在画布中插入一个新的表头节点表格。
+  ribbonDrawRectangle:
+    title: 绘制矩形
+    description: 进入矩形绘制工具（再次触发可取消）。
+  ribbonDrawCircle:
+    title: 绘制圆形
+    description: 进入圆形绘制工具（再次触发可取消）。
+  ribbonDrawTriangle:
+    title: 绘制三角形
+    description: 进入三角形绘制工具（再次触发可取消）。
+  ribbonDrawDiamond:
+    title: 绘制菱形
+    description: 进入菱形绘制工具（再次触发可取消）。
+  ribbonDrawLine:
+    title: 绘制直线
+    description: 进入直线绘制工具（再次触发可取消）。
+  ribbonDrawArrow:
+    title: 绘制箭头
+    description: 进入箭头绘制工具（再次触发可取消）。
   toggleLeftMouseDrawingMode:
     title: 切换左键模式
     description: 在「选择并移动」和「画图」之间切换。

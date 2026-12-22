@@ -1,20 +1,22 @@
 import { useEffect, useState } from "react";
 import { formatKeyBindSequenceToString } from "@/utils/keyDisplay";
-import { KeyBindsUI } from "./KeyBindsUI";
+import { KeyBindsUI, type UIKeyBind } from "./KeyBindsUI";
+
+function formatActiveKeyBind(uiKeyBind?: UIKeyBind): string {
+  if (!uiKeyBind || !uiKeyBind.isEnabled || !uiKeyBind.key.trim()) {
+    return "";
+  }
+  return formatKeyBindSequenceToString(uiKeyBind.key, "+", ",");
+}
 
 export function useKeyBind(id: string): string {
-  const [keyBind, setKeyBind] = useState<string>("");
+  const [keyBind, setKeyBind] = useState<string>(() => formatActiveKeyBind(KeyBindsUI.getUIKeyBind(id)));
 
   useEffect(() => {
-    const currentKeyBind = KeyBindsUI.getUIKeyBind(id);
-    if (currentKeyBind?.key) {
-      setKeyBind(formatKeyBindSequenceToString(currentKeyBind.key, "+", ","));
-    }
+    setKeyBind(formatActiveKeyBind(KeyBindsUI.getUIKeyBind(id)));
 
     const unsubscribe = KeyBindsUI.onKeyBindChange(id, (uiKeyBind) => {
-      if (uiKeyBind?.key) {
-        setKeyBind(formatKeyBindSequenceToString(uiKeyBind.key, "+", ","));
-      }
+      setKeyBind(formatActiveKeyBind(uiKeyBind));
     });
 
     return () => {

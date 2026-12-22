@@ -20,7 +20,8 @@ import {
 } from "@/components/ui/sidebar";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { KeyBindsUI } from "@/core/service/controlService/shortcutKeysEngine/KeyBindsUI";
+import { findKeyBindConflicts, KeyBindsUI } from "@/core/service/controlService/shortcutKeysEngine/KeyBindsUI";
+import { RIBBON_SHORTCUT_SECTIONS } from "@/core/service/controlService/shortcutKeysEngine/ribbonShortcuts";
 import { allKeyBinds, getKeyBindTypeById } from "@/core/service/controlService/shortcutKeysEngine/shortcutKeysRegister";
 import { handwritingPresetShortcuts } from "@/core/service/controlService/shortcutKeysEngine/handwritingPresetShortcuts";
 import Fuse from "fuse.js";
@@ -43,6 +44,7 @@ import {
   Move,
   Network,
   PanelsTopLeft,
+  PanelTop,
   RotateCw,
   Scan,
   Search as SearchIcon,
@@ -83,6 +85,7 @@ export default function KeyBindsPage() {
 
   const { t } = useTranslation("keyBinds");
   const { t: t2 } = useTranslation("keyBindsGroup");
+  const { t: tRibbon } = useTranslation("ribbon");
 
   // 加载所有快捷键设置
   useEffect(() => {
@@ -112,7 +115,23 @@ export default function KeyBindsPage() {
       }
       setData(keyBinds);
     };
-    loadKeyBinds();
+    void loadKeyBinds();
+
+    let first = true;
+    return KeyBindsUI.onKeyBindListChange((updatedList) => {
+      if (first) {
+        first = false;
+        return;
+      }
+      setData((prev) => {
+        if (!prev.length) return prev;
+        const map = new Map(updatedList.map((item) => [item.id, item]));
+        return prev.map((item) => {
+          const next = map.get(item.id);
+          return next ? { id: item.id, key: next.key, isEnabled: next.isEnabled } : item;
+        });
+      });
+    });
   }, []);
 
   useEffect(() => {
@@ -153,27 +172,9 @@ export default function KeyBindsPage() {
       .map((item) => item.id);
   };
 
-  // 判断两个快捷键是否重叠（完全相同，或一方是另一方的序列前缀，如 "q" 与 "q e"）
-  const isKeyOverlap = (key1: string, key2: string) => {
-    if (key1 === key2) return true;
-    // 序列快捷键：一方是另一方的前缀则重叠（先按 q 再按 e 与 单按 q 会冲突）
-    return key2.startsWith(key1 + " ") || key1.startsWith(key2 + " ");
-  };
-
-  // 检测快捷键冲突（含完全一致 + 序列前缀重叠）
-  // 持续型与序列型监听路径不同，互不冲突，只在同类型之间检测
+  // 检测快捷键冲突（空快捷键不冲突；持续型与序列型互不冲突）
   const detectKeyConflicts = (targetKey: string, targetId: string) => {
-    const targetKeyBind = allKeyBinds.find((kb) => kb.id === targetId);
-    const targetIsContinuous = targetKeyBind?.isContinuous ?? false;
-    return data.filter((item) => {
-      if (item.id === targetId) return false;
-      if (!item.isEnabled) return false;
-      const itemKeyBind = allKeyBinds.find((kb) => kb.id === item.id);
-      const itemIsContinuous = itemKeyBind?.isContinuous ?? false;
-      // 不同类型不冲突
-      if (targetIsContinuous !== itemIsContinuous) return false;
-      return isKeyOverlap(item.key, targetKey);
-    });
+    return findKeyBindConflicts(data, targetKey, targetId);
   };
 
   // 处理冲突提示点击
@@ -188,12 +189,14 @@ export default function KeyBindsPage() {
       title: group.title,
       icon: group.icon,
       keys: group.keys,
+      sections: group.sections,
       isOther: false,
     })),
     {
       title: "otherKeys",
       icon: <FileQuestion />,
       keys: getUnGroupedKeys(),
+      sections: undefined,
       isOther: true,
     },
   ];
@@ -267,7 +270,12 @@ export default function KeyBindsPage() {
                       }
                       setData((data) => data.map((item) => (item.id === id ? { ...item, key: defaultValue } : item)));
                       KeyBindsUI.changeOneUIKeyBind(id, defaultValue);
-                      Dialog.confirm(`已重置为 '${formatKeyBindSequenceToString(defaultValue)}'`, "");
+                      Dialog.confirm(
+                        defaultValue.trim()
+                          ? `已重置为 '${formatKeyBindSequenceToString(defaultValue)}'`
+                          : "已重置为空（未绑定）",
+                        "",
+                      );
                     }
                   }}
                 />
@@ -526,7 +534,20 @@ export default function KeyBindsPage() {
         ) : currentGroup ? (
           <>
             {t2(`${currentGroup}.description`, { defaultValue: "" })}
-            {renderKeyFields(allGroups.find((g) => g.title === currentGroup)?.keys ?? [])}
+            {(() => {
+              const group = allGroups.find((g) => g.title === currentGroup);
+              if (group?.sections?.length) {
+                return group.sections.map((sub) => (
+                  <div key={sub.titleKey} className="mt-4 first:mt-2">
+                    <h3 className="bg-muted/50 text-foreground border-border sticky top-0 z-10 border-b px-3 py-1.5 text-sm font-semibold backdrop-blur-sm">
+                      {tRibbon(`sections.${sub.titleKey}`)}
+                    </h3>
+                    {renderKeyFields(sub.keys)}
+                  </div>
+                ));
+              }
+              return renderKeyFields(group?.keys ?? []);
+            })()}
           </>
         ) : (
           <div className="text-muted-foreground flex h-full items-center justify-center">
@@ -574,9 +595,19 @@ type ShortcutKeysGroup = {
   title: string;
   icon: React.ReactNode;
   keys: string[];
+  sections?: { titleKey: string; keys: string[] }[];
 };
 
 export const shortcutKeysGroups: ShortcutKeysGroup[] = [
+  {
+    title: "topRibbon",
+    icon: <PanelTop />,
+    keys: RIBBON_SHORTCUT_SECTIONS.flatMap((item) => [...item.keys]),
+    sections: RIBBON_SHORTCUT_SECTIONS.map((item) => ({
+      titleKey: item.section,
+      keys: [...item.keys],
+    })),
+  },
   {
     title: "basic",
     icon: <Keyboard />,

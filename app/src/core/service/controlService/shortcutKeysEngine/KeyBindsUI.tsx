@@ -41,6 +41,47 @@ export interface KeyBindInputInterceptor {
   onKeyUp?: (event: KeyboardEvent) => void | Promise<void>;
   onMouseUp?: (event: MouseEvent) => void | Promise<void>;
 }
+export interface KeyBindConflictCandidate {
+  id: string;
+  key: string;
+  isEnabled: boolean;
+}
+
+/**
+ * 判断两个快捷键是否重叠（完全相同，或一方是另一方的序列前缀，如 "q" 与 "q e"）
+ * 空快捷键（未绑定）永远不与任何快捷键重叠。
+ */
+export function isKeyBindOverlap(key1: string, key2: string): boolean {
+  const a = key1.trim();
+  const b = key2.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return b.startsWith(a + " ") || a.startsWith(b + " ");
+}
+
+/**
+ * 检测目标快捷键与候选列表中已启用项的冲突（持续型与序列型互不冲突）。
+ */
+export function findKeyBindConflicts<T extends KeyBindConflictCandidate>(
+  items: readonly T[],
+  targetKey: string,
+  targetId: string,
+  targetIsContinuous?: boolean,
+): T[] {
+  const normalizedTarget = targetKey.trim();
+  if (!normalizedTarget) return [];
+  const resolvedTargetIsContinuous =
+    targetIsContinuous ?? allKeyBinds.find((kb) => kb.id === targetId)?.isContinuous ?? false;
+  return items.filter((item) => {
+    if (item.id === targetId) return false;
+    if (!item.isEnabled) return false;
+    if (!item.key.trim()) return false;
+    const itemIsContinuous = allKeyBinds.find((kb) => kb.id === item.id)?.isContinuous ?? false;
+    if (resolvedTargetIsContinuous !== itemIsContinuous) return false;
+    return isKeyBindOverlap(item.key, normalizedTarget);
+  });
+}
+
 /**
  * UI级别的快捷键管理
  */
@@ -305,15 +346,43 @@ export namespace KeyBindsUI {
   }
 
   /**
+   * 用于同时修改快捷键和启用状态
+   */
+  export async function updateOneUIKeyBind(id: string, key: string, isEnabled: boolean) {
+    const trimmedKey = key.trim();
+    let updatedKeyBind: UIKeyBind | undefined;
+    allUIKeyBinds = allUIKeyBinds.map((it) => {
+      if (it.id === id) {
+        updatedKeyBind = { ...it, key: trimmedKey, isEnabled };
+        return updatedKeyBind;
+      }
+      return it;
+    });
+
+    if (updatedKeyBind) {
+      notifyKeyBindChange(id, updatedKeyBind);
+    }
+    notifyKeyBindListChange();
+
+    const store = await createStore("keybinds2.json");
+    await store.set(id, {
+      key: trimmedKey,
+      isEnabled,
+    });
+    await store.save();
+  }
+
+  /**
    * 用于修改快捷键
    * @param id
    * @param key
    */
   export async function changeOneUIKeyBind(id: string, key: string) {
+    const trimmedKey = key.trim();
     let updatedKeyBind: UIKeyBind | undefined;
     allUIKeyBinds = allUIKeyBinds.map((it) => {
       if (it.id === id) {
-        updatedKeyBind = { ...it, key };
+        updatedKeyBind = { ...it, key: trimmedKey };
         return updatedKeyBind;
       }
       return it;
@@ -323,11 +392,12 @@ export namespace KeyBindsUI {
     if (updatedKeyBind) {
       notifyKeyBindChange(id, updatedKeyBind);
     }
+    notifyKeyBindListChange();
 
     const store = await createStore("keybinds2.json");
     const currentConfig = await store.get<any>(id);
     await store.set(id, {
-      key,
+      key: trimmedKey,
       isEnabled: currentConfig?.isEnabled !== false,
     });
     await store.save();
@@ -340,20 +410,27 @@ export namespace KeyBindsUI {
    */
   export async function toggleEnabled(id: string): Promise<boolean> {
     let newEnabledState = true;
+    let updatedKeyBind: UIKeyBind | undefined;
 
     allUIKeyBinds = allUIKeyBinds.map((it) => {
       if (it.id === id) {
         newEnabledState = !it.isEnabled;
-        return { ...it, isEnabled: newEnabledState };
+        updatedKeyBind = { ...it, isEnabled: newEnabledState };
+        return updatedKeyBind;
       }
       return it;
     });
+
+    if (updatedKeyBind) {
+      notifyKeyBindChange(id, updatedKeyBind);
+    }
+    notifyKeyBindListChange();
 
     const store = await createStore("keybinds2.json");
     const currentConfig = await store.get<any>(id);
     const keybind = allKeyBinds.find((kb) => kb.id === id);
     await store.set(id, {
-      key: currentConfig?.key || keybind?.defaultKey || "",
+      key: currentConfig?.key ?? keybind?.defaultKey ?? "",
       isEnabled: newEnabledState,
     });
     await store.save();
@@ -407,12 +484,20 @@ export namespace KeyBindsUI {
     await store.save();
 
     // 更新内存中的快捷键配置
-    for (const uiKeyBind of allUIKeyBinds) {
+    const updatedBinds: UIKeyBind[] = [];
+    allUIKeyBinds = allUIKeyBinds.map((uiKeyBind) => {
       const keybind = allKeyBinds.find((kb) => kb.id === uiKeyBind.id);
       if (keybind) {
-        uiKeyBind.isEnabled = keybind.defaultEnabled !== false;
+        const updated = { ...uiKeyBind, isEnabled: keybind.defaultEnabled !== false };
+        updatedBinds.push(updated);
+        return updated;
       }
+      return uiKeyBind;
+    });
+    for (const updated of updatedBinds) {
+      notifyKeyBindChange(updated.id, updated);
     }
+    notifyKeyBindListChange();
   }
 
   /**
@@ -449,16 +534,24 @@ export namespace KeyBindsUI {
     await store.save();
 
     // 更新内存中的快捷键配置
-    for (const uiKeyBind of allUIKeyBinds) {
+    const updatedBinds: UIKeyBind[] = [];
+    allUIKeyBinds = allUIKeyBinds.map((uiKeyBind) => {
       const keybind = allKeyBinds.find((kb) => kb.id === uiKeyBind.id);
       if (keybind) {
         let defaultValue = keybind.defaultKey;
         if (isMac) {
           defaultValue = transEmacsKeyWinToMac(defaultValue);
         }
-        uiKeyBind.key = defaultValue;
+        const updated = { ...uiKeyBind, key: defaultValue };
+        updatedBinds.push(updated);
+        return updated;
       }
+      return uiKeyBind;
+    });
+    for (const updated of updatedBinds) {
+      notifyKeyBindChange(updated.id, updated);
     }
+    notifyKeyBindListChange();
   }
 
   // 跟踪当前按下的单键快捷键（序列型）
@@ -517,6 +610,7 @@ export namespace KeyBindsUI {
     for (const uiKeyBind of allUIKeyBinds) {
       if (!uiKeyBind.isEnabled) continue;
       if (uiKeyBind.isContinuous) continue;
+      if (!uiKeyBind.key.trim()) continue;
       if (uiKeyBind.ignoreRepeat && event instanceof KeyboardEvent && event.repeat) continue;
       if (matchEmacsKeyPress(uiKeyBind.key, userEventQueue.arrayList, heldKeysByEvent)) {
         const steps = uiKeyBind.key.trim().split(/\s+/);
@@ -589,6 +683,7 @@ export namespace KeyBindsUI {
       for (const uiKeyBind of allUIKeyBinds) {
         if (!uiKeyBind.isContinuous) continue;
         if (!uiKeyBind.isEnabled) continue;
+        if (!uiKeyBind.key.trim()) continue;
         // 解析快捷键字符串，同时比对裸键和修饰键
         const parsed = parseSingleEmacsKey(uiKeyBind.key);
         if (parsed.key !== pressedKey) continue;
@@ -636,6 +731,7 @@ export namespace KeyBindsUI {
     for (const uiKeyBind of allUIKeyBinds) {
       if (!uiKeyBind.isContinuous) continue;
       if (!uiKeyBind.isEnabled) continue;
+      if (!uiKeyBind.key.trim()) continue;
       const parsed = parseSingleEmacsKey(uiKeyBind.key);
       if (parsed.key !== keyUpNormalized) continue;
       if (!pressedContinuousKeyBindIds.has(uiKeyBind.id)) continue;
@@ -650,6 +746,7 @@ export namespace KeyBindsUI {
       // 如果快捷键未启用，跳过
       if (!uiKeyBind.isEnabled) continue;
       if (uiKeyBind.isContinuous) continue;
+      if (!uiKeyBind.key.trim()) continue;
       if (uiKeyBind.onRelease && uiKeyBind.key === key && pressedSingleKeyBinds.has(key)) {
         pressedSingleKeyBinds.delete(key);
         if (!(await uiKeyBind.when(activeProject))) continue;

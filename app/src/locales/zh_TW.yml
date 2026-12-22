@@ -119,6 +119,16 @@ ribbon:
   moveOutlineUp: 在本級上移
   moveOutlineDown: 在本級下移
   outlineOrder: 調整大綱順序
+  shortcutPrefix: "快捷鍵："
+  setShortcut: 設置快捷鍵
+  shortcutDialogTitle: 設置快捷鍵 · {{label}}
+  shortcutKeyLabel: 當前快捷鍵
+  shortcutEnabled: 啟用快捷鍵
+  shortcutClear: 清空
+  shortcutResetDefault: 恢復默認
+  shortcutSave: 保存
+  shortcutCancel: 取消
+  shortcutConflictHint: "與 {{count}} 個已啟用快捷鍵（{{key}}）重疊："
 
 handwritingTools:
   title: 繪圖
@@ -2130,6 +2140,10 @@ effects:
       用於垂直方向鍵盤移動實體
 
 keyBindsGroup:
+  topRibbon:
+    title: 頂部功能區
+    description: |
+      頂部功能區各分區功能按鈕對應的快捷鍵，按功能區分區排列，未預設項默認留空。
   otherKeys:
     title: 未分類的快捷鍵
     description: |
@@ -2234,6 +2248,72 @@ visualSettingsGroup:
     title: 背景設置
 
 keyBinds:
+  ribbonCycleBackgroundGrid:
+    title: 切換背景網格樣式
+    description: 在水平線、垂直線、點狀、笛卡爾和無背景之間循環切換。
+  ribbonConvertToTextNode:
+    title: 轉換為普通節點
+    description: 將選中的節點或分組框轉換為普通文本節點。
+  ribbonConvertToSection:
+    title: 轉換為分組框
+    description: 將選中的節點轉換為分組框。
+  ribbonConvertToHeaderTable:
+    title: 轉換為表頭節點
+    description: 將選中的節點轉換為表頭節點。
+  ribbonNodeBorderSolid:
+    title: 節點邊框設為實線
+    description: 將選中節點或分組框的邊框樣式設為實線。
+  ribbonNodeBorderDashed:
+    title: 節點邊框設為虛線
+    description: 將選中節點或分組框的邊框樣式設為虛線。
+  ribbonNodeBorderNone:
+    title: 節點邊框設為無邊框
+    description: 隱藏選中節點或分組框的邊框。
+  ribbonToggleBold:
+    title: 文字加粗
+    description: 切換選中文本節點或選區文字的加粗樣式。
+  ribbonToggleItalic:
+    title: 文字斜體
+    description: 切換選中文本節點或選區文字的斜體樣式。
+  ribbonToggleUnderline:
+    title: 文字下劃線
+    description: 切換選中文本節點或選區文字的下劃線樣式。
+  ribbonToggleStrikethrough:
+    title: 文字刪除線
+    description: 切換選中文本節點或選區文字的刪除線樣式。
+  ribbonEditLink:
+    title: 插入或修改鏈接
+    description: 打開鏈接編輯窗口，為畫布、選中文本節點或選區添加/修改鏈接。
+  ribbonOpenLink:
+    title: 打開鏈接
+    description: 使用系統默認瀏覽器打開當前選中文本的網頁鏈接。
+  ribbonToggleOutlineMark:
+    title: 切換大綱標記
+    description: 為選中的文字節點或分組框添加或移除大綱標記。
+  ribbonToggleRepeatMark:
+    title: 切換重複標記
+    description: 為選中的文字節點或分組框添加或移除間隔重複標記。
+  ribbonInsertHeaderTable:
+    title: 插入表頭節點
+    description: 在畫布中插入一個新的表頭節點表格。
+  ribbonDrawRectangle:
+    title: 繪製矩形
+    description: 進入矩形繪製工具（再次觸發可取消）。
+  ribbonDrawCircle:
+    title: 繪製圓形
+    description: 進入圓形繪製工具（再次觸發可取消）。
+  ribbonDrawTriangle:
+    title: 繪製三角形
+    description: 進入三角形繪製工具（再次觸發可取消）。
+  ribbonDrawDiamond:
+    title: 繪製菱形
+    description: 進入菱形繪製工具（再次觸發可取消）。
+  ribbonDrawLine:
+    title: 繪製直線
+    description: 進入直線繪製工具（再次觸發可取消）。
+  ribbonDrawArrow:
+    title: 繪製箭頭
+    description: 進入箭頭繪製工具（再次觸發可取消）。
   toggleLeftMouseDrawingMode:
     title: 切換左鍵模式
     description: 在「選擇並移動」和「畫圖」之間切換。

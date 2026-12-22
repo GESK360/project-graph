@@ -21,7 +21,19 @@ import {
   normalizeWebLink,
   type LinkTarget,
 } from "@/core/stage/stageObject/entity/TextLinks";
+import { RibbonKeybindDialog } from "./ribbon-keybind-dialog";
 import { OverlayHost } from "@/components/overlay-host";
+import {
+  findKeyBindConflicts,
+  isKeyBindOverlap,
+  KeyBindsUI,
+} from "@/core/service/controlService/shortcutKeysEngine/KeyBindsUI";
+import {
+  cycleRibbonBackgroundGrid,
+  getActiveRibbonBackgroundMode,
+  RIBBON_SHORTCUT_SECTIONS,
+} from "@/core/service/controlService/shortcutKeysEngine/ribbonShortcuts";
+import { allKeyBinds } from "@/core/service/controlService/shortcutKeysEngine/shortcutKeysRegister";
 import { LinkEditor, openWebLink } from "./link-editor";
 import { open } from "@tauri-apps/plugin-shell";
 import { Section } from "@/core/stage/stageObject/entity/Section";
@@ -29,7 +41,24 @@ import { Vector } from "@graphif/data-structures";
 import TopRibbon, { type RibbonSectionId } from "./top-ribbon";
 import WorkspaceOutlineRail, { buildOutlineRows } from "./workspace/WorkspaceOutlineRail";
 
-const mock = vi.hoisted(() => ({ tab: undefined as Project | undefined, readOnly: false, run: vi.fn() }));
+const mock = vi.hoisted(() => ({
+  tab: undefined as Project | undefined,
+  readOnly: false,
+  run: vi.fn(),
+  storeData: new Map<string, unknown>(),
+}));
+vi.mock("@/utils/store", () => ({
+  createStore: async () => ({
+    get: async (key: string) => mock.storeData.get(key),
+    set: async (key: string, value: unknown) => {
+      mock.storeData.set(key, value);
+    },
+    clear: async () => {
+      mock.storeData.clear();
+    },
+    save: async () => {},
+  }),
+}));
 vi.mock("./global-menu-content", () => ({
   chooseWorkspace: () => mock.run("openSpace"),
   menuAction: (id: string) => ({ disabled: false, onClick: () => mock.run(id) }),
@@ -537,4 +566,145 @@ it("keeps a cyclic graph navigable and blocks editing in viewer mode", async () 
   await click("sections.insert");
   expect(button("repeatMark").disabled).toBe(true);
   expect(button("headerGrid").disabled).toBe(true);
+});
+
+it("registers every ribbon section keybind with empty defaults for new items and avoids empty conflicts", () => {
+  expect(isKeyBindOverlap("", "")).toBe(false);
+  expect(isKeyBindOverlap("", "C-b")).toBe(false);
+  expect(
+    findKeyBindConflicts(
+      [
+        { id: "ribbonToggleBold", key: "", isEnabled: true },
+        { id: "ribbonToggleItalic", key: "", isEnabled: true },
+        { id: "saveFile", key: "C-s", isEnabled: true },
+      ],
+      "",
+      "ribbonToggleBold",
+    ),
+  ).toEqual([]);
+  expect(
+    findKeyBindConflicts(
+      [
+        { id: "ribbonToggleBold", key: "C-b", isEnabled: true },
+        { id: "ribbonToggleItalic", key: "C-b", isEnabled: false },
+        { id: "ribbonToggleUnderline", key: "C-b x", isEnabled: true },
+      ],
+      "C-b",
+      "ribbonToggleStrikethrough",
+    ).map((item) => item.id),
+  ).toEqual(["ribbonToggleBold", "ribbonToggleUnderline"]);
+
+  for (const group of RIBBON_SHORTCUT_SECTIONS) {
+    for (const id of group.keys) {
+      const def = allKeyBinds.find((kb) => kb.id === id);
+      expect(def, `missing keybind ${id}`).toBeTruthy();
+      if (id.startsWith("ribbon")) {
+        expect(def!.defaultKey, `expected empty defaultKey for ${id}`).toBe("");
+      }
+    }
+  }
+});
+
+it("wraps all ribbon controls in matching section order and opens shortcut dialog on right-click even when disabled", async () => {
+  const expectedBySection = new Map<string, readonly string[]>(
+    RIBBON_SHORTCUT_SECTIONS.map((item) => [item.section, item.keys]),
+  );
+  act(() => root.render(<Shell />));
+
+  for (const sectionId of ["file", "view", "node", "text", "insert", "drawing"] as const) {
+    await click(`sections.${sectionId}`);
+    const ids = Array.from(host.querySelectorAll<HTMLElement>("[data-ribbon-keybind-id]")).map((el) =>
+      el.getAttribute("data-ribbon-keybind-id"),
+    );
+    const expected = expectedBySection.get(sectionId)!;
+    // ribbonOpenLink is conditional on having a selected web link
+    const filteredExpected = sectionId === "text" ? expected.filter((id) => id !== "ribbonOpenLink") : expected;
+    expect(ids).toEqual([...filteredExpected]);
+  }
+
+  // Test disabled button (outlineMark with no selection) still exposes context menu and shortcut dialog
+  vi.spyOn(project.stageManager, "getSelectedEntities").mockReturnValue([]);
+  await click("sections.insert");
+  expect(button("outlineMark").disabled).toBe(true);
+  const wrapper = host.querySelector<HTMLElement>('[data-ribbon-keybind-id="ribbonToggleOutlineMark"]')!;
+  await act(async () => {
+    wrapper.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 50 }),
+    );
+  });
+  const menuItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
+    el.textContent?.includes("setShortcut"),
+  );
+  expect(menuItem).toBeTruthy();
+  await act(async () => {
+    menuItem!.click();
+  });
+  expect(OverlayHost.open).toHaveBeenCalled();
+  const opened = vi.mocked(OverlayHost.open).mock.calls.at(-1)![0] as { props: { keybindId: string } };
+  expect(opened.props.keybindId).toBe("ribbonToggleOutlineMark");
+});
+
+it("updates shortcuts immediately via RibbonKeybindDialog and executes ribbon keybinds identically", async () => {
+  mock.storeData.clear();
+  KeyBindsUI.registerOneUIKeyBind("ribbonToggleBold", "", true, () => {});
+  KeyBindsUI.registerOneUIKeyBind("ribbonToggleOutlineMark", "", true, () => {});
+  KeyBindsUI.registerOneUIKeyBind("ribbonNodeBorderDashed", "", true, () => {});
+  KeyBindsUI.registerOneUIKeyBind("ribbonDrawTriangle", "", true, () => {});
+  KeyBindsUI.registerOneUIKeyBind("ribbonCycleBackgroundGrid", "", true, () => {});
+
+  // Render dialog directly and save a new shortcut
+  await act(async () => {
+    root.render(<RibbonKeybindDialog keybindId="ribbonToggleBold" label="Bold" overlayId="kb-dlg" />);
+  });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  // Click the KeyBind button to start recording and press Ctrl+B
+  const recordBtn = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "none")!;
+  await act(async () => {
+    recordBtn.click();
+  });
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }));
+  });
+  const saveBtn = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "shortcutSave")!;
+  await act(async () => {
+    saveBtn.click();
+  });
+  expect(KeyBindsUI.getUIKeyBind("ribbonToggleBold")?.key).toBe("C-b");
+  expect(mock.storeData.get("ribbonToggleBold")).toEqual({ key: "C-b", isEnabled: true });
+  expect(OverlayHost.close).toHaveBeenCalledWith("kb-dlg");
+
+  // Clear shortcut to empty string via KeyBindsUI.updateOneUIKeyBind & toggleEnabled preserves ""
+  await KeyBindsUI.updateOneUIKeyBind("ribbonToggleBold", "", true);
+  expect(KeyBindsUI.getUIKeyBind("ribbonToggleBold")?.key).toBe("");
+  await KeyBindsUI.toggleEnabled("ribbonToggleBold");
+  expect(mock.storeData.get("ribbonToggleBold")).toEqual({ key: "", isEnabled: false });
+
+  // Verify newly registered keybind handlers mutate project state
+  vi.spyOn(project.stageManager, "getSelectedEntities").mockReturnValue([first, second]);
+  allKeyBinds.find((kb) => kb.id === "ribbonToggleBold")!.onPress(project);
+  expect([first.fontWeight, second.fontWeight]).toEqual(["bold", "bold"]);
+
+  allKeyBinds.find((kb) => kb.id === "ribbonToggleOutlineMark")!.onPress(project);
+  expect([first.outlineMarked, second.outlineMarked]).toEqual([true, true]);
+
+  allKeyBinds.find((kb) => kb.id === "ribbonNodeBorderDashed")!.onPress(project);
+  expect([first.borderStyle, second.borderStyle]).toEqual(["dashed", "dashed"]);
+
+  allKeyBinds.find((kb) => kb.id === "ribbonDrawTriangle")!.onPress(project);
+  expect(project.controller.ink.shape).toBe("triangle");
+
+  Settings.showBackgroundHorizontalLines = true;
+  Settings.showBackgroundVerticalLines = false;
+  Settings.showBackgroundDots = false;
+  Settings.showBackgroundCartesian = false;
+  cycleRibbonBackgroundGrid();
+  expect(getActiveRibbonBackgroundMode()).toBe("vertical");
+  cycleRibbonBackgroundGrid();
+  expect(getActiveRibbonBackgroundMode()).toBe("dots");
+  cycleRibbonBackgroundGrid();
+  expect(getActiveRibbonBackgroundMode()).toBe("cartesian");
+  cycleRibbonBackgroundGrid();
+  expect(getActiveRibbonBackgroundMode()).toBe("none");
+  cycleRibbonBackgroundGrid();
+  expect(getActiveRibbonBackgroundMode()).toBe("horizontal");
 });

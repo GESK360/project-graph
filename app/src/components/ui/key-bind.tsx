@@ -14,10 +14,14 @@ export default function KeyBind({
   defaultValue = "",
   onChange = () => {},
   isContinuous = false,
+  onDraftChange,
+  onChoosingChange,
 }: {
   defaultValue?: string;
   onChange?: (value: string) => void;
   isContinuous?: boolean;
+  onDraftChange?: (value: string) => void;
+  onChoosingChange?: (choosing: boolean) => void;
 }) {
   const [choosing, setChoosing] = useState(false);
   const [value, setValue] = useState(defaultValue);
@@ -25,6 +29,12 @@ export default function KeyBind({
 
   const endInputRef = useRef<() => void>(() => {});
   const pendingChordKey = useRef<KeyboardEvent | null>(null);
+  const onChangeRef = useRef(onChange);
+  const onDraftChangeRef = useRef(onDraftChange);
+  const onChoosingChangeRef = useRef(onChoosingChange);
+  onChangeRef.current = onChange;
+  onDraftChangeRef.current = onDraftChange;
+  onChoosingChangeRef.current = onChoosingChange;
 
   const handleKeyUp = useCallback((event: KeyboardEvent) => {
     if (event.code === pendingChordKey.current?.code) pendingChordKey.current = null;
@@ -51,7 +61,7 @@ export default function KeyBind({
           document.removeEventListener("mouseup", handleMouseUp);
           document.removeEventListener("wheel", handleWheel);
           setChoosing(false);
-          onChange(singleKey);
+          onChangeRef.current(singleKey);
         }, 0);
       } else {
         const previous = pendingChordKey.current;
@@ -75,7 +85,7 @@ export default function KeyBind({
         }
       }
     },
-    [isContinuous, onChange], // eslint-disable-line react-hooks/exhaustive-deps
+    [isContinuous], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const handleMouseDown = useCallback((event: MouseEvent) => {
@@ -121,8 +131,8 @@ export default function KeyBind({
     document.removeEventListener("mouseup", handleMouseUp);
     document.removeEventListener("wheel", handleWheel);
     setChoosing(false);
-    onChange(value.trim());
-  }, [clearPendingChordKey, handleKeyDown, handleKeyUp, handleMouseDown, handleMouseUp, handleWheel, value, onChange]);
+    onChangeRef.current(value.trim());
+  }, [clearPendingChordKey, handleKeyDown, handleKeyUp, handleMouseDown, handleMouseUp, handleWheel, value]);
 
   useEffect(() => {
     return () => {
@@ -137,6 +147,16 @@ export default function KeyBind({
 
   // 保持 ref 最新
   endInputRef.current = endInputCallback;
+
+  useEffect(() => {
+    onChoosingChangeRef.current?.(choosing);
+  }, [choosing]);
+
+  useEffect(() => {
+    if (choosing) {
+      onDraftChangeRef.current?.(value.trim());
+    }
+  }, [choosing, value]);
 
   return (
     <>

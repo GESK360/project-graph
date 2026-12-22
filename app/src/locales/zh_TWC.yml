@@ -119,6 +119,16 @@ ribbon:
   moveOutlineUp: 喺呢一級上移
   moveOutlineDown: 喺呢一級下移
   outlineOrder: 調整大綱順序
+  shortcutPrefix: "快捷鍵："
+  setShortcut: 設定快捷鍵
+  shortcutDialogTitle: 設定快捷鍵 · {{label}}
+  shortcutKeyLabel: 目前快捷鍵
+  shortcutEnabled: 啟用快捷鍵
+  shortcutClear: 清空
+  shortcutResetDefault: 還原預設
+  shortcutSave: 儲存
+  shortcutCancel: 取消
+  shortcutConflictHint: "與 {{count}} 個已啟用快捷鍵（{{key}}）重疊："
 
 handwritingTools:
   palette: 畫盤
@@ -2062,6 +2072,10 @@ effects:
     title: 矩形滑動尾翼特效
     description: 用於垂直方向鍵盤移動實體
 keyBindsGroup:
+  topRibbon:
+    title: 頂部功能區
+    description: |
+      頂部功能區各分區按鈕對應嘅快捷鍵，按分區排列，未預設項目預設留空。
   otherKeys:
     title: 未分類的快速鍵
     description: '未分類的快捷鍵，
@@ -2478,6 +2492,72 @@ visualSettingsGroup:
   background:
     title: 背景設定
 keyBinds:
+  ribbonCycleBackgroundGrid:
+    title: 切換背景網格樣式
+    description: 喺水平線、垂直線、點狀、笛卡兒同無背景之間循環切換。
+  ribbonConvertToTextNode:
+    title: 轉換為一般節點
+    description: 將選取嘅節點或群組框轉換為一般文字節點。
+  ribbonConvertToSection:
+    title: 轉換為群組框
+    description: 將選取嘅節點轉換為群組框。
+  ribbonConvertToHeaderTable:
+    title: 轉換為表頭節點
+    description: 將選取嘅節點轉換為表頭節點。
+  ribbonNodeBorderSolid:
+    title: 節點框線設為實線
+    description: 將選取節點或群組框嘅框線樣式設為實線。
+  ribbonNodeBorderDashed:
+    title: 節點框線設為虛線
+    description: 將選取節點或群組框嘅框線樣式設為虛線。
+  ribbonNodeBorderNone:
+    title: 節點框線設為無框線
+    description: 隱藏選取節點或群組框嘅框線。
+  ribbonToggleBold:
+    title: 文字粗體
+    description: 切換選取文字節點或選區文字嘅粗體樣式。
+  ribbonToggleItalic:
+    title: 文字斜體
+    description: 切換選取文字節點或選區文字嘅斜體樣式。
+  ribbonToggleUnderline:
+    title: 文字底線
+    description: 切換選取文字節點或選區文字嘅底線樣式。
+  ribbonToggleStrikethrough:
+    title: 文字刪除線
+    description: 切換選取文字節點或選區文字嘅刪除線樣式。
+  ribbonEditLink:
+    title: 插入或修改連結
+    description: 開啟連結編輯視窗，為畫布、選取文字節點或選區新增/修改連結。
+  ribbonOpenLink:
+    title: 開啟連結
+    description: 用系統預設瀏覽器開啟目前選取文字嘅網頁連結。
+  ribbonToggleOutlineMark:
+    title: 切換大綱標記
+    description: 為選取嘅文字節點或群組框新增或移除大綱標記。
+  ribbonToggleRepeatMark:
+    title: 切換重複標記
+    description: 為選取嘅文字節點或群組框新增或移除間隔重複標記。
+  ribbonInsertHeaderTable:
+    title: 插入表頭節點
+    description: 喺畫布插入一個新嘅表頭節點表格。
+  ribbonDrawRectangle:
+    title: 繪製矩形
+    description: 進入矩形繪製工具（再觸發一次可取消）。
+  ribbonDrawCircle:
+    title: 繪製圓形
+    description: 進入圓形繪製工具（再觸發一次可取消）。
+  ribbonDrawTriangle:
+    title: 繪製三角形
+    description: 進入三角形繪製工具（再觸發一次可取消）。
+  ribbonDrawDiamond:
+    title: 繪製菱形
+    description: 進入菱形繪製工具（再觸發一次可取消）。
+  ribbonDrawLine:
+    title: 繪製直線
+    description: 進入直線繪製工具（再觸發一次可取消）。
+  ribbonDrawArrow:
+    title: 繪製箭頭
+    description: 進入箭頭繪製工具（再觸發一次可取消）。
   toggleLeftMouseDrawingMode:
     title: 切換滑鼠左鍵模式
     description: 在「選取並移動」與「畫圖」之間切換。
