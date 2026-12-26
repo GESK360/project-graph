@@ -6,6 +6,7 @@ import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
+import { DashboardNode, openDashboardNodeEditor } from "@/core/stage/stageObject/entity/DashboardNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { MediaPlaybackManager } from "@/core/service/mediaPlaybackService/MediaPlaybackManager";
 import { isMac } from "@/utils/platform";
@@ -74,6 +75,8 @@ export class ControllerNodeEditClass extends ControllerClass {
         return;
       }
       MediaPlaybackManager.togglePlay(this.project, clickedEntity);
+    } else if (clickedEntity instanceof DashboardNode) {
+      openDashboardNodeEditor(this.project, clickedEntity);
     } else if (clickedEntity instanceof ImageNode && !clickedEntity.isBackground) {
       this.openImageNodeLightbox(clickedEntity);
     }
@@ -142,6 +145,19 @@ export class ControllerNodeEditClass extends ControllerClass {
       ) {
         this.project.controllerUtils.editNodeDetails(entity);
         return;
+      }
+      if (
+        entity instanceof DashboardNode &&
+        !entity.isHiddenBySectionCollapse &&
+        entity.isPointInEditButton(pressLocation)
+      ) {
+        const dragDistance = this.lastMouseDownClientLocation
+          ? new Vector(event.clientX, event.clientY).subtract(this.lastMouseDownClientLocation).magnitude()
+          : 0;
+        if (dragDistance <= 5) {
+          openDashboardNodeEditor(this.project, entity);
+          return;
+        }
       }
       if (
         entity instanceof MediaNode &&

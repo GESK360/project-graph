@@ -15,6 +15,7 @@ import type { EdgeRenderer } from "@/core/render/canvas2d/entityRenderer/edge/Ed
 import type { EntityDetailsButtonRenderer } from "@/core/render/canvas2d/entityRenderer/EntityDetailsButtonRenderer";
 import type { EntityRenderer } from "@/core/render/canvas2d/entityRenderer/EntityRenderer";
 import type { LatexNodeRenderer } from "@/core/render/canvas2d/entityRenderer/latexNode/LatexNodeRenderer";
+import type { DashboardNodeRenderer } from "@/core/render/canvas2d/entityRenderer/dashboardNode/DashboardNodeRenderer";
 import type { MediaNodeRenderer } from "@/core/render/canvas2d/entityRenderer/mediaNode/MediaNodeRenderer";
 import type { MultiTargetUndirectedEdgeRenderer } from "@/core/render/canvas2d/entityRenderer/multiTargetUndirectedEdge/MultiTargetUndirectedEdgeRenderer";
 import type { ReferenceBlockRenderer } from "@/core/render/canvas2d/entityRenderer/ReferenceBlockRenderer";
@@ -1031,6 +1032,7 @@ declare module "./Project" {
     svgNodeRenderer: SvgNodeRenderer;
     latexNodeRenderer: LatexNodeRenderer;
     mediaNodeRenderer: MediaNodeRenderer;
+    dashboardNodeRenderer: DashboardNodeRenderer;
     textNodeRenderer: TextNodeRenderer;
     backgroundRenderer: BackgroundRenderer;
     searchContentHighlightRenderer: SearchContentHighlightRenderer;

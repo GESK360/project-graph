@@ -52,6 +52,8 @@ ribbon:
   invalidLink: 請輸入有效網址，例如 example.com。
   linkTargetChanged: 節點內容已改變，請重新選擇文字。
   headerGrid: 表頭節點
+  dashboardNode: 儀表節點
+  dashboardNodeHint: 在畫布中插入一個實時更新的儀表節點，雙擊或點擊右上角按鈕可配置統計圖表與數據。
   openSpace: 打開空間
   settings: 設置
   normalNode: 普通節點
@@ -419,12 +421,14 @@ stageTable:
     type_gallery: 畫冊視圖
     type_calendar: 日曆視圖
     type_spaced_repetition: 間隔重複
+    type_dashboard: 儀表盤視圖
     defaultName_table: 表格
     defaultName_kanban: 看板
     defaultName_gantt: 甘特
     defaultName_gallery: 畫冊
     defaultName_calendar: 日曆
     defaultName_spaced_repetition: 間隔重複
+    defaultName_dashboard: 儀表盤
     manageView: 管理視圖
     renameView: 重命名
     duplicateView: 複製視圖
@@ -2296,6 +2300,9 @@ keyBinds:
   ribbonInsertHeaderTable:
     title: 插入表頭節點
     description: 在畫布中插入一個新的表頭節點表格。
+  ribbonInsertDashboardNode:
+    title: 插入儀表節點
+    description: 在畫布中插入一個新的實時儀表節點。
   ribbonDrawRectangle:
     title: 繪製矩形
     description: 進入矩形繪製工具（再次觸發可取消）。

@@ -9,6 +9,7 @@ import type { StageObject } from "@/core/stage/stageObject/abstract/StageObject"
 import type { Edge } from "@/core/stage/stageObject/association/Edge";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/MutiTargetUndirectedEdge";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
@@ -461,7 +462,8 @@ export class ControllerUtils {
         selectedEntity instanceof SvgNode ||
         selectedEntity instanceof MediaNode ||
         selectedEntity instanceof ReferenceBlockNode ||
-        selectedEntity instanceof Section
+        selectedEntity instanceof Section ||
+        selectedEntity instanceof DashboardNode
       ) {
         // 对TextNode进行特殊处理，只在手动模式下允许缩放
         if (selectedEntity instanceof TextNode && selectedEntity.sizeAdjust === "auto") {

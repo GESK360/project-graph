@@ -14,6 +14,8 @@ import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/
 import { SyncAssociation } from "@/core/stage/stageObject/association/SyncAssociation";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
@@ -22,6 +24,7 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { cloneDashboardViewConfig, type TableDashboardViewConfig } from "@/types/dashboard";
 import {
   ALL_SYSTEM_COLUMN_IDS,
   TABLE_DATE_FILTER_PRESETS,
@@ -147,6 +150,9 @@ export function isTableRowEntity(object: StageObject): object is ConnectableEnti
   }
   // 单独一张图片不计入多维表格行；当图片进入节点/分组框内时，归入对应行的系统属性「图片」列
   if (object instanceof ImageNode) {
+    return false;
+  }
+  if (object instanceof DashboardNode || object instanceof HeaderTableNode) {
     return false;
   }
   return true;
@@ -502,7 +508,14 @@ export class StageTableService implements Service {
     });
   }
 
+  private dataRevision = 0;
+
+  public getDataRevision(): number {
+    return this.dataRevision;
+  }
+
   public notifyChange(options?: { emitSync?: boolean }): void {
+    this.dataRevision++;
     this.invalidateRowCache();
     for (const listener of this.listeners) {
       listener();
@@ -556,6 +569,7 @@ export class StageTableService implements Service {
       gallery: "画册",
       calendar: "日历",
       spaced_repetition: "间隔重复",
+      dashboard: "仪表盘",
     };
     const baseName = input.name?.trim() || defaultLabels[input.type];
     const uniqueName = this.buildUniqueViewName(baseName);
@@ -639,6 +653,14 @@ export class StageTableService implements Service {
           imageFit: "contain",
         },
       };
+    } else if (input.type === "dashboard") {
+      nextView = {
+        ...nextView,
+        dashboard: {
+          gridCols: 24,
+          widgets: [],
+        },
+      };
     }
 
     this.project.table = {
@@ -716,6 +738,7 @@ export class StageTableService implements Service {
               : {}),
           }
         : undefined,
+      dashboard: cloneDashboardViewConfig(source.dashboard),
     };
 
     const nextViews = [...this.project.table.views];
@@ -791,6 +814,7 @@ export class StageTableService implements Service {
     gallery?: Partial<TableGalleryViewConfig>;
     calendar?: Partial<TableCalendarViewConfig>;
     spacedRepetition?: Partial<TableSpacedRepetitionViewConfig>;
+    dashboard?: Partial<TableDashboardViewConfig>;
   }): void {
     const activeView = this.getActiveView();
     this.project.table = {
@@ -807,6 +831,7 @@ export class StageTableService implements Service {
           ...(patch.spacedRepetition
             ? { spacedRepetition: { ...(view.spacedRepetition ?? {}), ...patch.spacedRepetition } }
             : {}),
+          ...(patch.dashboard ? { dashboard: { ...(view.dashboard ?? {}), ...patch.dashboard } } : {}),
         };
       }),
     };

@@ -17,6 +17,7 @@ import { VerticalPolyEdgeRenderer } from "@/core/render/canvas2d/entityRenderer/
 import { EdgeRenderer } from "@/core/render/canvas2d/entityRenderer/edge/EdgeRenderer";
 import { EntityDetailsButtonRenderer } from "@/core/render/canvas2d/entityRenderer/EntityDetailsButtonRenderer";
 import { EntityRenderer } from "@/core/render/canvas2d/entityRenderer/EntityRenderer";
+import { DashboardNodeRenderer } from "@/core/render/canvas2d/entityRenderer/dashboardNode/DashboardNodeRenderer";
 import { LatexNodeRenderer } from "@/core/render/canvas2d/entityRenderer/latexNode/LatexNodeRenderer";
 import { MediaNodeRenderer } from "@/core/render/canvas2d/entityRenderer/mediaNode/MediaNodeRenderer";
 import { MultiTargetUndirectedEdgeRenderer } from "@/core/render/canvas2d/entityRenderer/multiTargetUndirectedEdge/MultiTargetUndirectedEdgeRenderer";
@@ -162,6 +163,7 @@ export function loadAllServicesBeforeInit(project: Project): void {
   project.loadService(SvgNodeRenderer);
   project.loadService(LatexNodeRenderer);
   project.loadService(MediaNodeRenderer);
+  project.loadService(DashboardNodeRenderer);
   project.loadService(TextNodeRenderer);
   project.loadService(ReferenceBlockRenderer);
   project.loadService(BackgroundRenderer);

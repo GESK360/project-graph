@@ -486,6 +486,7 @@ export class WorkspaceTableSource implements TableDataSource {
       ...(input.type === "spaced_repetition"
         ? { spacedRepetition: { columns: 2, queueTab: "due", imageFit: "contain" } }
         : {}),
+      ...(input.type === "dashboard" ? { dashboard: { gridCols: 24, widgets: [] } } : {}),
     };
     this.views = [...this.views, view];
     this.activeViewId = view.id;
@@ -564,6 +565,7 @@ export class WorkspaceTableSource implements TableDataSource {
       ...(patch.spacedRepetition
         ? { spacedRepetition: { ...(active.spacedRepetition ?? {}), ...patch.spacedRepetition } }
         : {}),
+      ...(patch.dashboard ? { dashboard: { ...(active.dashboard ?? {}), ...patch.dashboard } } : {}),
     };
     this.views = this.views.map((v) => (v.id === active.id ? updated : v));
     this.persistView(active.id);

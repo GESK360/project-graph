@@ -1,6 +1,7 @@
 import appIcon from "@/assets/icon.png";
 import MyContextMenuContent from "@/components/context-menu-content";
 import FloatingTabs from "@/components/floating-tabs";
+import { GlobalDashboardNodeEditor } from "@/components/dashboard-node-editor";
 import { GlobalImageLightbox } from "@/components/image-lightbox";
 import PieMenu from "@/components/pie-menu";
 import ThemeModeSwitch from "@/components/theme-mode-switch";
@@ -650,6 +651,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
 
         <CommandPalette zoomStyle={zoomStyle} />
         <GlobalImageLightbox />
+        <GlobalDashboardNodeEditor />
         <RenderOverlays />
         {/* macOS uses native decorated-window resize regions; Tauri resize dragging is unsupported there. */}
         {!isMac && <WindowResizeHandles />}

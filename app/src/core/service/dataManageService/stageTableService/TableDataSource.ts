@@ -12,6 +12,7 @@ import {
 import { decodeV3CellValue } from "@/core/sqlite/V3CellCodec";
 import type { WorkspaceColumnRecord, WorkspaceDocRecord } from "@/core/sqlite/WorkspaceClient";
 import type { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
+import type { TableDashboardViewConfig } from "@/types/dashboard";
 import {
   ALL_SYSTEM_COLUMN_IDS,
   applyTableFiltersAndSort,
@@ -181,6 +182,7 @@ export interface TableActiveViewConfigPatch {
   gallery?: Partial<TableGalleryViewConfig>;
   calendar?: Partial<TableCalendarViewConfig>;
   spacedRepetition?: Partial<TableSpacedRepetitionViewConfig>;
+  dashboard?: Partial<TableDashboardViewConfig>;
 }
 
 /**

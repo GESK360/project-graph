@@ -52,6 +52,8 @@ ribbon:
   invalidLink: Enter a valid address such as example.com.
   linkTargetChanged: The node changed. Select the text again.
   headerGrid: Header grid
+  dashboardNode: Dashboard node
+  dashboardNodeHint: Insert a live-updating dashboard chart node on the canvas. Double-click or click its settings icon to configure.
   openSpace: Open workspace
   settings: Settings
   normalNode: Text node
@@ -419,12 +421,14 @@ stageTable:
     type_gallery: Gallery View
     type_calendar: Calendar View
     type_spaced_repetition: Spaced Repetition
+    type_dashboard: Dashboard View
     defaultName_table: Table
     defaultName_kanban: Kanban
     defaultName_gantt: Gantt
     defaultName_gallery: Gallery
     defaultName_calendar: Calendar
     defaultName_spaced_repetition: Spaced Repetition
+    defaultName_dashboard: Dashboard
     manageView: Manage view
     renameView: Rename
     duplicateView: Duplicate view
@@ -2249,6 +2253,9 @@ keyBinds:
   ribbonInsertHeaderTable:
     title: Insert header grid
     description: Insert a new header grid table on the canvas.
+  ribbonInsertDashboardNode:
+    title: Insert dashboard node
+    description: Insert a live-updating dashboard chart node on the canvas.
   ribbonDrawRectangle:
     title: Draw rectangle
     description: Arm the rectangle drawing tool (trigger again to cancel).

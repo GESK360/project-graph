@@ -10,6 +10,7 @@ import {
   type StageTableVirtualRowCallbacks,
 } from "@/components/stage-table-cell-editor-portal";
 import { StageTableColumnGroupPopover } from "@/components/stage-table-column-group-popover";
+import { StageTableDashboardView } from "@/components/stage-table-dashboard-view";
 import { StageTableFilterToolbarPopover } from "@/components/stage-table-filter-popover";
 import {
   FormulaPillPreview,
@@ -970,6 +971,29 @@ function NonTableViewBridge({
         onSelectRows={onSelectRows}
         onOpenRecord={onOpenRecord}
         onPreviewImage={onPreviewImage}
+        t={t}
+      />
+    );
+  }
+  if (activeViewType === "dashboard") {
+    return (
+      <StageTableDashboardView
+        project={project}
+        dataSource={dataSource}
+        dataRevision={dataRevision}
+        activeView={activeView}
+        allRows={allRows}
+        rows={rows}
+        allColumnIds={allColumnIds}
+        filterableColumnIds={filterableColumnIds}
+        filterColumnGroups={filterColumnGroups}
+        customColumns={customColumns}
+        customColumnMap={customColumnMap}
+        activeFilters={activeFilters}
+        activeFilterGroup={activeFilterGroup}
+        activeSort={activeSort}
+        getColumnLabel={getColumnLabel}
+        onSelectRows={onSelectRows}
         t={t}
       />
     );
@@ -3598,6 +3622,18 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
         {/* 工作空间范围切换（入口 1：画布分屏快捷切换 / 入口 2：全屏工作空间视图级范围选择）+ 共享字段管理 */}
         {(canSwitchDockScope || isWorkspaceMode) && (
           <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
+            {isWorkspaceMode && (
+              <button
+                type="button"
+                data-workspace-columns-trigger
+                onClick={() => setWorkspaceColumnsDialogOpen(true)}
+                className="border-border/70 text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] transition-colors select-none"
+              >
+                <Layers className="size-3" />
+                <span>{t("workspaceColumns.button")}</span>
+              </button>
+            )}
+
             {canSwitchDockScope && (
               <div
                 role="group"
@@ -3606,9 +3642,9 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
               >
                 {(
                   [
-                    { id: "current_doc", label: t("scope.currentDoc"), icon: FileText },
-                    { id: "current_folder", label: t("scope.currentFolder"), icon: Folder },
                     { id: "workspace", label: t("scope.allWorkspace"), icon: Globe },
+                    { id: "current_folder", label: t("scope.currentFolder"), icon: Folder },
+                    { id: "current_doc", label: t("scope.currentDoc"), icon: FileText },
                   ] as const
                 ).map((item, idx) => {
                   const Icon = item.icon;
@@ -3789,18 +3825,6 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
                   )}
                 </PopoverContent>
               </Popover>
-            )}
-
-            {isWorkspaceMode && (
-              <button
-                type="button"
-                data-workspace-columns-trigger
-                onClick={() => setWorkspaceColumnsDialogOpen(true)}
-                className="border-border/70 text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] transition-colors select-none"
-              >
-                <Layers className="size-3" />
-                <span>{t("workspaceColumns.button")}</span>
-              </button>
             )}
           </div>
         )}

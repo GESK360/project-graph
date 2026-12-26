@@ -25,6 +25,7 @@ import {
   getSelectedEditableRibbonNodes,
   getSelectedEditableTextNodes,
   getSelectedMarkableRibbonNodes,
+  insertRibbonDashboardNode,
   insertRibbonHeaderTable,
   openRibbonLinkEditor,
   RIBBON_OPEN_MENU_EVENT,
@@ -76,6 +77,7 @@ import {
   Eye,
   Italic,
   Keyboard,
+  LayoutDashboard,
   Link2,
   Rows4,
   Columns4,
@@ -841,6 +843,14 @@ export default function TopRibbon({
               icon={Table2}
               disabled={!project || viewerMode}
               onClick={() => insertRibbonHeaderTable(project)}
+            />
+            <RibbonCommand
+              keybindId="ribbonInsertDashboardNode"
+              label={t("dashboardNode")}
+              description={t("dashboardNodeHint")}
+              icon={LayoutDashboard}
+              disabled={!project || viewerMode}
+              onClick={() => insertRibbonDashboardNode(project)}
             />
             <span className="text-muted-foreground px-3 text-xs">
               {nodes.length ? t("selectedCount", { count: nodes.length }) : t("selectNode")}

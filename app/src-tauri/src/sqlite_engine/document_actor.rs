@@ -870,6 +870,7 @@ fn entity_kind_code(kind: &str) -> i32 {
         "connect_point" => 9,
         "pen_stroke" => 10,
         "header_table" => 11,
+        "dashboard" => 12,
         _ => -1,
     }
 }

@@ -52,6 +52,8 @@ ribbon:
   invalidLink: Masukkan alamat yang valid seperti example.com.
   linkTargetChanged: Simpul berubah. Pilih teks lagi.
   headerGrid: Tabel simpul
+  dashboardNode: Simpul dasbor
+  dashboardNodeHint: Sisipkan simpul dasbor grafik pembaruan langsung di kanvas. Klik dua kali atau klik ikon pengaturan untuk mengonfigurasi.
   openSpace: Buka ruang kerja
   settings: Pengaturan
   normalNode: Simpul teks
@@ -415,12 +417,14 @@ stageTable:
     type_gallery: Tampilan Galeri
     type_calendar: Tampilan Kalender
     type_spaced_repetition: Pengulangan Berjarak
+    type_dashboard: Tampilan Dasbor
     defaultName_table: Tabel
     defaultName_kanban: Kanban
     defaultName_gantt: Gantt
     defaultName_gallery: Galeri
     defaultName_calendar: Kalender
     defaultName_spaced_repetition: Pengulangan Berjarak
+    defaultName_dashboard: Dasbor
     manageView: Kelola tampilan
     renameView: Ganti nama
     duplicateView: Duplikat tampilan
@@ -2595,6 +2599,9 @@ keyBinds:
   ribbonInsertHeaderTable:
     title: Sisipkan tabel simpul
     description: Sisipkan tabel simpul baru di kanvas.
+  ribbonInsertDashboardNode:
+    title: Sisipkan simpul dasbor
+    description: Sisipkan simpul dasbor grafik baru di kanvas.
   ribbonDrawRectangle:
     title: Gambar persegi panjang
     description: Aktifkan alat gambar persegi panjang (picu lagi untuk batal).

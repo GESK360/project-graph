@@ -1,3 +1,5 @@
+import { normalizeDashboardViewConfig, type TableDashboardViewConfig } from "./dashboard";
+
 export type SystemColumnId =
   | "name"
   | "images"
@@ -171,7 +173,7 @@ export type TableCellValue = string | number | string[] | null;
 
 export type TableFields = Record<string, TableCellValue>;
 
-export type TableViewType = "table" | "kanban" | "gantt" | "gallery" | "calendar" | "spaced_repetition";
+export type TableViewType = "table" | "kanban" | "gantt" | "gallery" | "calendar" | "spaced_repetition" | "dashboard";
 
 export const TABLE_VIEW_TYPES: readonly TableViewType[] = [
   "table",
@@ -180,6 +182,7 @@ export const TABLE_VIEW_TYPES: readonly TableViewType[] = [
   "gallery",
   "calendar",
   "spaced_repetition",
+  "dashboard",
 ];
 
 export type TableRowHeight = "compact" | "medium" | "tall";
@@ -333,6 +336,7 @@ export interface TableViewSchema {
   gallery?: TableGalleryViewConfig;
   calendar?: TableCalendarViewConfig;
   spacedRepetition?: TableSpacedRepetitionViewConfig;
+  dashboard?: TableDashboardViewConfig;
 }
 
 export interface PrgTableData {
@@ -718,6 +722,8 @@ export function normalizeTableData(raw: unknown): PrgTableData {
         };
       }
 
+      const dashboard = normalizeDashboardViewConfig(view.dashboard);
+
       views.push({
         id: view.id,
         name: view.name,
@@ -736,6 +742,7 @@ export function normalizeTableData(raw: unknown): PrgTableData {
         ...(gallery && Object.keys(gallery).length > 0 ? { gallery } : {}),
         ...(calendar && Object.keys(calendar).length > 0 ? { calendar } : {}),
         ...(spacedRepetition && Object.keys(spacedRepetition).length > 0 ? { spacedRepetition } : {}),
+        ...(dashboard ? { dashboard } : {}),
       });
     }
   }

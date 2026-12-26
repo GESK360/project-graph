@@ -2,6 +2,7 @@ import { openLinkEditor, openWebLink } from "@/components/link-editor";
 import type { Project } from "@/core/Project";
 import { Settings } from "@/core/service/Settings";
 import type { ShapeName } from "@/core/service/controlService/controller/InkTransform";
+import { DashboardNode, insertDashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { HeaderTableNode, insertHeaderTable } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import {
@@ -85,7 +86,7 @@ export const RIBBON_SHORTCUT_SECTIONS = [
   },
   {
     section: "insert",
-    keys: ["ribbonToggleOutlineMark", "ribbonToggleRepeatMark", "ribbonInsertHeaderTable"],
+    keys: ["ribbonToggleOutlineMark", "ribbonToggleRepeatMark", "ribbonInsertHeaderTable", "ribbonInsertDashboardNode"],
   },
   {
     section: "drawing",
@@ -287,6 +288,12 @@ export function insertRibbonHeaderTable(project?: Project) {
   if (!project || Settings.viewerMode) return;
   project.controller.setHandwritingMode(false);
   insertHeaderTable(project);
+}
+
+export function insertRibbonDashboardNode(project?: Project): DashboardNode | undefined {
+  if (!project || Settings.viewerMode) return undefined;
+  project.controller.setHandwritingMode(false);
+  return insertDashboardNode(project);
 }
 
 export function toggleRibbonInkShape(project: Project | undefined, shape: ShapeName) {

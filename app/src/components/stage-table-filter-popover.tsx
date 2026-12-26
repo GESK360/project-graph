@@ -869,6 +869,7 @@ export interface StageTableFilterToolbarPopoverProps {
   onReorderConditions: (draggedId: string, targetId: string, position: "before" | "after") => void;
   onSetColumnFilter: (columnId: string, filter: { values: string[]; includeEmpty: boolean } | null) => void;
   onClearAllFilters: () => void;
+  popoverClassName?: string;
   t: TranslateFn;
 }
 
@@ -890,6 +891,7 @@ export function StageTableFilterToolbarPopover({
   onReorderConditions,
   onSetColumnFilter,
   onClearAllFilters,
+  popoverClassName,
   t,
 }: StageTableFilterToolbarPopoverProps) {
   const [conjunctionOpen, setConjunctionOpen] = useState(false);
@@ -1049,7 +1051,7 @@ export function StageTableFilterToolbarPopover({
         align="start"
         sideOffset={6}
         data-stage-table-filter-popover
-        className="flex max-h-[min(72vh,540px)] w-[364px] flex-col p-3 text-xs select-none"
+        className={cn("flex max-h-[min(72vh,540px)] w-[364px] flex-col p-3 text-xs select-none", popoverClassName)}
         onWheel={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -1199,7 +1201,7 @@ export function StageTableFilterToolbarPopover({
               align="start"
               sideOffset={4}
               data-filter-add-field-popover
-              className="z-[60] w-56 p-1.5 text-xs select-none"
+              className="z-[160] w-56 p-1.5 text-xs select-none"
               onWheel={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >

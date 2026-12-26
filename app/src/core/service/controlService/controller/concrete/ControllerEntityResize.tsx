@@ -3,6 +3,7 @@ import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { ControllerClass } from "@/core/service/controlService/controller/ControllerClass";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlockNode";
@@ -11,7 +12,7 @@ import { Settings } from "@/core/service/Settings";
 import { CursorNameEnum } from "@/types/cursors";
 import { isPersistentMindMapDragEnabled, reflowMindMapTreesForEntities } from "./MindMapDrag";
 
-type ResizableEntity = TextNode | ImageNode | SvgNode | MediaNode | ReferenceBlockNode | Section;
+type ResizableEntity = TextNode | ImageNode | SvgNode | MediaNode | ReferenceBlockNode | Section | DashboardNode;
 
 export class ControllerEntityResizeClass extends ControllerClass {
   private changeSizeEntity: ResizableEntity | null = null;
@@ -43,7 +44,8 @@ export class ControllerEntityResizeClass extends ControllerClass {
       entity instanceof ImageNode ||
       entity instanceof SvgNode ||
       entity instanceof MediaNode ||
-      entity instanceof ReferenceBlockNode
+      entity instanceof ReferenceBlockNode ||
+      entity instanceof DashboardNode
     );
   }
 

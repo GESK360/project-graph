@@ -43,6 +43,7 @@ import {
   FolderKanban,
   FunctionSquare,
   Hash,
+  PieChart,
   ListTree,
   History,
   Image as ImageIcon,
@@ -154,6 +155,8 @@ export function ViewTypeIcon({ type, className }: { type: TableViewType; classNa
       return <CalendarDays className={cls} />;
     case "spaced_repetition":
       return <Repeat className={cls} />;
+    case "dashboard":
+      return <PieChart className={cls} />;
     case "table":
     default:
       return <Table2 className={cls} />;

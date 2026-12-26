@@ -6,6 +6,7 @@ import { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
 import { Edge } from "@/core/stage/stageObject/association/Edge";
 import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/MutiTargetUndirectedEdge";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
@@ -47,6 +48,7 @@ export class DeleteManager {
     this.registerHandler(SvgNode, this.deleteSvgNode.bind(this));
     this.registerHandler(LatexNode, this.deleteLatexNode.bind(this));
     this.registerHandler(ReferenceBlockNode, this.deleteReferenceBlockNode.bind(this));
+    this.registerHandler(DashboardNode, this.deleteDashboardNode.bind(this));
     this.registerHandler(ExtensionEntity, this.deleteExtensionEntity.bind(this));
     this.registerHandler(MultiTargetUndirectedEdge, this.deleteMultiTargetUndirectedEdge.bind(this));
   }
@@ -87,6 +89,17 @@ export class DeleteManager {
 
   private deleteReferenceBlockNode(entity: ReferenceBlockNode) {
     if (this.project.stageManager.getEntities().includes(entity)) {
+      this.project.stageManager.delete(entity);
+      // 删除所有相关的边
+      this.deleteEntityAfterClearAssociation(entity);
+    }
+  }
+
+  private deleteDashboardNode(entity: DashboardNode) {
+    if (this.project.stageManager.getEntities().includes(entity)) {
+      if (entity.parentSection) {
+        this.project.sectionInOutManager.entityDropParent(entity);
+      }
       this.project.stageManager.delete(entity);
       // 删除所有相关的边
       this.deleteEntityAfterClearAssociation(entity);

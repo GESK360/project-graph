@@ -299,6 +299,7 @@ import {
   getRibbonTextSelectionState,
   getSelectedEditableRibbonNodes,
   getSelectedMarkableRibbonNodes,
+  insertRibbonDashboardNode,
   insertRibbonHeaderTable,
   openRibbonLinkEditor,
   openRibbonSelectedWebLink,
@@ -4879,6 +4880,13 @@ export const allKeyBinds: KeyBindItem[] = [
     icon: Table2,
     when: whenCanChangeDrawingMode,
     onPress: (project) => insertRibbonHeaderTable(project),
+  },
+  {
+    id: "ribbonInsertDashboardNode",
+    defaultKey: "",
+    icon: LayoutDashboard,
+    when: whenCanChangeDrawingMode,
+    onPress: (project) => insertRibbonDashboardNode(project),
   },
   {
     id: "ribbonDrawRectangle",

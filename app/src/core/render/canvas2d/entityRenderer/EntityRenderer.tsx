@@ -4,6 +4,7 @@ import { Settings } from "@/core/service/Settings";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { HeaderTableNode, type TableAddress } from "@/core/stage/stageObject/entity/HeaderTableNode";
@@ -376,6 +377,8 @@ export class EntityRenderer {
       this.project.latexNodeRenderer.render(entity);
     } else if (entity instanceof MediaNode) {
       this.project.mediaNodeRenderer.render(entity);
+    } else if (entity instanceof DashboardNode) {
+      this.project.dashboardNodeRenderer.render(entity);
     } else if (entity instanceof ReferenceBlockNode) {
       this.project.referenceBlockRenderer.render(entity);
     } else if (entity instanceof ExtensionEntity) {

@@ -10,6 +10,7 @@ import {
 import { Project } from "@/core/Project";
 import type { TableMenuTarget } from "@/core/service/controlService/controller/TableInteraction";
 import type { TableAxis } from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { DashboardNode, openDashboardNodeEditor } from "@/core/stage/stageObject/entity/DashboardNode";
 import { Dialog } from "./ui/dialog";
 import { KeyBindsUI } from "@/core/service/controlService/shortcutKeysEngine/KeyBindsUI";
 import { allKeyBinds } from "@/core/service/controlService/shortcutKeysEngine/shortcutKeysRegister";
@@ -468,7 +469,24 @@ export default function MyContextMenuContent({ tableMenu }: { tableMenu?: TableM
       </Content>
     );
   }
-  return <Content>{renderItems(config)}</Content>;
+  const selectedDashboardNodes = p.stageManager
+    .getSelectedEntities()
+    .filter((entity): entity is DashboardNode => entity instanceof DashboardNode);
+
+  return (
+    <Content>
+      {selectedDashboardNodes.length === 1 && !Settings.viewerMode && (
+        <>
+          <Item onSelect={() => openDashboardNodeEditor(p, selectedDashboardNodes[0])}>
+            {getIcon("ribbonInsertDashboardNode", "LayoutDashboard")}
+            编辑仪表配置
+          </Item>
+          <ContextMenuSeparator />
+        </>
+      )}
+      {renderItems(config)}
+    </Content>
+  );
 }
 
 function TableMenu({ project, target }: { project: Project; target: TableMenuTarget }) {

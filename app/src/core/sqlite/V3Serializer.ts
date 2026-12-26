@@ -16,6 +16,7 @@ import {
 import { SyncAssociation, type SyncableKey } from "@/core/stage/stageObject/association/SyncAssociation";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
@@ -398,6 +399,15 @@ export function serializeEntityToV3Record(
     kind = "header_table";
     isRow = false;
     props = { grid: entity.grid };
+  } else if (entity instanceof DashboardNode) {
+    kind = "dashboard";
+    isRow = false;
+    text = entity.title;
+    props = {
+      title: entity.title,
+      config: entity.config,
+      color: encodeColor(entity.color),
+    };
   } else if (entity instanceof PenStroke) {
     kind = "pen_stroke";
     isRow = false;
@@ -585,6 +595,18 @@ export function instantiateEntityFromV3Record(
         updatedAt: rec.updatedAt,
       });
       entity.details = details;
+      break;
+    case "dashboard":
+      entity = new DashboardNode(project, {
+        uuid: rec.uuid,
+        collisionBox,
+        title: typeof props.title === "string" ? props.title : rec.text,
+        config: props.config as DashboardNode["config"],
+        color: decodeColor(props.color),
+        details,
+        createdAt: rec.createdAt,
+        updatedAt: rec.updatedAt,
+      });
       break;
     case "text":
       entity = new TextNode(project, {
@@ -1012,6 +1034,15 @@ export function serializeProjectToV3Payload(source: ProjectDataSourceLike): V3Im
       kind = "header_table";
       isRow = false;
       props = { grid: entity.grid };
+    } else if (entity instanceof DashboardNode) {
+      kind = "dashboard";
+      isRow = false;
+      text = entity.title;
+      props = {
+        title: entity.title,
+        config: entity.config,
+        color: encodeColor(entity.color),
+      };
     } else if (entity instanceof PenStroke) {
       kind = "pen_stroke";
       isRow = false;
@@ -1360,6 +1391,19 @@ function instantiateEntityFromHydration(
         updatedAt,
       });
       entity.details = details;
+      return { entity, needsSectionAdjust: false };
+    }
+    case "dashboard": {
+      const entity = new DashboardNode(project, {
+        uuid,
+        collisionBox,
+        title: typeof props.title === "string" ? props.title : text,
+        config: props.config as DashboardNode["config"],
+        color: decodeColor(props.color),
+        details,
+        createdAt,
+        updatedAt,
+      });
       return { entity, needsSectionAdjust: false };
     }
     case "text":
@@ -1713,6 +1757,7 @@ const PACKED_ENTITY_KINDS: readonly V3EntityRecord["kind"][] = [
   "connect_point",
   "pen_stroke",
   "header_table",
+  "dashboard",
 ];
 const PACKED_EDGE_KINDS: readonly ("line" | "arc" | "cr_spline")[] = ["line", "arc", "cr_spline"];
 

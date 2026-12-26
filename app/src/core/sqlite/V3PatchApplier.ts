@@ -7,6 +7,7 @@ import { MultiTargetUndirectedEdge } from "@/core/stage/stageObject/association/
 import { SyncAssociation } from "@/core/stage/stageObject/association/SyncAssociation";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { ExtensionEntity } from "@/core/stage/stageObject/entity/ExtensionEntity";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
 import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
@@ -17,6 +18,7 @@ import { ReferenceBlockNode } from "@/core/stage/stageObject/entity/ReferenceBlo
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { normalizeDashboardChartConfig } from "@/types/dashboard";
 import { cloneTableFields, normalizeTableData, type PrgTableData } from "@/types/table";
 import { Color, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -62,6 +64,7 @@ function getEntityKind(entity: Entity): V3EntityRecord["kind"] | null {
   if (entity instanceof ConnectPoint) return "connect_point";
   if (entity instanceof PenStroke) return "pen_stroke";
   if (entity instanceof HeaderTableNode) return "header_table";
+  if (entity instanceof DashboardNode) return "dashboard";
   return null;
 }
 
@@ -177,6 +180,12 @@ function patchExistingEntityInPlace(
     existing.collisionBox = new CollisionBox([rect]);
   } else if (existing instanceof HeaderTableNode) {
     existing.restore(rect.location, props.grid as HeaderTableNode["grid"]);
+  } else if (existing instanceof DashboardNode) {
+    existing.title = typeof props.title === "string" ? props.title : rec.text;
+    existing.config = normalizeDashboardChartConfig(props.config);
+    existing.color = decodeColor(props.color);
+    existing.collisionBox = new CollisionBox([rect]);
+    existing.configVersion++;
   } else if (existing instanceof PenStroke) {
     existing.color = decodeColor(props.color);
     existing.width = typeof props.width === "number" ? props.width : 5;
