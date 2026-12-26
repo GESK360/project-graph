@@ -183,6 +183,11 @@ export async function runProjectGraphCliProcess(options: {
   const handleSignal = (signal: NodeJS.Signals) => abortController.abort(signal);
   const handleSigint = () => handleSignal("SIGINT");
   const handleSigterm = () => handleSignal("SIGTERM");
+  // Windows 的 ChildProcess.kill 会直接终止进程，父进程通过专用 IPC 通道请求正常取消。
+  const handleMessage = (message: unknown) => {
+    if (message === "SIGINT" || message === "SIGTERM") handleSignal(message);
+  };
+  if (process.platform === "win32" && process.send) process.on("message", handleMessage);
   process.on("SIGINT", handleSigint);
   process.on("SIGTERM", handleSigterm);
   try {
@@ -193,5 +198,6 @@ export async function runProjectGraphCliProcess(options: {
   } finally {
     process.off("SIGINT", handleSigint);
     process.off("SIGTERM", handleSigterm);
+    process.off("message", handleMessage);
   }
 }

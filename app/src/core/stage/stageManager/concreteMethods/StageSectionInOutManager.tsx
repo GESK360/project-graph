@@ -72,6 +72,11 @@ export class SectionInOutManager {
     if (entity === section) {
       return false;
     }
+    if (entity instanceof Section) {
+      for (let parent = section.parentSection; parent; parent = parent.parentSection) {
+        if (parent === entity) return false;
+      }
+    }
     const oldParent = entity.parentSection;
     let changed = false;
     changed = this.entityDropParent(entity, false, section) || changed;

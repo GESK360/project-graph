@@ -148,6 +148,56 @@ describe("dashboardEngine", () => {
     }
   });
 
+  it.each(["min", "max"] as const)(
+    "aggregates %s without spreading large row sets onto the call stack",
+    (aggregation) => {
+      const config = createDefaultChartConfig("metric", sampleColumns);
+      config.metricShowComparison = false;
+      config.metrics = [{ id: "score", kind: "field", columnId: "col_score", aggregation }];
+      const result = computeDashboardChartData({
+        config,
+        allRows: Array.from({ length: 200000 }, (_, i) => sampleRows[i % sampleRows.length]),
+        columns: sampleColumns,
+        customColumnMap: colMap,
+        views: sampleViews,
+        getColumnLabel: getLabel,
+      });
+      expect(result.metricResult?.value).toBe(aggregation === "min" ? 50 : 90);
+    },
+  );
+
+  it("sorts by the primary metric without re-reading each score during comparisons", () => {
+    let reads = 0;
+    const scores = [8, 6, 10, 7, 9];
+    const rows = scores.map((score, i) =>
+      makeRow({
+        uuid: String(i),
+        primaryText: String(i),
+        tableFields: {
+          get col_score() {
+            reads++;
+            return score;
+          },
+        },
+      }),
+    );
+    const config = createDefaultChartConfig("bar", sampleColumns);
+    config.categoryColumnId = "name";
+    config.sortBy = "value";
+    config.sortDirection = "desc";
+    config.metrics = [{ id: "score", kind: "field", columnId: "col_score", aggregation: "sum" }];
+    const result = computeDashboardChartData({
+      config,
+      allRows: rows,
+      columns: sampleColumns,
+      customColumnMap: colMap,
+      views: sampleViews,
+      getColumnLabel: getLabel,
+    });
+    expect(result.series[0].values).toEqual([10, 9, 8, 7, 6]);
+    expect(reads).toBe(rows.length);
+  });
+
   it("computes multi-metric field aggregations (sum & avg) for combo charts", () => {
     const config = createDefaultChartConfig("combo", sampleColumns);
     config.categoryColumnId = "col_source";

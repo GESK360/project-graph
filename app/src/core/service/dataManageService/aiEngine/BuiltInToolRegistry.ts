@@ -163,7 +163,7 @@ const definitions: BuiltInToolDefinition[] = [
         .describe("笔迹空间聚类的扩张间距阈值（默认 30px）"),
       splitPenStrokesByColor: z.boolean().optional().describe("笔迹聚类时是否按颜色隔离（默认 true）"),
     }),
-    capabilities: ["project", "references", "dom", "image", "settings"],
+    capabilities: ["project", "references", "image", "settings"],
     projectReferences: { reads: false, allocates: true },
     cancellation: "none",
     transaction: "none",

@@ -547,8 +547,10 @@ export class SectionPackManager {
       for (const entity of addEntities) this.project.sectionInOutManager.entityDropParent(entity);
       this.project.sectionInOutManager.attachEntityToSection(section, firstParent);
     }
-    if (inheritBranchEdges) this.inheritBoundaryBranchEdges(section);
-    this.project.stageManager.add(section);
+    // 改接的旧边需要重新索引，仅增量添加分组框不会更新旧端点。
+    const rewired = inheritBranchEdges && this.inheritBoundaryBranchEdges(section);
+    this.project.stageManager.add(section, rewired);
+    if (rewired) this.project.stageManager.updateReferences();
 
     return section;
   }
@@ -565,10 +567,12 @@ export class SectionPackManager {
     const { stageManager } = this.project;
     const incomingByPort = new Map<string, { edge: LineEdge; labels: Set<string> }>();
     const duplicateIncoming: LineEdge[] = [];
+    let rewired = false;
     for (const edge of stageManager.getLineEdges()) {
       const sourceInside = descendants.has(edge.source);
       const targetInside = descendants.has(edge.target);
       if (sourceInside === targetInside || edge.lineType === "dashed") continue;
+      rewired = true;
 
       const insideRate = sourceInside ? edge.sourceRectangleRate : edge.targetRectangleRate;
       const outsideRate = sourceInside ? edge.targetRectangleRate : edge.sourceRectangleRate;
@@ -609,6 +613,7 @@ export class SectionPackManager {
       const text = [...labels].join("\n");
       if (text !== edge.text) edge.rename(text);
     }
+    return rewired;
   }
 
   /**
@@ -698,9 +703,6 @@ export class SectionPackManager {
     // 只看所有的可连接节点，涂鸦之类的直接忽略
     const connectableEntities = addEntities.filter((e) => e instanceof ConnectableEntity);
     if (connectableEntities.length === 0) return "";
-
-    // 必须构成树形结构
-    if (!this.project.graphMethods.isTreeByNodes(connectableEntities)) return "";
 
     const root = this.project.graphMethods.getTreeRootByNodes(connectableEntities);
     if (!root || !(root instanceof TextNode)) return "";

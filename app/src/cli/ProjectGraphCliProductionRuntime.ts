@@ -6,7 +6,7 @@ import type { ClosedProjectRuntimeOptions } from "./ProjectGraphCliRuntime";
 function invokeClosedProjectToolInProduction(
   options: ClosedProjectRuntimeOptions,
 ): Promise<ClosedProjectInvocationResult> {
-  return runClosedProjectRuntime(async () => {
+  return runClosedProjectRuntime(options.toolName, async () => {
     const { invokeClosedProjectTool, loadPrecompiledClosedProjectModule } = await import("./ClosedProjectInvocation");
     return invokeClosedProjectTool(options, loadPrecompiledClosedProjectModule);
   });

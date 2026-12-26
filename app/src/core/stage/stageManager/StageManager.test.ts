@@ -23,6 +23,7 @@ vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 import { SectionMethods } from "./basicMethods/SectionMethods";
 import { StageManager } from "./StageManager";
+import { SectionInOutManager } from "./concreteMethods/StageSectionInOutManager";
 import { VerticalPolyEdgeRenderer } from "@/core/render/canvas2d/entityRenderer/edge/concrete/VerticalPolyEdgeRenderer";
 import { Settings } from "@/core/service/Settings";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
@@ -78,6 +79,39 @@ function lineEdge(associationList: ConnectableEntity[], uuid = crypto.randomUUID
 }
 
 describe("StageManager.updateReferences", () => {
+  it("breaks cyclic section parents without losing children and refuses to recreate the cycle", () => {
+    const child = textNode("leaf");
+    const inner = section("inner", [child]);
+    const outer = section("outer", [inner]);
+    inner.children.push(outer);
+    const manager = createStageManager([outer, inner, child]);
+    manager.updateReferences();
+    expect(manager.getRootSections()).toEqual([outer]);
+    expect(inner.parentSection).toBe(outer);
+    expect(inner.children).toEqual([child]);
+    const inOut = new SectionInOutManager({ stageManager: manager } as never);
+    expect(inOut.attachEntityToSection(outer, inner)).toBe(false);
+    expect(outer.parentSection).toBeNull();
+    expect(child.sectionDepth).toBe(2);
+  });
+
+  it("rebuilds depth and visibility through deeply nested sections without recursion", () => {
+    const leaf = textNode("leaf");
+    const stage: Entity[] = [leaf];
+    for (let i = 0; i < 10000; i++) stage.push(section(String(i), [stage[i]]));
+    const root = stage.at(-1)! as Section;
+    root.isCollapsed = true;
+    Section.prototype.adjustChildrenStateByCollapse.call(root);
+    expect(leaf.isHiddenBySectionCollapse).toBe(true);
+    const manager = createStageManager(stage);
+    manager.updateReferences({ skipSectionAdjust: true });
+    expect(leaf.sectionDepth).toBe(10000);
+    expect(leaf.isHiddenBySectionCollapse).toBe(true);
+    root.isCollapsed = false;
+    manager.updateReferences({ skipSectionAdjust: true });
+    expect(leaf.isHiddenBySectionCollapse).toBe(false);
+  });
+
   it("replaces unknown edge endpoints with the real entities on stage", () => {
     const source = textNode("source-uuid", 0, 0);
     const target = textNode("target-uuid", 300, 0);
@@ -252,6 +286,29 @@ describe("branch folding", () => {
     manager.updateReferences();
     return manager;
   };
+
+  it("keeps a folded branch and a hovered junction visible across 2500 independent branches", () => {
+    const stage: object[] = [];
+    for (let i = 0; i < 2500; i++) {
+      const source = textNode(`s${i}`, 0, i * 200);
+      const target = textNode(`t${i}`, 250, i * 200);
+      const edge = lineEdge([source, target]);
+      edge.isBranchCollapsed = i === 2499;
+      stage.push(source, target, edge);
+    }
+    const manager = createFoldingManager(stage);
+    const pointer = new Vector(112, 40);
+    expect(manager.getBranchFoldBadges().map((badge) => badge.source.uuid)).toEqual(["s2499"]);
+    const view = new Rectangle(Vector.getZero(), new Vector(500, 300));
+    expect(manager.getBranchFoldBadges(pointer, view).map((badge) => badge.source.uuid)).toEqual(["s0"]);
+    const far = stage[300] as TextNode;
+    const readBounds = vi.spyOn(far.collisionBox, "getRectangle");
+    for (let frame = 0; frame < 120; frame++) {
+      const badges = manager.getBranchFoldBadges(pointer);
+      expect(badges.map((badge) => badge.source.uuid)).toEqual(["s0", "s2499"]);
+    }
+    expect(readBounds).not.toHaveBeenCalled();
+  });
 
   it("shows a section fold badge in the title bar and keeps it available when collapsed", () => {
     const child = textNode("child", 50, 60);

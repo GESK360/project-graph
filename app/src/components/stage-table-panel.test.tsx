@@ -2734,8 +2734,12 @@ describe("Docked StageTablePanel split & sliders", () => {
     // 关闭分组弹窗
     await React.act(async () => {
       container.querySelector<HTMLButtonElement>("[data-stage-table-group-toolbar]")!.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
+    // 先提交卸载，再等弹窗把焦点还给触发按钮，避免它抢走下一个弹窗的焦点。
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.body.querySelector("[data-stage-table-group-popover]")).toBeNull();
 
     // 3. 需求 4: 点击工具栏「属性」按钮，按「系统属性」与「自定义属性」折叠分组展示，与「分组」互不干扰
     await React.act(async () => {

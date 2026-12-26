@@ -157,7 +157,7 @@ async function runOwnedWorker(
   return new Promise<OwnedWorkerResult>((resolve) => {
     const worker = spawn(process.execPath, [process.argv[1], "--", ...args], {
       env: { ...process.env, PROJECT_GRAPH_CLI_OWNERSHIP_ACQUIRED: "1" },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: process.platform === "win32" ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     const stdoutStream = worker.stdout;
@@ -191,7 +191,11 @@ async function runOwnedWorker(
     const cancelWorker = () => {
       const signal = abortSignal?.reason === "SIGINT" ? "SIGINT" : "SIGTERM";
       try {
-        worker.kill(signal);
+        if (process.platform === "win32") {
+          if (worker.connected) worker.send(signal);
+        } else {
+          worker.kill(signal);
+        }
       } catch (workerError) {
         if ((workerError as NodeJS.ErrnoException).code !== "ESRCH") error = workerError as Error;
       }

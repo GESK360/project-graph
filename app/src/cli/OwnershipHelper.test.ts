@@ -1,17 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { URI } from "vscode-uri";
 import { loadProjectReferences, saveProjectReferences } from "./OwnershipHelper";
+import { resolveTestOwnershipHelper } from "./ProjectGraphOwnershipProcess";
 
-const ownershipHelperPath = fileURLToPath(
-  new URL(
-    `../../src-tauri/target/debug/project-graph-ownership-helper${process.platform === "win32" ? ".exe" : ""}`,
-    import.meta.url,
-  ),
-);
+const ownershipHelperPath = resolveTestOwnershipHelper();
 const temporaryDirectories: string[] = [];
 const project = { uri: URI.parse("file:///graph.prg") };
 

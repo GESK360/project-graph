@@ -643,6 +643,7 @@ export namespace TextNodeSmartTools {
 
     // 步骤6：删除原文本节点
     project.stageManager.delete(selectedNode);
+    if (relatedEdges.length) project.stageManager.updateReferences();
     await project.referenceManager.insertRefDataToSourcePrgFile(fileName, sectionName);
   }
 

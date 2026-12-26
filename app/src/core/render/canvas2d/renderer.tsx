@@ -187,7 +187,7 @@ export class Renderer {
 
   private renderMainStageElements(viewRectangle: Rectangle) {
     // 先渲染主场景
-    this.renderStageElementsWithoutReactions(viewRectangle);
+    const visibleSections = this.renderStageElementsWithoutReactions(viewRectangle);
     // 交互相关的
     this.project.drawingControllerRenderer.renderTempDrawing();
     this.renderWarningStageObjects();
@@ -196,8 +196,8 @@ export class Renderer {
     this.renderCuttingLine();
     this.renderConnectingLine();
     this.renderMindMapDrag();
-    this.renderBranchFoldBadges();
-    this.renderSectionFoldBadges();
+    this.renderBranchFoldBadges(viewRectangle);
+    this.renderSectionFoldBadges(visibleSections);
     this.project.controller.ink?.render();
     this.project.controller.tables?.renderGuide();
     this.renderKeyboardOnly();
@@ -208,13 +208,15 @@ export class Renderer {
 
   // 渲染一切实体相关的要素
   private renderStageElementsWithoutReactions(viewRectangle: Rectangle) {
-    this.project.entityRenderer.renderAllSectionsBackground(viewRectangle);
-    this.renderEntities(viewRectangle);
+    const entities = this.project.stageManager.queryEntitiesInRect(viewRectangle);
+    const sections = entities.filter((entity): entity is Section => entity instanceof Section);
+    // 分组背景与大标题按纵坐标绘制，边框与折叠按钮仍使用舞台顺序。
+    const sorted = [...sections].sort((a, b) => a.collisionBox.getRectangle().top - b.collisionBox.getRectangle().top);
+    this.project.entityRenderer.renderAllSectionsBackground(viewRectangle, sorted);
+    this.project.entityRenderer.renderAllEntities(viewRectangle, entities, sections);
     this.renderEdges(viewRectangle); // 先渲染实体再渲染连线，因为连线要在图片上面
-    this.project.entityRenderer.renderAllSectionsBigTitle(viewRectangle);
-    // debug
-
-    // debugRender();
+    this.project.entityRenderer.renderAllSectionsBigTitle(viewRectangle, sorted);
+    return sections;
   }
 
   // 是否超出了视野之外
@@ -800,7 +802,7 @@ export class Renderer {
     }
   }
 
-  private renderBranchFoldBadges() {
+  private renderBranchFoldBadges(viewRectangle: Rectangle) {
     const { ctx } = this.project.canvas;
     const { Background, StageObjectBorder, CollideBoxSelected } = this.project.stageStyleManager.currentStyle;
     const mouse = MouseLocation.vector();
@@ -817,7 +819,10 @@ export class Renderer {
       !Settings.viewerMode && Settings.mouseLeftMode === "selectAndMove"
         ? this.project.controller.branchFoldPointer
         : undefined;
-    for (const { center, radius, count, origin } of this.project.stageManager.getBranchFoldBadges(pointer)) {
+    for (const { center, radius, count, origin } of this.project.stageManager.getBranchFoldBadges(
+      pointer,
+      viewRectangle,
+    )) {
       if (radius < 0.5) continue;
       const { x, y } = center;
       if (x + radius < 0 || x - radius > this.w || y + radius < 0 || y - radius > this.h) continue;
@@ -847,7 +852,8 @@ export class Renderer {
     ctx.restore();
   }
 
-  private renderSectionFoldBadges() {
+  private renderSectionFoldBadges(visibleSections: readonly Section[]) {
+    if (!visibleSections.length) return;
     const { ctx } = this.project.canvas;
     const { Background, StageObjectBorder, CollideBoxSelected } = this.project.stageStyleManager.currentStyle;
     const mouse = MouseLocation.vector();
@@ -864,7 +870,7 @@ export class Renderer {
     ctx.textBaseline = "middle";
     ctx.lineCap = "round";
     ctx.lineWidth = 1.8 * scale;
-    for (const { center, radius, count } of this.project.stageManager.getSectionFoldBadges(pointer)) {
+    for (const { center, radius, count } of this.project.stageManager.getSectionFoldBadges(pointer, visibleSections)) {
       if (radius < 0.5) continue;
       const { x, y } = center;
       if (x + radius < 0 || x - radius > this.w || y + radius < 0 || y - radius > this.h) continue;
@@ -886,10 +892,6 @@ export class Renderer {
       }
     }
     ctx.restore();
-  }
-
-  private renderEntities(viewRectangle: Rectangle) {
-    this.project.entityRenderer.renderAllEntities(viewRectangle);
   }
 
   private renderEdges(viewRectangle: Rectangle) {

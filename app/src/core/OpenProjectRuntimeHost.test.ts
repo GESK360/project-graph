@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,13 +101,16 @@ import {
   OpenProjectRuntimeHost,
   registerOpenProjectRuntimeHost,
 } from "./OpenProjectRuntimeHost";
-import { holdProjectOwnership, isProjectOwned, releaseProjectOwnership } from "@/cli/ProjectGraphOwnershipProcess";
+import {
+  createProjectPathAlias,
+  holdProjectOwnership,
+  isProjectOwned,
+  releaseProjectOwnership,
+  resolveTestOwnershipHelper,
+} from "@/cli/ProjectGraphOwnershipProcess";
 
 const repositoryRoot = process.cwd();
-const ownershipHelperPath = join(
-  repositoryRoot,
-  `app/src-tauri/target/debug/project-graph-ownership-helper${process.platform === "win32" ? ".exe" : ""}`,
-);
+const ownershipHelperPath = resolveTestOwnershipHelper();
 const ownershipDirectory = mkdtempSync(join(tmpdir(), "project-graph-runtime-host-ownership-"));
 
 afterAll(() => rmSync(ownershipDirectory, { recursive: true, force: true }));
@@ -882,9 +885,8 @@ describe("Open Project Runtime Host", () => {
   it("serves live mutation, selection, and viewport tools without saving or changing desktop context", async () => {
     const directory = mkdtempSync(join(tmpdir(), "project-graph-desktop-host-"));
     const projectPath = join(directory, "graph.prg");
-    const symlinkPath = join(directory, "graph-link.prg");
     writeFileSync(projectPath, "persisted fallback sentinel");
-    symlinkSync(projectPath, symlinkPath);
+    const symlinkPath = createProjectPathAlias(projectPath, ownershipDirectory);
     const canonicalPath = realpathSync.native(projectPath);
     const persistedBefore = readFileSync(projectPath);
     const fixture = createLiveProject(canonicalPath, false);

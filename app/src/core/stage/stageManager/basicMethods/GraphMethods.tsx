@@ -1,6 +1,7 @@
 import { Project, service } from "@/core/Project";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Edge } from "@/core/stage/stageObject/association/Edge";
+import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { MultiTargetUndirectedEdge } from "../../stageObject/association/MutiTargetUndirectedEdge";
 import { TextNode } from "../../stageObject/entity/TextNode";
 
@@ -32,20 +33,16 @@ export class GraphMethods {
   constructor(protected readonly project: Project) {}
 
   isTree(node: ConnectableEntity, skipDashed = false): boolean {
-    const dfs = (node: ConnectableEntity, visited: ConnectableEntity[]): boolean => {
-      if (visited.includes(node)) {
-        return false;
+    const visited = new Set<string>([node.uuid]);
+    const stack = [node];
+    while (stack.length) {
+      for (const child of this.nodeChildrenArray(stack.pop()!, skipDashed)) {
+        if (visited.has(child.uuid)) return false;
+        visited.add(child.uuid);
+        stack.push(child);
       }
-      visited.push(node);
-      for (const child of this.nodeChildrenArray(node, skipDashed)) {
-        if (!dfs(child, visited)) {
-          return false;
-        }
-      }
-      return true;
-    };
-
-    return dfs(node, []);
+    }
+    return true;
   }
 
   /**
@@ -67,24 +64,39 @@ export class GraphMethods {
    */
   validateTreeStructure(rootNode: ConnectableEntity, skipDashed = false): TreeValidationResult {
     const issues: TreeIssue[] = [];
-    const visited = new Set<string>();
-    const recursionStack = new Set<string>();
-
-    // 获取所有相关节点
-    const allNodes = this.getSuccessorSet(rootNode, true, skipDashed);
-    const nodeSet = new Set(allNodes.map((n) => n.uuid));
-
-    // 辅助函数：检查边是否为虚线
-    const isDashedEdge = (edge: Edge): boolean => {
-      return "lineType" in edge && (edge as { lineType: string }).lineType === "dashed";
+    const nodes = new Map<string, ConnectableEntity>();
+    const pathIndex = new Map<string, number>();
+    const stack: { node: ConnectableEntity; children: ConnectableEntity[]; next: number }[] = [];
+    const cycles: TreeIssue[] = [];
+    const enter = (node: ConnectableEntity) => {
+      nodes.set(node.uuid, node);
+      pathIndex.set(node.uuid, stack.length);
+      stack.push({ node, children: this.nodeChildrenArray(node, skipDashed), next: 0 });
     };
+    enter(rootNode);
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.next === frame.children.length) {
+        pathIndex.delete(frame.node.uuid);
+        stack.pop();
+        continue;
+      }
+      const child = frame.children[frame.next++];
+      const start = pathIndex.get(child.uuid);
+      if (start !== undefined) {
+        const cycle = stack.slice(start).map((entry) => entry.node);
+        cycle.push(child);
+        const names = cycle.map((node) => `"${this.getNodeDisplayName(node)}"`).join(" → ");
+        cycles.push({ type: "cycle", message: `存在环路: ${names}`, nodes: cycle });
+      } else if (!nodes.has(child.uuid)) {
+        enter(child);
+      }
+    }
 
-    // 1. 检测自环
-    for (const node of allNodes) {
-      const selfLoopEdges = this.project.stageManager.getLineEdges().filter((edge) => {
-        if (skipDashed && isDashedEdge(edge)) return false;
-        return edge.source.uuid === node.uuid && edge.target.uuid === node.uuid;
-      });
+    for (const node of nodes.values()) {
+      const selfLoopEdges = this.edgeChildrenArray(node).filter(
+        (edge) => edge.target.uuid === node.uuid && !(skipDashed && edge.lineType === "dashed"),
+      );
       if (selfLoopEdges.length > 0) {
         issues.push({
           type: "selfLoop",
@@ -95,113 +107,40 @@ export class GraphMethods {
       }
     }
 
-    // 2. 检测边重叠（两个节点之间存在多条边）
-    for (const node of allNodes) {
-      const outgoingEdges = this.getOutgoingEdges(node).filter((edge) => {
-        if (skipDashed && isDashedEdge(edge)) return false;
-        return nodeSet.has(edge.target.uuid);
-      });
-
-      // 按目标节点分组
+    for (const node of nodes.values()) {
       const edgesByTarget = new Map<string, Edge[]>();
-      for (const edge of outgoingEdges) {
+      for (const edge of this.getOutgoingEdges(node)) {
+        if (skipDashed && "lineType" in edge && edge.lineType === "dashed") continue;
         const targetId = edge.target.uuid;
-        if (!edgesByTarget.has(targetId)) {
-          edgesByTarget.set(targetId, []);
-        }
-        edgesByTarget.get(targetId)!.push(edge);
+        if (!nodes.has(targetId)) continue;
+        const edges = edgesByTarget.get(targetId);
+        if (edges) edges.push(edge);
+        else edgesByTarget.set(targetId, [edge]);
       }
 
-      // 检查是否有多个边指向同一个目标
       for (const [targetId, edges] of edgesByTarget) {
-        if (edges.length > 1) {
-          const targetNode = this.project.stageManager.getConnectableEntityByUUID(targetId);
-          if (targetNode) {
-            issues.push({
-              type: "overlappingEdges",
-              message: `节点 "${this.getNodeDisplayName(node)}" 和 "${this.getNodeDisplayName(targetNode)}" 之间存在 ${edges.length} 条重叠的边`,
-              nodes: [node, targetNode],
-              edges: edges,
-            });
-          }
-        }
+        if (edges.length < 2) continue;
+        const targetNode = nodes.get(targetId)!;
+        issues.push({
+          type: "overlappingEdges",
+          message: `节点 "${this.getNodeDisplayName(node)}" 和 "${this.getNodeDisplayName(targetNode)}" 之间存在 ${edges.length} 条重叠的边`,
+          nodes: [node, targetNode],
+          edges,
+        });
       }
     }
 
-    // 3. 检测环路和菱形结构
-    const dfs = (node: ConnectableEntity, currentPath: string[]): boolean => {
-      const nodeId = node.uuid;
-
-      if (recursionStack.has(nodeId)) {
-        // 发现环路
-        const cycleStart = currentPath.indexOf(nodeId);
-        const cycleNodes = currentPath
-          .slice(cycleStart)
-          .map((id) => this.project.stageManager.getConnectableEntityByUUID(id))
-          .filter((n): n is ConnectableEntity => n !== undefined);
-
-        // 添加节点本身到环路
-        cycleNodes.push(node);
-
-        const nodeNames = cycleNodes.map((n) => `"${this.getNodeDisplayName(n)}"`).join(" → ");
-        issues.push({
-          type: "cycle",
-          message: `存在环路: ${nodeNames}`,
-          nodes: cycleNodes,
-        });
-        return false;
-      }
-
-      if (visited.has(nodeId)) {
-        // 节点已访问过，检查是否是菱形结构（多个父节点）
-        const parents = this.nodeParentArray(node, skipDashed).filter((p) => nodeSet.has(p.uuid));
-        if (parents.length > 1) {
-          // 检查是否已经报告过这个菱形
-          const existingDiamond = issues.find((i) => i.type === "diamond" && i.nodes?.some((n) => n.uuid === nodeId));
-
-          if (!existingDiamond) {
-            const parentNames = parents.map((p) => `"${this.getNodeDisplayName(p)}"`).join(", ");
-            issues.push({
-              type: "diamond",
-              message: `节点 "${this.getNodeDisplayName(node)}" 有多个父节点: ${parentNames}，形成菱形结构`,
-              nodes: [node, ...parents],
-            });
-          }
-        }
-        return true;
-      }
-
-      visited.add(nodeId);
-      recursionStack.add(nodeId);
-
-      const children = this.nodeChildrenArray(node, skipDashed).filter((child) => nodeSet.has(child.uuid));
-      for (const child of children) {
-        dfs(child, [...currentPath, nodeId]);
-      }
-
-      recursionStack.delete(nodeId);
-      return true;
-    };
-
-    dfs(rootNode, []);
-
-    // 4. 再次检测菱形结构：检查所有节点的入度
-    for (const node of allNodes) {
+    for (const cycle of cycles) issues.push(cycle);
+    for (const node of nodes.values()) {
       if (node.uuid === rootNode.uuid) continue;
-
-      const parents = this.nodeParentArray(node, skipDashed).filter((p) => nodeSet.has(p.uuid));
-      if (parents.length > 1) {
-        // 检查是否已经报告过
-        const alreadyReported = issues.some((i) => i.type === "diamond" && i.nodes?.some((n) => n.uuid === node.uuid));
-
-        if (!alreadyReported) {
-          const parentNames = parents.map((p) => `"${this.getNodeDisplayName(p)}"`).join(", ");
-          issues.push({
-            type: "diamond",
-            message: `节点 "${this.getNodeDisplayName(node)}" 有多个父节点: ${parentNames}，形成菱形结构`,
-            nodes: [node, ...parents],
-          });
-        }
+      const parents = new Set(this.nodeParentArray(node, skipDashed).filter((parent) => nodes.has(parent.uuid)));
+      if (parents.size > 1) {
+        const parentNames = Array.from(parents, (p) => `"${this.getNodeDisplayName(p)}"`).join(", ");
+        issues.push({
+          type: "diamond",
+          message: `节点 "${this.getNodeDisplayName(node)}" 有多个父节点: ${parentNames}，形成菱形结构`,
+          nodes: [node, ...parents],
+        });
       }
     }
 
@@ -214,7 +153,8 @@ export class GraphMethods {
   /** 获取节点连接的子节点数组，未排除自环 */
   nodeChildrenArray(node: ConnectableEntity, skipDashed = false): ConnectableEntity[] {
     const res: ConnectableEntity[] = [];
-    for (const edge of this.project.stageManager.getLineEdges()) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(node.uuid)) {
+      if (!(edge instanceof LineEdge)) continue;
       if (skipDashed && edge.lineType === "dashed") continue;
       if (edge.source.uuid === node.uuid) {
         res.push(edge.target);
@@ -225,11 +165,11 @@ export class GraphMethods {
 
   /**
    * 获取一个节点的所有父亲节点，排除自环
-   * 性能有待优化！！
    */
   nodeParentArray(node: ConnectableEntity, skipDashed = false): ConnectableEntity[] {
     const res: ConnectableEntity[] = [];
-    for (const edge of this.project.stageManager.getLineEdges()) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(node.uuid)) {
+      if (!(edge instanceof LineEdge)) continue;
       if (skipDashed && edge.lineType === "dashed") continue;
       if (edge.target.uuid === node.uuid && edge.target.uuid !== edge.source.uuid) {
         res.push(edge.source);
@@ -238,25 +178,16 @@ export class GraphMethods {
     return res;
   }
 
-  edgeChildrenArray(node: ConnectableEntity): Edge[] {
-    return this.project.stageManager.getLineEdges().filter((edge) => edge.source.uuid === node.uuid);
+  edgeChildrenArray(node: ConnectableEntity): LineEdge[] {
+    return this.project.stageManager
+      .getIncidentAssociations(node.uuid)
+      .filter((edge): edge is LineEdge => edge instanceof LineEdge && edge.source.uuid === node.uuid);
   }
 
-  edgeParentArray(node: ConnectableEntity): Edge[] {
-    return this.project.stageManager.getLineEdges().filter((edge) => edge.target.uuid === node.uuid);
-  }
-
-  /**
-   * 获取反向边集
-   * @param skipDashed 是否跳过虚线边
-   */
-  private getReversedEdgeDict(skipDashed = false): Record<string, string> {
-    const res: Record<string, string> = {};
-    for (const edge of this.project.stageManager.getLineEdges()) {
-      if (skipDashed && edge.lineType === "dashed") continue;
-      res[edge.target.uuid] = edge.source.uuid;
-    }
-    return res;
+  edgeParentArray(node: ConnectableEntity): LineEdge[] {
+    return this.project.stageManager
+      .getIncidentAssociations(node.uuid)
+      .filter((edge): edge is LineEdge => edge instanceof LineEdge && edge.target.uuid === node.uuid);
   }
 
   /**
@@ -282,30 +213,23 @@ export class GraphMethods {
    * @param skipDashed 是否跳过虚线边（用于树形格式化时）
    */
   getRoots(node: ConnectableEntity, skipDashed = false): ConnectableEntity[] {
-    const reverseEdges = this.getReversedEdgeDict(skipDashed);
-    let rootUUID = node.uuid;
-    const visited: Set<string> = new Set(); // 用于记录已经访问过的节点，避免重复访问
-    while (reverseEdges[rootUUID] && !visited.has(rootUUID)) {
-      visited.add(rootUUID);
-      const parentUUID = reverseEdges[rootUUID];
-      const parent = this.project.stageManager.getConnectableEntityByUUID(parentUUID);
-      if (parent) {
-        rootUUID = parentUUID;
-      } else {
-        break;
-      }
+    let root = this.project.stageManager.getConnectableEntityByUUID(node.uuid);
+    const visited = new Set<string>();
+    while (root && !visited.has(root.uuid)) {
+      visited.add(root.uuid);
+      // 多条入边时保持原先的舞台顺序，沿最后一条符合条件的边向上查找。
+      const edge = this.edgeParentArray(root).findLast((edge) => !skipDashed || edge.lineType !== "dashed");
+      if (!edge) break;
+      const parent = this.project.stageManager.getConnectableEntityByUUID(edge.source.uuid);
+      if (!parent) break;
+      root = parent;
     }
-    const root = this.project.stageManager.getConnectableEntityByUUID(rootUUID);
-    if (root) {
-      return [root];
-    } else {
-      return [];
-    }
+    return root ? [root] : [];
   }
 
   isConnected(node: ConnectableEntity, target: ConnectableEntity): boolean {
-    for (const edge of this.project.stageManager.getLineEdges()) {
-      if (edge.source === node && edge.target === target) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(node.uuid)) {
+      if (edge instanceof LineEdge && edge.source === node && edge.target === target) {
         return true;
       }
     }
@@ -320,31 +244,18 @@ export class GraphMethods {
    * @param skipDashed 是否跳过虚线边（用于树形格式化时，避免虚线连接的节点被包含）
    */
   getSuccessorSet(node: ConnectableEntity, isHaveSelf: boolean = true, skipDashed = false): ConnectableEntity[] {
-    let result: ConnectableEntity[] = []; // 存储可达节点的结果集
-    const visited: Set<string> = new Set(); // 用于记录已经访问过的节点，避免重复访问
-
-    // 深度优先搜索 (DFS) 实现
-    const dfs = (currentNode: ConnectableEntity): void => {
-      if (visited.has(currentNode.uuid)) {
-        return; // 如果节点已经被访问过，直接返回
-      }
-      visited.add(currentNode.uuid); // 标记当前节点为已访问
-      result.push(currentNode); // 将当前节点加入结果集
-
-      // 遍历当前节点的所有子节点
-      const children = this.nodeChildrenArray(currentNode, skipDashed);
-      for (const child of children) {
-        dfs(child); // 对每个子节点递归调用 DFS
-      }
-    };
-
-    // 从给定节点开始进行深度优先搜索
-    dfs(node);
-    if (!isHaveSelf) {
-      result = result.filter((n) => n === node);
+    const result: ConnectableEntity[] = [];
+    const visited = new Set<string>();
+    const stack = [node];
+    while (stack.length) {
+      const current = stack.pop()!;
+      if (visited.has(current.uuid)) continue;
+      visited.add(current.uuid);
+      if (isHaveSelf || current !== node) result.push(current);
+      const children = this.nodeChildrenArray(current, skipDashed);
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
     }
-
-    return result; // 返回所有可达节点的集合
+    return result;
   }
 
   /**
@@ -354,7 +265,7 @@ export class GraphMethods {
    */
   getOneStepSuccessorSet(node: ConnectableEntity): ConnectableEntity[] {
     const result: ConnectableEntity[] = []; // 存储可达节点的结果集
-    for (const edge of this.project.stageManager.getLineEdges()) {
+    for (const edge of this.edgeChildrenArray(node)) {
       if (edge.source === node && edge.target.uuid !== edge.source.uuid) {
         result.push(edge.target);
       }
@@ -364,8 +275,8 @@ export class GraphMethods {
 
   getEdgesBetween(node1: ConnectableEntity, node2: ConnectableEntity): Edge[] {
     const result: Edge[] = []; // 存储连接两个节点的边的结果集
-    for (const edge of this.project.stageManager.getEdges()) {
-      if (edge.source === node1 && edge.target === node2) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(node1.uuid)) {
+      if (edge instanceof Edge && edge.source === node1 && edge.target === node2) {
         result.push(edge);
       }
     }
@@ -373,8 +284,8 @@ export class GraphMethods {
   }
 
   getEdgeFromTwoEntity(fromNode: ConnectableEntity, toNode: ConnectableEntity): Edge | null {
-    for (const edge of this.project.stageManager.getEdges()) {
-      if (edge.source === fromNode && edge.target === toNode) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(fromNode.uuid)) {
+      if (edge instanceof Edge && edge.source === fromNode && edge.target === toNode) {
         return edge;
       }
     }
@@ -406,8 +317,8 @@ export class GraphMethods {
    */
   public getOutgoingEdges(node: ConnectableEntity): Edge[] {
     const result: Edge[] = [];
-    for (const edge of this.project.stageManager.getEdges()) {
-      if (edge.source === node) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(node.uuid)) {
+      if (edge instanceof Edge && edge.source === node) {
         result.push(edge);
       }
     }
@@ -421,8 +332,8 @@ export class GraphMethods {
    */
   public getIncomingEdges(node: ConnectableEntity): Edge[] {
     const result: Edge[] = [];
-    for (const edge of this.project.stageManager.getEdges()) {
-      if (edge.target === node) {
+    for (const edge of this.project.stageManager.getIncidentAssociations(node.uuid)) {
+      if (edge instanceof Edge && edge.target === node) {
         result.push(edge);
       }
     }
@@ -456,12 +367,33 @@ export class GraphMethods {
     return Array.from(connectedNodes);
   }
 
-  private nodeChildrenArrayWithinSet(node: ConnectableEntity, nodeSet: Set<string>): ConnectableEntity[] {
-    return this.nodeChildrenArray(node).filter((child) => nodeSet.has(child.uuid));
-  }
-
-  private nodeParentArrayWithinSet(node: ConnectableEntity, nodeSet: Set<string>): ConnectableEntity[] {
-    return this.nodeParentArray(node).filter((parent) => nodeSet.has(parent.uuid));
+  private getAcyclicRoots(nodes: ConnectableEntity[], requireTree: boolean): ConnectableEntity[] | null {
+    if (!nodes.length) return null;
+    const selected = new Map(nodes.map((node) => [node.uuid, node]));
+    const inDegree = new Map<string, number>();
+    const children = new Map<string, string[]>();
+    for (const node of selected.values()) {
+      const targets: string[] = [];
+      for (const child of this.nodeChildrenArray(node)) {
+        if (!selected.has(child.uuid)) continue;
+        const degree = (inDegree.get(child.uuid) ?? 0) + 1;
+        if (requireTree && degree > 1) return null;
+        inDegree.set(child.uuid, degree);
+        targets.push(child.uuid);
+      }
+      children.set(node.uuid, targets);
+    }
+    const roots = Array.from(selected.values()).filter((node) => !inDegree.has(node.uuid));
+    if (requireTree && roots.length !== 1) return null;
+    const queue = roots.map((node) => node.uuid);
+    for (let i = 0; i < queue.length; i++) {
+      for (const target of children.get(queue[i])!) {
+        const degree = inDegree.get(target)! - 1;
+        inDegree.set(target, degree);
+        if (degree === 0) queue.push(target);
+      }
+    }
+    return queue.length === selected.size ? roots : null;
   }
 
   /**
@@ -472,89 +404,16 @@ export class GraphMethods {
    * - 从根出发可达所有节点（连通），且无环
    */
   public getTreeRootByNodes(nodes: ConnectableEntity[]): ConnectableEntity | null {
-    if (nodes.length === 0) return null;
-    const nodeSet = new Set<string>(nodes.map((n) => n.uuid));
-    const roots = nodes.filter((n) => this.nodeParentArrayWithinSet(n, nodeSet).length === 0);
-    if (roots.length !== 1) return null;
-    return roots[0];
+    return this.getAcyclicRoots(nodes, true)?.[0] ?? null;
   }
 
   /** 判断一组节点在其诱导子图中是否构成一棵树 */
   public isTreeByNodes(nodes: ConnectableEntity[]): boolean {
-    if (nodes.length === 0) return false;
-    const nodeSet = new Set<string>(nodes.map((n) => n.uuid));
-
-    // 每个节点入度最多为1
-    for (const n of nodes) {
-      if (this.nodeParentArrayWithinSet(n, nodeSet).length > 1) {
-        return false;
-      }
-    }
-
-    // 唯一根节点
-    const root = this.getTreeRootByNodes(nodes);
-    if (!root) return false;
-
-    // DFS 检测无环且连通（覆盖所有节点）
-    const visited = new Set<string>();
-    const dfs = (current: ConnectableEntity): boolean => {
-      if (visited.has(current.uuid)) {
-        return false; // 发现环
-      }
-      visited.add(current.uuid);
-      for (const child of this.nodeChildrenArrayWithinSet(current, nodeSet)) {
-        if (!dfs(child)) return false;
-      }
-      return true;
-    };
-
-    if (!dfs(root)) return false;
-    return visited.size === nodeSet.size;
+    return this.getTreeRootByNodes(nodes) !== null;
   }
 
   /** 判断一组节点在其诱导子图中是否构成有向无环图（DAG） */
   public isDAGByNodes(nodes: ConnectableEntity[]): boolean {
-    if (nodes.length === 0) return false;
-    const nodeSet = new Set<string>(nodes.map((n) => n.uuid));
-
-    // 使用 Kahn算法检测DAG
-    // 1. 计算每个节点的入度
-    const inDegree: Map<string, number> = new Map();
-    const adjacency: Map<string, ConnectableEntity[]> = new Map();
-
-    // 初始化入度和邻接表
-    for (const node of nodes) {
-      inDegree.set(node.uuid, this.nodeParentArrayWithinSet(node, nodeSet).length);
-      adjacency.set(node.uuid, this.nodeChildrenArrayWithinSet(node, nodeSet));
-    }
-
-    // 2. 将所有入度为0的节点入队
-    const queue: ConnectableEntity[] = [];
-    for (const node of nodes) {
-      if (inDegree.get(node.uuid) === 0) {
-        queue.push(node);
-      }
-    }
-
-    // 3. 拓扑排序
-    let count = 0;
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      count++;
-
-      // 遍历所有邻接节点
-      for (const neighbor of adjacency.get(current.uuid)!) {
-        const neighborId = neighbor.uuid;
-        const newInDegree = inDegree.get(neighborId)! - 1;
-        inDegree.set(neighborId, newInDegree);
-
-        if (newInDegree === 0) {
-          queue.push(neighbor);
-        }
-      }
-    }
-
-    // 如果所有节点都被访问过，说明没有环，是DAG
-    return count === nodes.length;
+    return this.getAcyclicRoots(nodes, false) !== null;
   }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,7 +36,9 @@ import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import {
   createClosedSqliteV3Project,
+  getClosedArchiveAction,
   isSqliteV3Buffer,
+  readClosedProjectSource,
   readClosedV3SqliteDocument,
   saveClosedV3SqliteProject,
 } from "./ClosedProjectSqliteV3";
@@ -220,6 +222,30 @@ async function createSqliteV3Fixture(): Promise<{ filePath: string; docId: strin
 }
 
 describe("ClosedProjectSqliteV3", () => {
+  it.each([
+    ["2.6.0", false, "upgrade_required"],
+    ["2.6.0", true, "upgrade"],
+    ["2.8.0", false, "open"],
+    ["2.8.0", true, "upgrade"],
+    ["3.0.0", false, "open"],
+    ["3.0.0", true, "open"],
+    ["99.0.0", false, "unsupported"],
+    ["99.0.0", true, "unsupported"],
+  ] as const)("resolves ZIP %s with allowUpgrade=%s to %s", (version, allowUpgrade, expected) => {
+    expect(getClosedArchiveAction(version, allowUpgrade)).toBe(expected);
+  });
+
+  it("routes SQLite by header and preserves the entire archive, including short files", async () => {
+    const { filePath } = await createSqliteV3Fixture();
+    expect(await readClosedProjectSource(filePath)).toEqual({ format: "sqlite" });
+    const zip = Buffer.from("PK\x03\x04archive contents after the header");
+    for (const bytes of [zip, zip.subarray(0, 3), Buffer.from("SQLite format 3"), Buffer.alloc(0)]) {
+      writeFileSync(filePath, bytes);
+      expect(await readClosedProjectSource(filePath)).toEqual({ format: "archive", bytes });
+    }
+    await expect(readClosedProjectSource(filePath + ".missing")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("detects SQLite v3 magic header vs ZIP magic header", async () => {
     const { filePath } = await createSqliteV3Fixture();
     const bytes = new Uint8Array(readFileSync(filePath));
@@ -242,6 +268,7 @@ describe("ClosedProjectSqliteV3", () => {
     try {
       expect(opened.formatVersion).toBe("3.0.0");
       expect(opened.project.isSqliteV3).toBe(true);
+      expect(opened.project.isOffscreen).toBe(true);
       const firstNode = opened.project.stage.find((obj): obj is TextNode => obj instanceof TextNode);
       expect(firstNode?.text).toBe("初始节点");
 

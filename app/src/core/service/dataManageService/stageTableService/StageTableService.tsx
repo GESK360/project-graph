@@ -274,7 +274,9 @@ export class StageTableService implements Service {
   private cachedBaseRows: {
     stageRev: number;
     tableRef: unknown;
+    stageRef: readonly StageObject[];
     stageLen: number;
+    formulasReady: boolean;
     rows: StageTableRow[];
     rowByUuid: Map<string, StageTableRow>;
   } | null = null;
@@ -335,7 +337,7 @@ export class StageTableService implements Service {
     });
   }
 
-  private buildBaseRowsSnapshot(): { rows: StageTableRow[]; rowByUuid: Map<string, StageTableRow> } {
+  private buildBaseRowsSnapshot() {
     const stageRev = this.project.stageRevision ?? 0;
     const tableRef = this.project.table;
     const stageLen = this.project.stage.length;
@@ -343,9 +345,10 @@ export class StageTableService implements Service {
       this.cachedBaseRows &&
       this.cachedBaseRows.stageRev === stageRev &&
       this.cachedBaseRows.tableRef === tableRef &&
+      this.cachedBaseRows.stageRef === this.project.stage &&
       this.cachedBaseRows.stageLen === stageLen
     ) {
-      return { rows: this.cachedBaseRows.rows, rowByUuid: this.cachedBaseRows.rowByUuid };
+      return this.cachedBaseRows;
     }
 
     const rowEntities = this.getRowEntities();
@@ -380,8 +383,16 @@ export class StageTableService implements Service {
       return row;
     });
 
-    this.cachedBaseRows = { stageRev, tableRef, stageLen, rows, rowByUuid };
-    return { rows, rowByUuid };
+    this.cachedBaseRows = {
+      stageRev,
+      tableRef,
+      stageRef: this.project.stage,
+      stageLen,
+      rows,
+      rowByUuid,
+      formulasReady: false,
+    };
+    return this.cachedBaseRows;
   }
 
   public syncFormulaCacheFull(options?: { persistToSqlite?: boolean; now?: Date }): FormulaCacheEntry[] {
@@ -446,10 +457,11 @@ export class StageTableService implements Service {
       return;
     }
     const delta = extractFormulaDeltaFromChangeSet(changeset);
-    this.syncFormulaCacheIncremental({
+    const changed = this.syncFormulaCacheIncremental({
       ...delta,
       persistToSqlite: options?.persistToSqlite ?? true,
     });
+    if (changed.length) this.dataRevision++;
   }
 
   public refreshVolatileFormulasIfDayChanged(now?: Date): boolean {
@@ -2551,27 +2563,19 @@ export class StageTableService implements Service {
   private buildRelationIndex(rowEntities: ConnectableEntity[]): Map<string, RowRelationSets> {
     const rowMap = new Map<string, ConnectableEntity>();
     const relations = new Map<string, RowRelationSets>();
-    const parentSeen = new Map<string, Set<string>>();
     const childSeen = new Map<string, Set<string>>();
     const solidParents = new Map<string, string[]>();
-    const solidParentSeen = new Map<string, Set<string>>();
     const solidHasOutgoing = new Set<string>();
 
     for (const entity of rowEntities) {
       rowMap.set(entity.uuid, entity);
-      parentSeen.set(entity.uuid, new Set());
-      childSeen.set(entity.uuid, new Set());
-      solidParents.set(entity.uuid, []);
-      solidParentSeen.set(entity.uuid, new Set());
-      const outer = entity.parentSection && isTableRowEntity(entity.parentSection) ? entity.parentSection : null;
-      const inner = entity instanceof Section ? entity.children.filter(isTableRowEntity) : [];
       relations.set(entity.uuid, {
         parents: [],
         children: [],
         roots: [],
         isRoot: false,
-        outer,
-        inner,
+        outer: null,
+        inner: [],
       });
     }
 
@@ -2583,64 +2587,71 @@ export class StageTableService implements Service {
       const targetEntity = rowMap.get(targetId);
       if (!sourceEntity || !targetEntity) continue;
 
-      const childrenSet = childSeen.get(sourceId)!;
+      let childrenSet = childSeen.get(sourceId);
+      if (!childrenSet) {
+        childrenSet = new Set();
+        childSeen.set(sourceId, childrenSet);
+      }
       if (!childrenSet.has(targetId)) {
         childrenSet.add(targetId);
         relations.get(sourceId)!.children.push(targetEntity);
-      }
-
-      const parentsSet = parentSeen.get(targetId)!;
-      if (!parentsSet.has(sourceId)) {
-        parentsSet.add(sourceId);
         relations.get(targetId)!.parents.push(sourceEntity);
       }
 
-      const isDashed = "lineType" in edge && (edge as { lineType?: string }).lineType === "dashed";
-      if (!isDashed) {
+      if (!("lineType" in edge && edge.lineType === "dashed")) {
         solidHasOutgoing.add(sourceId);
-        const sParents = solidParentSeen.get(targetId)!;
-        if (!sParents.has(sourceId)) {
-          sParents.add(sourceId);
-          solidParents.get(targetId)!.push(sourceId);
+        const parents = solidParents.get(targetId);
+        if (parents) parents.push(sourceId);
+        else solidParents.set(targetId, [sourceId]);
+      }
+    }
+
+    // 多父节点按最短距离和连线顺序展示根节点，不能直接拼接各父节点的结果。
+    const collectRoots = (start: string) => {
+      const roots: ConnectableEntity[] = [];
+      const visited = new Set([start]);
+      const queue = [start];
+      for (let i = 0; i < queue.length; i++) {
+        for (const parentId of solidParents.get(queue[i]) ?? []) {
+          if (visited.has(parentId)) continue;
+          visited.add(parentId);
+          if (solidParents.has(parentId)) queue.push(parentId);
+          else roots.push(rowMap.get(parentId)!);
+        }
+      }
+      return roots;
+    };
+
+    const resolved = new Set<string>();
+    for (const entity of rowEntities) {
+      const parents = solidParents.get(entity.uuid);
+      if (!parents) {
+        const rel = relations.get(entity.uuid)!;
+        rel.isRoot = solidHasOutgoing.has(entity.uuid);
+        if (rel.isRoot) rel.roots = [entity];
+        resolved.add(entity.uuid);
+      } else if (parents.length > 1) {
+        const unique = [...new Set(parents)];
+        solidParents.set(entity.uuid, unique);
+        if (unique.length > 1) {
+          relations.get(entity.uuid)!.roots = collectRoots(entity.uuid);
+          resolved.add(entity.uuid);
         }
       }
     }
-
-    // Tree root = no solid incoming edge AND at least one solid outgoing edge (isolated nodes are not roots).
-    const treeRootIds = new Set<string>();
-    for (const entity of rowEntities) {
-      if (solidHasOutgoing.has(entity.uuid) && solidParents.get(entity.uuid)!.length === 0) {
-        treeRootIds.add(entity.uuid);
-      }
-    }
-
     for (const entity of rowEntities) {
       const rel = relations.get(entity.uuid)!;
-      const isRoot = treeRootIds.has(entity.uuid);
-      rel.isRoot = isRoot;
-      if (isRoot) {
-        rel.roots = [entity];
-      } else if (solidParents.get(entity.uuid)!.length > 0) {
-        const foundRoots: ConnectableEntity[] = [];
-        const foundRootIds = new Set<string>();
-        const visited = new Set<string>([entity.uuid]);
-        const queue: string[] = [entity.uuid];
-        while (queue.length > 0) {
-          const curr = queue.shift()!;
-          for (const parentId of solidParents.get(curr) ?? []) {
-            if (treeRootIds.has(parentId)) {
-              if (!foundRootIds.has(parentId)) {
-                foundRootIds.add(parentId);
-                const rootEntity = rowMap.get(parentId);
-                if (rootEntity) foundRoots.push(rootEntity);
-              }
-            } else if (!visited.has(parentId)) {
-              visited.add(parentId);
-              queue.push(parentId);
-            }
-          }
+      if (!resolved.has(entity.uuid)) {
+        const path: string[] = [];
+        let current = entity.uuid;
+        // 单父链上的行共享根节点。若回到当前路径，环中没有通向外部根节点的入边。
+        while (!resolved.has(current)) {
+          resolved.add(current);
+          path.push(current);
+          current = solidParents.get(current)![0];
         }
-        rel.roots = foundRoots;
+        const roots = relations.get(current)!.roots;
+        for (const id of path) relations.get(id)!.roots = roots;
       }
 
       if (entity.parentSection && rowMap.has(entity.parentSection.uuid)) {
@@ -2674,7 +2685,8 @@ export class StageTableService implements Service {
   }
 
   public getRows(): StageTableRow[] {
-    const { rows, rowByUuid } = this.buildBaseRowsSnapshot();
+    const snapshot = this.buildBaseRowsSnapshot();
+    const { rows, rowByUuid } = snapshot;
     const columns = this.project.table.columns;
     const sysNames = this.project.table.systemColumnNames;
 
@@ -2685,13 +2697,13 @@ export class StageTableService implements Service {
           this.pushFormulaCacheEntriesToSqlite(res.changedEntries);
         }
       } else {
-        const todayKey = toLocalDateKey(new Date());
-        if (this.formulaDag.hasVolatileColumns() && this.formulaDag.getComputedDay() !== todayKey) {
+        if (this.formulaDag.hasVolatileColumns() && this.formulaDag.getComputedDay() !== toLocalDateKey(new Date())) {
           const res = this.formulaDag.refreshVolatileIfDayChanged(rows, rowByUuid, columns, sysNames);
           if (res && res.changedEntries.length > 0) {
             this.pushFormulaCacheEntriesToSqlite(res.changedEntries);
           }
         } else {
+          if (snapshot.formulasReady) return rows;
           const hasMissingRow = rows.some((r) => Object.keys(this.formulaDag.getRowFormulaValues(r.uuid)).length === 0);
           if (hasMissingRow) {
             const res = this.formulaDag.evaluateIncremental({
@@ -2709,10 +2721,10 @@ export class StageTableService implements Service {
       for (const row of rows) {
         row.formulaValues = this.formulaDag.getRowFormulaValues(row.uuid);
       }
-    } else {
-      for (const row of rows) {
-        row.formulaValues = {};
-      }
+      snapshot.formulasReady = true;
+    } else if (snapshot.formulasReady) {
+      for (const row of rows) row.formulaValues = {};
+      snapshot.formulasReady = false;
     }
 
     return rows;

@@ -154,7 +154,7 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function getEntityGeometryRect(entity: Entity): { x: number; y: number; w: number; h: number } {
+export function getEntityGeometryRect(entity: Entity): { x: number; y: number; w: number; h: number } {
   if (entity instanceof Section) {
     const normalBox = (entity as unknown as { _collisionBoxNormal?: CollisionBox })._collisionBoxNormal;
     const rect = normalBox ? normalBox.getRectangle() : entity.rectangle;

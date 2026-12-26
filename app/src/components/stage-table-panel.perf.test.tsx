@@ -14,6 +14,14 @@ vi.mock("@/core/Project", () => ({
 vi.mock("@/components/image-lightbox", () => ({
   ImageLightbox: () => null,
 }));
+vi.mock("@/core/Tab", () => ({ Tab: class {}, isResourceTab: () => false }));
+vi.mock("@/core/service/workspace/WorkspaceManager", () => ({
+  WorkspaceManager: { root: null, on: vi.fn(), off: vi.fn() },
+}));
+vi.mock("@/core/sqlite/WorkspaceClient", () => ({ WorkspaceClient: { isAvailable: () => false } }));
+vi.mock("@/core/service/dataManageService/stageTableService/WorkspaceTableSource", () => ({
+  createWorkspaceTableSource: vi.fn(),
+}));
 vi.mock("@/utils/platform", () => ({ isMac: false, isWindows: true, isDesktop: true, isWeb: false, isMobile: false }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),

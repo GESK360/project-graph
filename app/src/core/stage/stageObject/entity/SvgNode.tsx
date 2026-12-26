@@ -26,7 +26,7 @@ export class SvgNode extends ConnectableEntity implements ResizeAble {
   isHiddenBySectionCollapse: boolean = false;
 
   originalSize: Vector = Vector.getZero();
-  image: HTMLImageElement = new Image();
+  image?: HTMLImageElement;
 
   constructor(
     protected readonly project: Project,
@@ -51,23 +51,26 @@ export class SvgNode extends ConnectableEntity implements ResizeAble {
     this.collisionBox = collisionBox;
     this.color = color;
 
+    if (project.isOffscreen) return;
     const blob = project.attachments?.get?.(attachmentId);
     const mediaUrl = !blob ? project.getAttachmentMediaUrl?.(attachmentId) : null;
     if (!blob && !mediaUrl) {
       return;
     }
     const url = blob ? URL.createObjectURL(blob) : mediaUrl!;
-    this.image = new Image();
+    const image = new Image();
+    this.image = image;
     if (!blob) {
-      this.image.crossOrigin = "anonymous";
+      image.crossOrigin = "anonymous";
     }
-    this.image.src = url;
-    this.image.onload = () => {
-      this.originalSize = new Vector(this.image.naturalWidth, this.image.naturalHeight);
+    image.onload = () => {
+      if (this.image !== image) return;
+      this.originalSize = new Vector(image.naturalWidth, image.naturalHeight);
       this.collisionBox = new CollisionBox([
         new Rectangle(this.collisionBox.getRectangle().location, this.originalSize.multiply(this.scale)),
       ]);
     };
+    image.src = url;
   }
 
   public get geometryCenter(): Vector {
@@ -86,6 +89,7 @@ export class SvgNode extends ConnectableEntity implements ResizeAble {
     this.collisionBox = new CollisionBox([
       new Rectangle(this.collisionBox.getRectangle().location, this.originalSize.multiply(this.scale)),
     ]);
+    this.project.docCommandBus?.markStyleDirty(this);
     this.updateFatherSectionByMove();
   }
 
@@ -110,7 +114,7 @@ export class SvgNode extends ConnectableEntity implements ResizeAble {
    */
   async changeColor(newColor: Color, mode: "fill" | "stroke" = "fill") {
     // 先释放原来的 objecturl（flux-media:// 协议 URL 无需 revoke）
-    if (this.image.src.startsWith("blob:")) {
+    if (this.image?.src.startsWith("blob:")) {
       URL.revokeObjectURL(this.image.src);
     }
     this.color = newColor;
@@ -138,6 +142,7 @@ export class SvgNode extends ConnectableEntity implements ResizeAble {
     const newAttachmentId = this.project.addAttachment(newBlob);
     // 更新当前节点的attachmentId
     this.attachmentId = newAttachmentId;
+    if (this.project.isOffscreen) return;
 
     // 重新创建image对象
     const newUrl = URL.createObjectURL(newBlob);

@@ -34,6 +34,7 @@ import {
 } from "./DocClient";
 import { applyDocChangeSet } from "./V3PatchApplier";
 import {
+  getEntityGeometryRect,
   serializeAssociationToV3Record,
   serializeCellValueToV3Record,
   serializeColumnToV3Record,
@@ -62,6 +63,20 @@ function sameJsonValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function createStageOrderLookup(stage: readonly StageObject[]) {
+  // 删除会让后续下标前移，因此只在一次同步提交中复用顺序。少量改动避免分配全图 Map。
+  let positions: Map<StageObject, number> | undefined;
+  let lookups = 0;
+  return (obj: StageObject) => {
+    if (++lookups <= 8) return Math.max(0, stage.indexOf(obj));
+    if (!positions) {
+      positions = new Map();
+      for (let i = 0; i < stage.length; i++) positions.set(stage[i], i);
+    }
+    return positions.get(obj) ?? 0;
+  };
+}
+
 function collectSectionOrderAndBounds(
   project: Project,
   sectionUuids: Iterable<string>,
@@ -78,10 +93,7 @@ function collectSectionOrderAndBounds(
       sectionUuid: sec.uuid,
       childOrder: sec.children.map((c) => c.uuid),
     });
-    const rec = serializeEntityToV3Record(sec, 0);
-    if (rec) {
-      sectionBounds.push({ uuid: rec.uuid, x: rec.x, y: rec.y, w: rec.w, h: rec.h });
-    }
+    sectionBounds.push({ uuid: sec.uuid, ...getEntityGeometryRect(sec) });
   }
   return { sectionChildOrders, sectionBounds };
 }
@@ -166,7 +178,7 @@ export class DocCommandBus {
     this.deletedAssociations.delete(obj.uuid);
   }
 
-  public notifyObjectDeleted(obj: StageObject): void {
+  public notifyObjectDeleted(obj: StageObject, stageIndex?: number): void {
     if (this.suppressTracking) return;
     if (this.addedUuids.has(obj.uuid)) {
       this.addedUuids.delete(obj.uuid);
@@ -181,7 +193,7 @@ export class DocCommandBus {
       this.cellDirtyKeys.delete(obj.uuid);
       return;
     }
-    const order = Math.max(0, this.project.stage.indexOf(obj));
+    const order = Math.max(0, stageIndex ?? this.project.stage.indexOf(obj));
     if (obj instanceof Entity) {
       const rec = serializeEntityToV3Record(obj, order);
       if (rec) {
@@ -195,11 +207,11 @@ export class DocCommandBus {
     }
   }
 
-  public notifyObjectReplaced(oldObj: StageObject, newObj?: StageObject): void {
+  public notifyObjectReplaced(oldObj: StageObject, newObj?: StageObject, stageIndex?: number): void {
     void newObj;
     if (this.suppressTracking) return;
     if (oldObj instanceof Entity && !this.replacedOldEntities.has(oldObj.uuid)) {
-      const order = Math.max(0, this.project.stage.indexOf(oldObj));
+      const order = Math.max(0, stageIndex ?? this.project.stage.indexOf(oldObj));
       const rec = serializeEntityToV3Record(oldObj, order);
       if (rec) {
         this.replacedOldEntities.set(oldObj.uuid, {
@@ -391,6 +403,14 @@ export class DocCommandBus {
     const label = options.label ?? "";
     const recordHistory = options.recordHistory !== false;
 
+    // 公式结果可能在下一次拖动或输入期间回写，不能把尚未提交的编辑一并清掉。
+    if (commands.every((command) => command.type === "update_formula_cache_batch")) {
+      if (this.usesSqliteBackend) {
+        this.enqueueSqliteCommands(commands, { label, recordHistory: false, nowMs });
+      }
+      return;
+    }
+
     this.applyLocalTimestampsForCommands(commands, nowMs);
 
     if (this.usesSqliteBackend) {
@@ -423,6 +443,7 @@ export class DocCommandBus {
     }
 
     const commands: DocCommand[] = [];
+    const orderOf = createStageOrderLookup(this.project.stage);
     const touchedSections = new Set<string>();
     const semanticTouchUuids = new Set<string>();
 
@@ -464,7 +485,7 @@ export class DocCommandBus {
     for (const [uuid, oldSnap] of this.replacedOldEntities) {
       const live = this.project.stageManager.get(uuid);
       if (!(live instanceof Entity)) continue;
-      const liveRec = serializeEntityToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
+      const liveRec = serializeEntityToV3Record(live, orderOf(live));
       if (!liveRec) continue;
       if (oldSnap.record.kind === "text" && liveRec.kind === "section") {
         commands.push({
@@ -505,7 +526,7 @@ export class DocCommandBus {
     for (const uuid of this.addedUuids) {
       const obj = this.project.stageManager.get(uuid);
       if (!obj) continue;
-      const order = Math.max(0, this.project.stage.indexOf(obj));
+      const order = orderOf(obj);
       if (obj instanceof Entity) {
         const rec = serializeEntityToV3Record(obj, order);
         if (rec) {
@@ -562,7 +583,7 @@ export class DocCommandBus {
         if (this.addedUuids.has(uuid)) continue;
         const live = this.project.stageManager.get(uuid);
         if (!(live instanceof Entity)) continue;
-        const rec = serializeEntityToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
+        const rec = serializeEntityToV3Record(live, orderOf(live));
         if (!rec) continue;
         const actualParent = live.parentSection?.uuid ?? null;
         if (info.oldParentUuid !== actualParent) {
@@ -604,7 +625,7 @@ export class DocCommandBus {
       if (this.addedUuids.has(uuid) || this.deletedEntities.has(uuid)) continue;
       const live = this.project.stageManager.get(uuid);
       if (!(live instanceof Entity)) continue;
-      const rec = serializeEntityToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
+      const rec = serializeEntityToV3Record(live, orderOf(live));
       if (!rec) continue;
       if (rec.isRow) semanticTouchUuids.add(uuid);
       semanticUpserts.push(rec);
@@ -634,7 +655,7 @@ export class DocCommandBus {
       handledEntityIds.add(uuid);
       const live = this.project.stageManager.get(uuid);
       if (!(live instanceof Entity)) continue;
-      const rec = serializeEntityToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
+      const rec = serializeEntityToV3Record(live, orderOf(live));
       if (rec) nonSemanticUpserts.push(rec);
     }
 
@@ -642,12 +663,12 @@ export class DocCommandBus {
       if (handledEntityIds.has(uuid) || this.deletedEntities.has(uuid)) continue;
       const live = this.project.stageManager.get(uuid);
       if (!(live instanceof Entity)) continue;
-      const rec = serializeEntityToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
-      if (!rec) continue;
       if (live instanceof Section || live instanceof PenStroke) {
-        nonSemanticUpserts.push(rec);
+        const rec = serializeEntityToV3Record(live, orderOf(live));
+        if (rec) nonSemanticUpserts.push(rec);
       } else {
-        moves.push({ uuid: rec.uuid, x: rec.x, y: rec.y });
+        const { x, y } = getEntityGeometryRect(live);
+        moves.push({ uuid, x, y });
       }
     }
 
@@ -667,7 +688,7 @@ export class DocCommandBus {
       if (this.addedUuids.has(edgeUuid) || this.deletedEdges.has(edgeUuid)) continue;
       const live = this.project.stageManager.get(edgeUuid);
       if (live instanceof LineEdge || live instanceof ArcEdge || live instanceof CubicCatmullRomSplineEdge) {
-        const rec = serializeEdgeToV3Record(live, Math.max(0, this.project.stage.indexOf(live)));
+        const rec = serializeEdgeToV3Record(live, orderOf(live));
         if (rec) {
           commands.push({ type: "update_edge", edge: rec });
           const oldEndpoints = this.edgeTopologyDirty.get(edgeUuid);
@@ -697,7 +718,7 @@ export class DocCommandBus {
       if (live instanceof MultiTargetUndirectedEdge || live instanceof SyncAssociation) {
         commands.push({
           type: "upsert_association",
-          association: serializeAssociationToV3Record(live, Math.max(0, this.project.stage.indexOf(live))),
+          association: serializeAssociationToV3Record(live, orderOf(live)),
         });
       }
     }
@@ -771,7 +792,7 @@ export class DocCommandBus {
     if (this.usesSqliteBackend) {
       this.enqueueSqliteCommands(commands, { label, recordHistory, nowMs });
     } else {
-      this.recordLocalRowHistoryStep(commands, label, recordHistory, Array.from(semanticTouchUuids));
+      this.recordLocalRowHistoryStep(commands, label, recordHistory, Array.from(semanticTouchUuids), orderOf);
     }
 
     this.clearDirtySets();
@@ -892,15 +913,13 @@ export class DocCommandBus {
         undoCursor: cs.undoCursor,
         totalEntries: this.remoteHistoryState.totalEntries,
       };
+      if (commands.every((command) => command.type === "update_formula_cache_batch")) return;
       this.project.docIdNeedsSave = false;
       if (!this.project.isDraft) {
         this.project.projectState = ProjectState.Saved;
       }
       // 若本次画布/撤销命令不是公式缓存回写自身，则按 ChangeSet 增量重算受影响公式并写回 SQLite
-      const isFormulaSyncOnly =
-        opts.label === "formula_cache_sync" || commands.every((c) => c.type === "update_formula_cache_batch");
       if (
-        !isFormulaSyncOnly &&
         this.project.getService?.("stageTable") &&
         (cs.dirtyEntities.length > 0 ||
           cs.deletedEntityUuids.length > 0 ||
@@ -923,6 +942,7 @@ export class DocCommandBus {
     label: string,
     recordHistory: boolean,
     extraEntityUuids?: string[],
+    orderOf = createStageOrderLookup(this.project.stage),
   ): void {
     this.ensureLocalBaseline();
 
@@ -1066,9 +1086,7 @@ export class DocCommandBus {
       const prev = this.localEntityBaseline.get(uuid);
       const live = this.project.stageManager.get(uuid);
       const liveEntity = live instanceof Entity ? live : undefined;
-      const nextRec = liveEntity
-        ? serializeEntityToV3Record(liveEntity, Math.max(0, this.project.stage.indexOf(liveEntity)))
-        : null;
+      const nextRec = liveEntity ? serializeEntityToV3Record(liveEntity, orderOf(liveEntity)) : null;
       const nextFields = liveEntity ? cloneTableFields(liveEntity.tableFields) : null;
 
       if (!prev && nextRec && nextFields) {
@@ -1123,7 +1141,7 @@ export class DocCommandBus {
       const live = this.project.stageManager.get(uuid);
       const nextRec =
         live instanceof LineEdge || live instanceof ArcEdge || live instanceof CubicCatmullRomSplineEdge
-          ? serializeEdgeToV3Record(live, Math.max(0, this.project.stage.indexOf(live)))
+          ? serializeEdgeToV3Record(live, orderOf(live))
           : null;
       if (!prev && nextRec) {
         undoDeletedEdges.push(uuid);
@@ -1149,7 +1167,7 @@ export class DocCommandBus {
       const live = this.project.stageManager.get(uuid);
       const nextRec =
         live instanceof MultiTargetUndirectedEdge || live instanceof SyncAssociation
-          ? serializeAssociationToV3Record(live, Math.max(0, this.project.stage.indexOf(live)))
+          ? serializeAssociationToV3Record(live, orderOf(live))
           : null;
       if (!prev && nextRec) {
         undoDeletedAssocs.push(uuid);
@@ -1433,7 +1451,12 @@ export class DocCommandBus {
         this.commitDirtyStep(opts);
       }
     }
-    await this.writeQueue;
+    // 处理 ChangeSet 时可能追加公式缓存写入，关闭文档前要等到队尾稳定。
+    let pending: Promise<void>;
+    do {
+      pending = this.writeQueue;
+      await pending;
+    } while (pending !== this.writeQueue);
   }
 
   public async dispose(): Promise<void> {

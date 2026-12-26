@@ -30,6 +30,8 @@ vi.mock("@/core/service/dataManageService/imageNodeFactory", () => ({
 vi.mock("./imageNodeFinder", () => ({ findFirstImageInChildren: () => undefined }));
 vi.mock("./OpenverseImageSearch", () => ({ findDownloadableOpenverseImage: async () => undefined }));
 
+// 在测试模块初始化时加载真实执行器，避免首个布局用例独自承担整套工具的冷启动。
+import "./BuiltInToolExecutors";
 import { createBuiltInToolAgentTools } from "./BuiltInToolAgentAdapter";
 import { getBuiltInToolWindowEntries } from "./BuiltInToolWindowAdapter";
 import { AIObjectReferenceRegistry } from "./AIObjectReferenceRegistry";

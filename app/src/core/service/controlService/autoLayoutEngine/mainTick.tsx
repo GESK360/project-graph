@@ -96,7 +96,8 @@ export class AutoLayout {
       const baseY = firstNodePos.y;
 
       // 计算每层的最长矩形宽度
-      const maxLevel = Math.max(...Array.from(levels.values()));
+      let maxLevel = 0;
+      for (const level of levels.values()) maxLevel = Math.max(maxLevel, level);
       const levelMaxWidths: Map<number, number> = new Map();
 
       for (let level = 0; level <= maxLevel; level++) {
@@ -197,12 +198,8 @@ export class AutoLayout {
       }
     });
 
-    const result: string[] = [];
-
-    // 执行拓扑排序
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      result.push(current);
+    for (let i = 0; i < queue.length; i++) {
+      const current = queue[i];
       // 获取当前节点的层数
       const currentLevel = levels.get(current)!;
 
@@ -225,12 +222,12 @@ export class AutoLayout {
     }
 
     // 检查是否存在环（如果结果长度不等于节点数，说明存在环）
-    if (result.length !== nodes.length) {
+    if (queue.length !== nodes.length) {
       console.warn("DAG布局警告：图中存在环，拓扑排序结果可能不完整");
       // 可以选择返回部分结果或抛出错误，这里选择返回部分结果
     }
 
-    return { order: result, levels };
+    return { order: queue, levels };
   }
 
   /**

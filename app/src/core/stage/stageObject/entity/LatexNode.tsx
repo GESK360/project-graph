@@ -116,7 +116,7 @@ export class LatexNode extends ConnectableEntity {
     this.fontScaleLevel = fontScaleLevel;
 
     // 视口驱动懒渲染：v3 SQLite 打开已有精确尺寸，避免开页期对全图所有离屏公式批量跑 KaTeX + DOM 重排
-    if (!deferRender) {
+    if (!deferRender && !project.isOffscreen) {
       const initColor = color.a === 0 ? this.project.stageStyleManager.currentStyle.StageObjectBorder : color;
       this.hasStartedRender = true;
       void this.renderLatexToImage(latexSource, initColor.toString());

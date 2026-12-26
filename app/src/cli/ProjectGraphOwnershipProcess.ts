@@ -1,5 +1,27 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, symlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+
+export function resolveTestOwnershipHelper(): string {
+  const executable = `project-graph-ownership-helper${process.platform === "win32" ? ".exe" : ""}`;
+  const target = join(import.meta.dirname, "../../src-tauri/target");
+  const debug = join(target, "debug", executable);
+  const release = join(target, "release", executable);
+  return existsSync(debug) || !existsSync(release) ? debug : release;
+}
+
+export function createProjectPathAlias(projectPath: string, linkDirectory: string): string {
+  if (process.platform === "win32") {
+    // Windows 普通用户可以创建目录联接，无需启用开发者模式。
+    const junction = join(linkDirectory, "project-alias");
+    symlinkSync(dirname(projectPath), junction, "junction");
+    return join(junction, basename(projectPath));
+  }
+  const alias = join(linkDirectory, "project-link.prg");
+  symlinkSync(projectPath, alias);
+  return alias;
+}
 
 export async function releaseProjectOwnership(child: ChildProcessWithoutNullStreams): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;

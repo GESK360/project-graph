@@ -112,16 +112,44 @@ function getBranchSide(edge: Edge): MindMapSide {
 export function getMindMapAllowedSides(
   node: ConnectableEntity,
   incomingByTarget: Map<ConnectableEntity, Edge[]>,
+  cache = new Map<ConnectableEntity, ReadonlySet<MindMapSide>>(),
 ): ReadonlySet<MindMapSide> {
-  const directIncoming = incomingByTarget.get(node);
-  if (!directIncoming || directIncoming.length === 0) return allSides;
+  const cached = cache.get(node);
+  if (cached) return cached;
+  const path = new Set<ConnectableEntity>();
+  let current = node;
+  let result: ReadonlySet<MindMapSide> = allSides;
+  while (!path.has(current)) {
+    const incoming = incomingByTarget.get(current);
+    if (!incoming?.length) break;
+    path.add(current);
+    if (incoming.length > 1) {
+      result = getAncestorSides(current, incomingByTarget);
+      break;
+    }
+    const edge = incoming[0];
+    if (!incomingByTarget.get(edge.source)?.length) {
+      result = new Set([getBranchSide(edge)]);
+      break;
+    }
+    current = edge.source;
+    const inherited = cache.get(current);
+    if (inherited) {
+      result = inherited;
+      break;
+    }
+  }
+  // 单父节点链共享方向。多父节点上游的各分支可能有不同方向，不能复用合并后的结果。
+  for (const member of path) cache.set(member, result);
+  return result;
+}
 
-  // Descendants inherit the launch side(s) of their root ancestor(s).
+function getAncestorSides(node: ConnectableEntity, incomingByTarget: Map<ConnectableEntity, Edge[]>) {
   const allowed = new Set<MindMapSide>();
   const visited = new Set<ConnectableEntity>([node]);
   const queue: ConnectableEntity[] = [node];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
     const incoming = incomingByTarget.get(current);
     if (!incoming || incoming.length === 0) continue;
     for (const edge of incoming) {
@@ -667,27 +695,20 @@ export class MindMapDrag {
     const incomingByTarget = new Map<ConnectableEntity, Edge[]>();
     const draggedRoots = new Set(this.roots);
     for (const edge of stageManager.getEdges()) {
-      if (edge.source === edge.target || isDashedEdge(edge)) continue;
-      const incoming = incomingByTarget.get(edge.target);
-      if (incoming) incoming.push(edge);
-      else incomingByTarget.set(edge.target, [edge]);
-    }
-    for (const edge of stageManager.getLineEdges()) {
-      if (edge.lineType === "dashed" || draggedRoots.has(edge.target)) continue;
+      if (isDashedEdge(edge)) continue;
+      if (edge.source !== edge.target) {
+        const incoming = incomingByTarget.get(edge.target);
+        if (incoming) incoming.push(edge);
+        else incomingByTarget.set(edge.target, [edge]);
+      }
+      if (!(edge instanceof LineEdge) || draggedRoots.has(edge.target)) continue;
       const siblings = edgesByParent.get(edge.source);
       if (siblings) siblings.push(edge);
       else edgesByParent.set(edge.source, [edge]);
     }
     const allowedSidesCache = new Map<ConnectableEntity, ReadonlySet<MindMapSide>>();
-    const getAllowedSides = (entity: ConnectableEntity) => {
-      let allowed = allowedSidesCache.get(entity);
-      if (!allowed) {
-        allowed = getMindMapAllowedSides(entity, incomingByTarget);
-        allowedSidesCache.set(entity, allowed);
-      }
-      return allowed;
-    };
     const tolerance = 24 / this.project.camera.currentScale;
+    const reach = 2 * tolerance;
     const pointerInLockedSection = this.project.sectionMethods
       .getSectionsByInnerLocation(world, getMovedBranchEntities(this.roots))
       .some((sec) => sec.locked || sec.nearestLockedAncestorSection !== null);
@@ -722,6 +743,14 @@ export class MindMapDrag {
     }
     for (const [node, targetRect] of visible) {
       if (node instanceof HeaderTableNode) continue;
+      const outgoing = edgesByParent.get(node);
+      const withinReach =
+        world.x >= targetRect.left - reach &&
+        world.x <= targetRect.right + reach &&
+        world.y >= targetRect.top - reach &&
+        world.y <= targetRect.bottom + reach;
+      // 远处的父节点仍可能通过它和子节点之间的空隙命中插入位置。
+      if (!withinReach && !outgoing) continue;
       const owner = stageManager.tableFor?.(node);
       if (
         owner !== activeTable ||
@@ -744,9 +773,10 @@ export class MindMapDrag {
         continue;
       }
       const isSection = node instanceof Section;
-      const allowedSides = getAllowedSides(node);
-      const rawBody = isSection && pointerInLockedSection ? undefined : getBodyContact(world, targetRect, offset);
-      const edge = getMindMapContact(world, targetRect, tolerance, allowedSides);
+      const allowedSides = getMindMapAllowedSides(node, incomingByTarget, allowedSidesCache);
+      const rawBody =
+        !withinReach || (isSection && pointerInLockedSection) ? undefined : getBodyContact(world, targetRect, offset);
+      const edge = withinReach ? getMindMapContact(world, targetRect, tolerance, allowedSides) : undefined;
       const resolvedSide = edge?.side ?? rawBody?.side;
       const body =
         rawBody && resolvedSide && allowedSides.has(resolvedSide) ? { ...rawBody, side: resolvedSide } : undefined;
@@ -766,9 +796,9 @@ export class MindMapDrag {
           direct = { node, priority, isBody: contact === body, ...contact };
         }
       }
-      if (!isTargetAllowedInActiveSection(node, false)) continue;
+      if (!outgoing || !isTargetAllowedInActiveSection(node, false)) continue;
       for (const side of allowedSides) {
-        const children = this.getSideChildren(edgesByParent.get(node), side).flatMap((child) => {
+        const children = this.getSideChildren(outgoing, side).flatMap((child) => {
           if (!isTargetAllowedInActiveSection(child, false)) return [];
           const rect = visible.get(child);
           return rect ? [rect] : [];

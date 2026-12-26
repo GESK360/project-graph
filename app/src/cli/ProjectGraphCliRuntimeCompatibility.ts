@@ -4,6 +4,7 @@ import type { Plugin } from "vite";
 export type ProjectGraphCliRuntimeStubs = {
   settings: string;
   renderer: string;
+  desktopUi: string;
   detailsManager: string;
   fileSystemProvider: string;
   soundService: string;
@@ -19,6 +20,10 @@ export const projectGraphCliRuntimeStubDescriptors: readonly {
   { matcher: /^(?:.*\/)?core\/service\/Settings(?:\.tsx)?(?:\?.*)?$/, stubKey: "settings" },
   { matcher: /^(?:.*\/)?Settings$/, stubKey: "settings" },
   { matcher: "@/core/render/canvas2d/renderer", stubKey: "renderer" },
+  { matcher: "@/components/minimap", stubKey: "desktopUi" },
+  { matcher: "@/components/right-toolbar", stubKey: "desktopUi" },
+  { matcher: "@/components/ui/dialog", stubKey: "desktopUi" },
+  { matcher: "./service/Telemetry", stubKey: "desktopUi" },
   { matcher: /^(?:.*\/)?core\/render\/canvas2d\/renderer(?:\.tsx)?$/, stubKey: "renderer" },
   { matcher: /^(?:.*\/)?stageObject\/tools\/entityDetailsManager$/, stubKey: "detailsManager" },
   { matcher: "../tools/entityDetailsManager", stubKey: "detailsManager" },
@@ -45,6 +50,7 @@ export function resolveProjectGraphCliRuntimeStubs(baseUrl: string): ProjectGrap
   return {
     settings: fileURLToPath(new URL("./ClosedProjectSettings.ts", baseUrl)),
     renderer: fileURLToPath(new URL("./ClosedProjectRenderer.ts", baseUrl)),
+    desktopUi: fileURLToPath(new URL("./ClosedProjectUI.ts", baseUrl)),
     detailsManager: fileURLToPath(new URL("./ClosedProjectDetailsManager.ts", baseUrl)),
     fileSystemProvider: fileURLToPath(new URL("./ClosedProjectFileSystemProvider.ts", baseUrl)),
     soundService: fileURLToPath(new URL("./ClosedProjectSoundService.ts", baseUrl)),

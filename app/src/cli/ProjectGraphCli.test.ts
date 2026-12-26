@@ -7,7 +7,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -20,15 +19,16 @@ import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { URI } from "vscode-uri";
 import sharp from "sharp";
-import { holdProjectOwnership, isProjectOwned, releaseProjectOwnership } from "./ProjectGraphOwnershipProcess";
+import {
+  createProjectPathAlias,
+  holdProjectOwnership,
+  isProjectOwned,
+  releaseProjectOwnership,
+  resolveTestOwnershipHelper,
+} from "./ProjectGraphOwnershipProcess";
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const ownershipHelperPath = fileURLToPath(
-  new URL(
-    `../../src-tauri/target/debug/project-graph-ownership-helper${process.platform === "win32" ? ".exe" : ""}`,
-    import.meta.url,
-  ),
-);
+const ownershipHelperPath = resolveTestOwnershipHelper();
 const cliEntryPath =
   process.env.PROJECT_GRAPH_CLI_TEST_ENTRY ??
   fileURLToPath(new URL("../../../packages/project-graph-cli/src/cli.mjs", import.meta.url));
@@ -173,7 +173,7 @@ function spawnCapturedProcess(command: string, args: string[], environment: Reco
         NO_COLOR: "1",
         PROJECT_GRAPH_REFERENCE_STORE_PATH: getReferenceStorePath(),
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: process.platform === "win32" ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
@@ -188,7 +188,11 @@ function spawnCapturedProcess(command: string, args: string[], environment: Reco
     child.once("error", reject);
     child.once("close", (status) => resolve({ status, stdout, stderr }));
   });
-  return { child: child!, result };
+  const cancel = (signal: "SIGINT" | "SIGTERM") => {
+    if (process.platform === "win32") child.send(signal);
+    else child.kill(signal);
+  };
+  return { child: child!, result, cancel };
 }
 
 function runCliAsync(...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
@@ -735,6 +739,37 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
     expect(readFileSync(projectPath)).toEqual(before);
   });
 
+  it("reads saved SVG, formula and reference bounds without rendering desktop previews", async () => {
+    const nodes = ["SvgNode", "LatexNode", "ReferenceBlockNode"].map((type, index) => ({
+      _: type,
+      uuid: `12345678-1234-4123-8123-12345678900${index}`,
+      latexSource: "x^2",
+      fileName: "offline",
+      collisionBox: {
+        _: "CollisionBox",
+        shapes: [
+          {
+            _: "Rectangle",
+            location: { _: "Vector", x: 100 * index, y: 10 },
+            size: { _: "Vector", x: 80, y: 32 },
+          },
+        ],
+      },
+    }));
+    const path = await createProjectFixture("2.8.0", nodes);
+    const before = readFileSync(path);
+    const result = runCli("tool", "invoke", "get_all_nodes", "--project", path, "--input", "{}");
+    expect(result).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(result.stdout).objects).toMatchObject(
+      nodes.map((node, index) => ({
+        type: node._,
+        position: { x: 100 * index, y: 10 },
+        size: { width: 80, height: 32 },
+      })),
+    );
+    expect(readFileSync(path)).toEqual(before);
+  });
+
   it("reports executor readiness on the benchmark timing channel", async () => {
     const projectPath = await createProjectFixture();
     const executorReadyPath = join(dirname(projectPath), "executor-ready.txt");
@@ -1076,7 +1111,13 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
         stderr: "",
       });
       const result = await runCliAsyncWithEnvironment(
-        { HOME: settingsHome, COREPACK_HOME: process.env.COREPACK_HOME ?? join(homedir(), ".cache/node/corepack") },
+        {
+          HOME: settingsHome,
+          USERPROFILE: settingsHome,
+          APPDATA: settingsHome,
+          XDG_DATA_HOME: settingsHome,
+          COREPACK_HOME: process.env.COREPACK_HOME ?? join(homedir(), ".cache/node/corepack"),
+        },
         "tool",
         "invoke",
         "recognize_image",
@@ -1601,8 +1642,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
 
   it("attaches an equivalent Project Path to the live Open Project without reading the persisted fallback", async () => {
     const projectPath = await createProjectFixture();
-    const symlinkPath = join(dirname(projectPath), "fixture-link.prg");
-    symlinkSync(projectPath, symlinkPath);
+    const symlinkPath = createProjectPathAlias(projectPath, getOwnershipDirectory());
     const before = readFileSync(projectPath);
     const liveResult = {
       objects: [
@@ -1751,7 +1791,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
 
       try {
         await host.invocationReceived;
-        invocation.child.kill(signal);
+        invocation.cancel(signal);
         await expect(invocation.result).resolves.toEqual({
           status: 130,
           stdout: "",
@@ -1780,7 +1820,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
     );
 
     await waitForProjectLock(projectPath);
-    invocation.child.kill("SIGTERM");
+    invocation.cancel("SIGTERM");
 
     await expect(invocation.result).resolves.toEqual({
       status: 130,

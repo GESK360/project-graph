@@ -1,6 +1,4 @@
 import { Project } from "@/core/Project";
-import { RecentFileManager } from "@/core/service/dataFileService/RecentFileManager";
-import { GenerateScreenshot } from "@/core/service/dataGenerateService/generateScreenshot";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { ResizeAble } from "@/core/stage/stageObject/abstract/StageObjectInterface";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
@@ -130,6 +128,8 @@ export class ReferenceBlockNode extends ConnectableEntity implements ResizeAble 
       let screenshotBlob;
 
       const currentProjectPath = this.project.isDraft ? undefined : this.project.uri.fsPath;
+      // 截图依赖完整桌面服务，反序列化引用块时不应连带初始化这些模块。
+      const { GenerateScreenshot } = await import("@/core/service/dataGenerateService/generateScreenshot");
 
       if (this.sectionName) {
         screenshotBlob = await GenerateScreenshot.generateSection(
@@ -173,6 +173,7 @@ export class ReferenceBlockNode extends ConnectableEntity implements ResizeAble 
       this.scale = 10;
     }
     this.updateCollisionBox();
+    this.project.docCommandBus?.markStyleDirty(this);
     this.updateFatherSectionByMove();
   }
 
@@ -218,6 +219,7 @@ export class ReferenceBlockNode extends ConnectableEntity implements ResizeAble 
       this.focusSectionInProject(this.project);
       return;
     }
+    const { RecentFileManager } = await import("@/core/service/dataFileService/RecentFileManager");
     const recentFiles = await RecentFileManager.getRecentFiles();
     const file = recentFiles.find(
       (file) =>

@@ -375,20 +375,20 @@ export class Section extends ConnectableEntity implements ResizeAble {
    * 以屏蔽触碰和显示
    */
   adjustChildrenStateByCollapse(parentCollapsed = false) {
-    const shouldHide = parentCollapsed || this.isCollapsed;
-    if (shouldHide) {
-      this.children.forEach((child) => {
-        child.isHiddenBySectionCollapse = true;
+    // 反序列化时可能还未规范化父子关系，避免对环形引用无限递归。
+    const pending: Section[] = [this];
+    const visited = new Set<Section>(pending);
+    while (pending.length) {
+      const section = pending.pop()!;
+      const hidden = section.isCollapsed || (section === this ? parentCollapsed : section.isHiddenBySectionCollapse);
+      for (const child of section.children) {
         if (child instanceof Section) {
-          child.adjustChildrenStateByCollapse(true);
+          if (visited.has(child)) continue;
+          visited.add(child);
+          pending.push(child);
         }
-      });
-    } else {
-      this.children.forEach((child) => {
-        if (child instanceof Section) {
-          child.adjustChildrenStateByCollapse(false);
-        }
-      });
+        child.isHiddenBySectionCollapse = hidden;
+      }
     }
   }
 

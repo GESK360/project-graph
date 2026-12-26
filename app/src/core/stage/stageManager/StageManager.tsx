@@ -249,8 +249,10 @@ export class StageManager {
   private branchCollapseState?: {
     branches: Set<LineEdge>;
     outgoing: Map<ConnectableEntity, LineEdge[]>;
+    foldedSources: Set<ConnectableEntity>;
     hidden: Set<ConnectableEntity>;
     counts: Map<string, number>;
+    sectionCounts: Map<Section, number>;
     roots: Set<ConnectableEntity>;
   };
 
@@ -293,6 +295,7 @@ export class StageManager {
   }
 
   public rebuildAllIndexes(): void {
+    this.branchCollapseState = undefined;
     this.byUuid.clear();
     this.orderByUuid.clear();
     this.associationsByEndpoint.clear();
@@ -496,7 +499,7 @@ export class StageManager {
       this.project.stage.push(newObj);
     }
     this.branchCollapseState = undefined;
-    this.project?.docCommandBus?.notifyObjectReplaced(oldObj, newObj);
+    this.project?.docCommandBus?.notifyObjectReplaced(oldObj, newObj, idx);
 
     if (this.indexedStageRef === this.project.stage && idx !== -1) {
       const order = this.orderByUuid.get(oldObj.uuid) ?? this.nextOrderSeq++;
@@ -595,25 +598,30 @@ export class StageManager {
   }
 
   private getBranchCollapseState() {
+    this.syncIndexesIfNeeded();
     if (this.branchCollapseState) return this.branchCollapseState;
 
     const nodes = new Set(this.getConnectableEntity());
     const branches = new Set<LineEdge>();
     const outgoing = new Map<ConnectableEntity, LineEdge[]>();
     const folded: LineEdge[] = [];
-    for (const edge of this.getLineEdges()) {
+    const foldedSources = new Set<ConnectableEntity>();
+    for (const edge of this.lineEdgesCache) {
       const { source, target } = edge;
       if (source === target || edge.lineType === "dashed" || !nodes.has(source) || !nodes.has(target)) continue;
       branches.add(edge);
       const children = outgoing.get(source);
       if (children) children.push(edge);
       else outgoing.set(source, [edge]);
-      if (edge.isBranchCollapsed) folded.push(edge);
+      if (edge.isBranchCollapsed) {
+        folded.push(edge);
+        foldedSources.add(source);
+      }
     }
 
     const outgoingSources = new Set<ConnectableEntity>();
     const incomingTargets = new Set<ConnectableEntity>();
-    for (const edge of this.getEdges()) {
+    for (const edge of this.edgesCache) {
       const { source, target } = edge;
       if (source === target || !nodes.has(source) || !nodes.has(target)) continue;
       if ("lineType" in edge && (edge as { lineType?: string }).lineType === "dashed") continue;
@@ -628,8 +636,12 @@ export class StageManager {
     return (this.branchCollapseState = {
       branches,
       outgoing,
+      foldedSources: foldedSources.size
+        ? new Set([...outgoing.keys()].filter((source) => foldedSources.has(source)))
+        : foldedSources,
       hidden: findHiddenBranchNodes(outgoing, folded),
       counts: new Map(),
+      sectionCounts: new Map(),
       roots,
     });
   }
@@ -641,6 +653,7 @@ export class StageManager {
   isHiddenByBranchCollapse(object: StageObject): boolean {
     const { branches, hidden } = this.getBranchCollapseState();
     if (object instanceof Entity) {
+      if (hidden.size === 0) return false;
       if (object instanceof ConnectableEntity && hidden.has(object)) return true;
       let parent = object.parentSection;
       while (parent) {
@@ -682,13 +695,47 @@ export class StageManager {
       : { side: Direction.Up, origin: new Vector(x, rect.top) };
   }
 
-  getBranchFoldBadges(pointer?: Vector): BranchFoldBadge[] {
-    const { outgoing, counts } = this.getBranchCollapseState();
+  getBranchFoldBadges(pointer?: Vector, view?: Rectangle): BranchFoldBadge[] {
+    const { outgoing, counts, foldedSources } = this.getBranchCollapseState();
+    if (!outgoing.size || (!pointer && !foldedSources.size)) return [];
     const { renderer, sectionMethods } = this.project;
     const scale = this.project.camera?.currentScale ?? 1;
     const pointerWorld = pointer ? renderer.transformView2World(pointer) : undefined;
     const badges: BranchFoldBadge[] = [];
-    for (const [source, edges] of outgoing) {
+    const candidates: ConnectableEntity[] = [];
+    if (foldedSources.size) {
+      // 按钮在源节点外侧，预留最大计数圆的直径和连杆长度。
+      const margin = 2 * getBadgeWorldRadius(BRANCH_BADGE_RADIUS, this.entitiesCache.length) + 2;
+      for (const source of foldedSources) {
+        const box = this.entitySpatialByUuid.get(source.uuid);
+        if (
+          view &&
+          box &&
+          (box.maxX < view.left - margin ||
+            box.minX > view.right + margin ||
+            box.maxY < view.top - margin ||
+            box.minY > view.bottom + margin)
+        )
+          continue;
+        candidates.push(source);
+      }
+    }
+    const foldedCount = candidates.length;
+    if (pointerWorld) {
+      const area = new Rectangle(pointerWorld, Vector.getZero()).expandFromCenter(2 * BRANCH_BADGE_RADIUS + 6);
+      for (const entity of this.queryEntitiesInRect(area, { preserveOrder: false })) {
+        if (entity instanceof ConnectableEntity && outgoing.has(entity) && !foldedSources.has(entity)) {
+          candidates.push(entity);
+        }
+      }
+    }
+    // 同位置的按钮沿用第一条出边的顺序，避免空间索引重排后点击目标改变。
+    if (candidates.length > 1 && candidates.length !== foldedCount) {
+      const order = (node: ConnectableEntity) => this.orderByUuid.get(outgoing.get(node)![0].uuid)!;
+      candidates.sort((a, b) => order(a) - order(b));
+    }
+    for (const source of candidates) {
+      const edges = outgoing.get(source)!;
       if (
         source.isHiddenBySectionCollapse ||
         this.isHiddenByBranchCollapse(source) ||
@@ -699,11 +746,6 @@ export class StageManager {
         continue;
 
       const rect = source.collisionBox.getRectangle();
-      if (
-        !edges.some((edge) => edge.isBranchCollapsed) &&
-        (!pointerWorld || !rect.expandFromCenter(2 * BRANCH_BADGE_RADIUS + 6).isPointIn(pointerWorld))
-      )
-        continue;
       const sides = new Map<Direction, { edge: LineEdge; origin: Vector }[]>();
       for (const edge of edges) {
         const { side, origin } = this.getBranchExit(edge, rect);
@@ -757,7 +799,9 @@ export class StageManager {
   findBranchFoldBadge(viewLocation: Vector, pointer?: Vector): BranchFoldSide | undefined {
     const hitPadding = 2 * (this.project.camera?.currentScale ?? 1);
     let nearest: BranchFoldBadge | undefined;
-    for (const badge of this.getBranchFoldBadges(pointer)) {
+    const location = this.project.renderer.transformView2World(viewLocation);
+    const hitArea = new Rectangle(location, Vector.getZero()).expandFromCenter(2);
+    for (const badge of this.getBranchFoldBadges(pointer, hitArea)) {
       const distance = badge.center.distance(viewLocation);
       if (distance <= badge.radius + hitPadding && (!nearest || distance < nearest.center.distance(viewLocation)))
         nearest = badge;
@@ -765,12 +809,12 @@ export class StageManager {
     return nearest;
   }
 
-  getSectionFoldBadges(pointer?: Vector): SectionFoldBadge[] {
+  getSectionFoldBadges(pointer?: Vector, sections: readonly Section[] = this.getSections()): SectionFoldBadge[] {
     const { renderer, sectionMethods } = this.project;
     const badges: SectionFoldBadge[] = [];
     const scale = this.project.camera?.currentScale ?? 1;
     const pointerWorld = pointer ? renderer.transformView2World(pointer) : undefined;
-    for (const section of this.getSections()) {
+    for (const section of sections) {
       if (
         section.gridCell ||
         (section.headerGrid && !section.text && !section.isCollapsed) ||
@@ -802,20 +846,33 @@ export class StageManager {
   }
 
   private getSectionDescendantCount(section: Section): number {
+    const { sectionCounts } = this.getBranchCollapseState();
+    const cached = sectionCounts.get(section);
+    if (cached !== undefined) return cached;
     const visited = new Set<string>();
-    const countEntity = (entity: Entity): number => {
-      if (visited.has(entity.uuid)) return 0;
+    const pending = [...section.children];
+    while (pending.length) {
+      const entity = pending.pop()!;
+      if (visited.has(entity.uuid)) continue;
       visited.add(entity.uuid);
-      if (!(entity instanceof Section)) return 1;
-      return 1 + entity.children.reduce((count, child) => count + countEntity(child), 0);
-    };
-    return section.children.reduce((count, child) => count + countEntity(child), 0);
+      if (entity instanceof Section) {
+        for (const child of entity.children) pending.push(child);
+      }
+    }
+    sectionCounts.set(section, visited.size);
+    return visited.size;
   }
 
   findSectionFoldBadge(viewLocation: Vector, pointer?: Vector): SectionFoldBadge | undefined {
+    this.syncIndexesIfNeeded();
+    if (this.sectionsCache.length === 0) return;
     const hitPadding = 2 * (this.project.camera?.currentScale ?? 1);
     let nearest: SectionFoldBadge | undefined;
-    for (const badge of this.getSectionFoldBadges(pointer)) {
+    const location = this.project.renderer.transformView2World(viewLocation);
+    const margin = 2 * getBadgeWorldRadius(SECTION_BADGE_RADIUS, this.project.stage.length) + 6;
+    const area = new Rectangle(location, Vector.getZero()).expandFromCenter(margin);
+    const sections = this.queryEntitiesInRect(area).filter((entity): entity is Section => entity instanceof Section);
+    for (const badge of this.getSectionFoldBadges(pointer, sections)) {
       const distance = badge.center.distance(viewLocation);
       if (distance <= badge.radius + hitPadding && (!nearest || distance < nearest.center.distance(viewLocation))) {
         nearest = badge;
@@ -1020,7 +1077,7 @@ export class StageManager {
     if (idx === -1) {
       return;
     }
-    this.project?.docCommandBus?.notifyObjectDeleted(stageObject);
+    this.project?.docCommandBus?.notifyObjectDeleted(stageObject, idx);
     this.project.stage.splice(idx, 1);
     this.branchCollapseState = undefined;
     if (this.indexedStageRef === this.project.stage && this.indexedStageLength === this.project.stage.length + 1) {
@@ -1238,23 +1295,19 @@ export class StageManager {
     }
 
     const entityMap = new Map<string, Entity>();
-    const originalChildrenMap = new Map<string, Entity[]>();
     const parentCandidates = new Map<string, Section[]>();
 
     for (const entity of entities) {
       entityMap.set(entity.uuid, entity);
       entity.parentSection = null;
       entity.sectionDepth = 0;
-      if (entity instanceof Section) {
-        originalChildrenMap.set(entity.uuid, [...entity.children]);
-      }
+      entity.isHiddenBySectionCollapse = false;
     }
 
     for (const section of sections) {
       const uniqueChildren: Entity[] = [];
       const seenChildUUIDs = new Set<string>();
-      const rawChildren = originalChildrenMap.get(section.uuid) ?? [];
-      for (const child of rawChildren) {
+      for (const child of section.children) {
         const childObject = entityMap.get(child.uuid);
         if (!childObject || childObject === section || seenChildUUIDs.has(childObject.uuid)) {
           continue;
@@ -1286,9 +1339,17 @@ export class StageManager {
       this.normalizedCrossParentRelationCount += candidates.filter((section) => section !== directParent).length;
     }
 
-    let hasAnyCollapsedSection = false;
+    // 旧文件可能存在互相包含的框。只有本次向上追溯再次经过同一框才构成环。
+    const tracedFrom = new Map<Section, Section>();
     for (const section of sections) {
-      if (section.isCollapsed) hasAnyCollapsedSection = true;
+      let current: Section | null = section;
+      while (current && !tracedFrom.has(current)) {
+        tracedFrom.set(current, section);
+        current = current.parentSection;
+      }
+      if (current && tracedFrom.get(current) === section) current.parentSection = null;
+    }
+    for (const section of sections) {
       section.children = section.children.filter((child) => child.parentSection === section);
     }
 
@@ -1301,23 +1362,20 @@ export class StageManager {
       }
     }
 
-    for (const entity of this.topLevelEntities) {
-      this.assignSectionRuntimeInfo(entity, 0);
-    }
-
-    for (const entity of entities) {
-      entity.isHiddenBySectionCollapse = false;
+    const pending = [...this.rootSections];
+    for (let i = 0; i < pending.length; i++) {
+      const section = pending[i];
+      const hidden = section.isHiddenBySectionCollapse || section.isCollapsed;
+      for (const child of section.children) {
+        child.sectionDepth = section.sectionDepth + 1;
+        child.isHiddenBySectionCollapse = hidden;
+        if (child instanceof Section) pending.push(child);
+      }
     }
 
     if (!skipSectionAdjust) {
       for (const section of [...sections].sort((a, b) => b.sectionDepth - a.sectionDepth)) {
         section.adjustLocationAndSize();
-      }
-    }
-
-    if (hasAnyCollapsedSection) {
-      for (const rootSection of this.rootSections) {
-        rootSection.adjustChildrenStateByCollapse(false);
       }
     }
   }
@@ -1351,16 +1409,6 @@ export class StageManager {
       return a.uuid.localeCompare(b.uuid);
     });
     return validCandidates[0];
-  }
-
-  private assignSectionRuntimeInfo(entity: Entity, depth: number) {
-    entity.sectionDepth = depth;
-    if (!(entity instanceof Section)) {
-      return;
-    }
-    for (const child of entity.children) {
-      this.assignSectionRuntimeInfo(child, depth + 1);
-    }
   }
 
   private getEntityArea(entity: Entity): number {
@@ -1777,7 +1825,8 @@ export class StageManager {
     deleteNodes = [...deletingSet];
     const affectedContainers = new Set<Entity>();
     const previousCenters = new Map<string, Vector>();
-    if (isPersistentMindMapDragEnabled()) {
+    const reflowAfterDelete = !this.project.isOffscreen && isPersistentMindMapDragEnabled();
+    if (reflowAfterDelete) {
       for (const node of deleteNodes) {
         if (node.parentSection && !deletingSet.has(node.parentSection)) {
           affectedContainers.add(node.parentSection);
@@ -1794,7 +1843,7 @@ export class StageManager {
       }
     }
     this.project.deleteManager.deleteEntities(deleteNodes);
-    if (affectedContainers.size > 0 && isPersistentMindMapDragEnabled()) {
+    if (affectedContainers.size > 0 && reflowAfterDelete) {
       this.updateReferences();
       reflowMindMapTreesForEntities(this.project, affectedContainers, previousCenters);
     }

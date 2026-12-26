@@ -362,6 +362,7 @@ export class MediaNode extends ConnectableEntity implements ResizeAble {
     const newHeight = newWidth / this.aspectRatio;
 
     this.collisionBox = new CollisionBox([new Rectangle(rect.location, new Vector(newWidth, newHeight))]);
+    this.project.docCommandBus?.markStyleDirty(this);
     this.updateFatherSectionByMove();
   }
 

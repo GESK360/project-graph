@@ -571,24 +571,19 @@ function aggregateRowsForMetric(
     return set.size;
   }
 
-  const nums: number[] = [];
+  let count = 0;
+  let value = metric.aggregation === "min" ? Infinity : metric.aggregation === "max" ? -Infinity : 0;
   for (const row of rows) {
     const v = extractRowNumericValue(row, colId, customCol);
-    if (v !== null) nums.push(v);
+    if (v === null) continue;
+    count++;
+    if (metric.aggregation === "min") value = Math.min(value, v);
+    else if (metric.aggregation === "max") value = Math.max(value, v);
+    else if (metric.aggregation === "sum" || metric.aggregation === "avg") value += v;
+    else value = count;
   }
-  if (nums.length === 0) return 0;
-  switch (metric.aggregation) {
-    case "sum":
-      return nums.reduce((acc, n) => acc + n, 0);
-    case "avg":
-      return nums.reduce((acc, n) => acc + n, 0) / nums.length;
-    case "max":
-      return Math.max(...nums);
-    case "min":
-      return Math.min(...nums);
-    default:
-      return nums.length;
-  }
+  if (count === 0) return 0;
+  return metric.aggregation === "avg" ? value / count : value;
 }
 
 export function getAggregationLabel(agg: DashboardValueAggregation): string {
@@ -1036,7 +1031,7 @@ export function computeDashboardChartData(options: {
 
   const categoryMap = new Map<
     string,
-    { bucket: DashboardCategoryBucket; firstRowIndex: number; rows: StageTableRow[] }
+    { bucket: DashboardCategoryBucket; firstRowIndex: number; rows: StageTableRow[]; primaryValue?: number }
   >();
   const secondaryMap = new Map<string, { bucket: DashboardCategoryBucket; firstRowIndex: number }>();
   const cellRowsMap = new Map<string, StageTableRow[]>();
@@ -1095,6 +1090,11 @@ export function computeDashboardChartData(options: {
   const categoryEntries = [...categoryMap.values()];
   const dir = config.sortDirection === "desc" ? -1 : 1;
   const primaryMetric = metrics[0];
+  if (config.sortBy === "value") {
+    for (const entry of categoryEntries) {
+      entry.primaryValue = aggregateRowsForMetric(entry.rows, primaryMetric, customColumnMap);
+    }
+  }
   const isSelectCat =
     catCol?.type === "select" || catCol?.type === "multi_select" || catColId === VIRTUAL_NODE_KIND_COLUMN_ID;
   const isDateCat = isDateLikeColumn(catColId, catCol);
@@ -1104,8 +1104,8 @@ export function computeDashboardChartData(options: {
       return (a.firstRowIndex - b.firstRowIndex) * dir;
     }
     if (config.sortBy === "value") {
-      const va = aggregateRowsForMetric(a.rows, primaryMetric, customColumnMap);
-      const vb = aggregateRowsForMetric(b.rows, primaryMetric, customColumnMap);
+      const va = a.primaryValue!;
+      const vb = b.primaryValue!;
       if (va !== vb) return (va - vb) * dir;
       return naturalCollator.compare(a.bucket.label, b.bucket.label);
     }
@@ -1160,7 +1160,11 @@ export function computeDashboardChartData(options: {
       const values: number[] = [];
       const rowUuidsByCategory: string[][] = [];
       for (const entry of categoryEntries) {
-        values.push(aggregateRowsForMetric(entry.rows, metric, customColumnMap));
+        values.push(
+          mIdx === 0 && entry.primaryValue !== undefined
+            ? entry.primaryValue
+            : aggregateRowsForMetric(entry.rows, metric, customColumnMap),
+        );
         rowUuidsByCategory.push(entry.rows.map((r) => r.uuid));
       }
       const seriesType: "bar" | "line" =

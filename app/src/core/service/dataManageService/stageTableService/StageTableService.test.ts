@@ -163,6 +163,64 @@ function createTestHarness() {
   };
 }
 
+describe("table root relations", () => {
+  it("reuses computed rows across chart reads and refreshes them on a formula or stage change", () => {
+    const project = createTestHarness();
+    const table = project.stageTable;
+    project.stage.push(new TextNode(project as never, { uuid: "first", text: "first" }));
+    project.table.columns = [{ id: "calc", name: "score", type: "formula", formula: "2 + 3" }];
+    expect(table.getRows()[0].formulaValues.calc.numericValue).toBe(5);
+    const lookup = vi.spyOn(table.formulaDag, "getRowFormulaValues");
+    expect(table.getRows()[0].formulaValues.calc.numericValue).toBe(5);
+    expect(lookup).not.toHaveBeenCalled();
+    project.table.columns[0].formula = "2 + 4";
+    expect(table.getRows()[0].formulaValues.calc.numericValue).toBe(6);
+    project.stage = [new TextNode(project as never, { uuid: "second", text: "second" })];
+    expect(table.getRows()[0].uuid).toBe("second");
+    expect(table.getRows()[0].formulaValues.calc.numericValue).toBe(6);
+  });
+
+  it("preserves nearest-root order across merges, cycles, parallel edges and dashed references", () => {
+    const project = createTestHarness();
+    const nodes = ["leaf", "join", "mid", "far", "near", "peer", "loop", "ref", "alone"].map(
+      (uuid) => new TextNode(project as never, { uuid, text: uuid }),
+    );
+    project.stage.push(...nodes);
+    const connect = (from: number, to: number, lineType = "solid") =>
+      project.stage.push(new LineEdge(project as never, { associationList: [nodes[from], nodes[to]], lineType }));
+    connect(1, 0);
+    connect(2, 1);
+    connect(3, 2);
+    connect(4, 1, "dashed");
+    connect(5, 1);
+    connect(4, 1);
+    connect(5, 1);
+    connect(1, 6);
+    connect(6, 1);
+    connect(7, 0, "dashed");
+    const rows = project.stageTable.getRows();
+    expect(rows[0].roots?.map((root) => root.uuid)).toEqual(["peer", "near", "far"]);
+    expect(rows[1].parents.map((parent) => parent.uuid)).toEqual(["mid", "near", "peer", "loop"]);
+    expect(rows[6].roots).toEqual(rows[0].roots);
+    expect(rows.filter((row) => row.isRoot).map((row) => row.uuid)).toEqual(["far", "near", "peer"]);
+    expect(rows[7].roots).toEqual([]);
+    expect(rows[8].roots).toEqual([]);
+  });
+
+  it("resolves a 5000-row chain in reverse stage order and clears roots after a cycle is added", () => {
+    const project = createTestHarness();
+    const nodes = Array.from({ length: 5000 }, (_, i) => new TextNode(project as never, { text: String(i) }));
+    project.stage.push(...nodes);
+    for (let i = 1; i < nodes.length; i++) {
+      project.stage.push(new LineEdge(project as never, { associationList: [nodes[i], nodes[i - 1]] }));
+    }
+    const rows = project.stageTable.getRows();
+    expect(rows.every((row) => row.roots?.length === 1 && row.roots[0].uuid === nodes.at(-1)!.uuid)).toBe(true);
+    project.stage.push(new LineEdge(project as never, { associationList: [nodes[0], nodes.at(-1)!] }));
+    expect(project.stageTable.getRows().every((row) => !row.isRoot && row.roots?.length === 0)).toBe(true);
+  });
+});
+
 describe("StageTableService & .prg v2.8.0", () => {
   beforeEach(() => {
     vi.restoreAllMocks();

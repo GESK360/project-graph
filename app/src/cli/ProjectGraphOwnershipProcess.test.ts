@@ -2,16 +2,15 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { holdProjectOwnership, isProjectOwned, releaseProjectOwnership } from "./ProjectGraphOwnershipProcess";
+import {
+  holdProjectOwnership,
+  isProjectOwned,
+  releaseProjectOwnership,
+  resolveTestOwnershipHelper,
+} from "./ProjectGraphOwnershipProcess";
 
-const helperPath = fileURLToPath(
-  new URL(
-    `../../src-tauri/target/debug/project-graph-ownership-helper${process.platform === "win32" ? ".exe" : ""}`,
-    import.meta.url,
-  ),
-);
+const helperPath = resolveTestOwnershipHelper();
 const directories: string[] = [];
 
 function fixture() {

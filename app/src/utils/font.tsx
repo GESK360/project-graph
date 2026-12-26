@@ -2,8 +2,7 @@ import { Settings } from "@/core/service/Settings";
 import { DEFAULT_FONT_FAMILY, MAC_DEFAULT_FONT_FAMILY } from "@/core/service/ProjectToolSettingsSchema";
 import { MaxSizeCache, Vector } from "@graphif/data-structures";
 
-const _canvas = document.createElement("canvas");
-const _context = _canvas.getContext("2d");
+const _context = globalThis.document?.createElement("canvas").getContext("2d");
 
 const _cache = new MaxSizeCache<string, number>(10000);
 const _fontDescriptorCache = new MaxSizeCache<string, string>(100);
@@ -20,13 +19,13 @@ export function setCanvasFont(context: CanvasRenderingContext2D, font: string): 
   canvasFonts.set(context, { requested: font, actual: context.font });
 }
 const isCanvasFontLoaded = () =>
-  document.fonts
+  globalThis.document?.fonts
     ? Array.from(document.fonts).some(
         (face) => face.family.replaceAll('"', "") === "Project Graph Canvas" && face.status === "loaded",
       )
     : false;
 let bundledCanvasFontReady = isCanvasFontLoaded();
-document.fonts?.addEventListener("loadingdone", () => {
+globalThis.document?.fonts?.addEventListener("loadingdone", () => {
   bundledCanvasFontReady = isCanvasFontLoaded();
 });
 
@@ -91,6 +90,8 @@ export function getTextSize(text: string, size: number, fontFamily?: string, fon
   }
 
   if (!_context) {
+    // 无 DOM 的 CLI 与命令行画布使用相同的半字宽估算。
+    if (typeof document === "undefined") return new Vector((text.length * size) / 2, size);
     throw new Error("Failed to get canvas context");
   }
 

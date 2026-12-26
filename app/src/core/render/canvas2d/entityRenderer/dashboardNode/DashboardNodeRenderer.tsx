@@ -56,7 +56,7 @@ function isDarkColor(color: Color): boolean {
 
 @service("dashboardNodeRenderer")
 export class DashboardNodeRenderer {
-  private readonly cache = new Map<string, CachedDashboardComputation>();
+  private readonly cache = new WeakMap<DashboardNode, CachedDashboardComputation>();
 
   constructor(private readonly project: Project) {}
 
@@ -65,7 +65,7 @@ export class DashboardNodeRenderer {
     const tableRev = tableSvc?.getDataRevision?.() ?? 0;
     const stageRev = this.project.stageRevision ?? 0;
     const cacheKey = `${stageRev}:${tableRev}:${node.configVersion}`;
-    const cached = this.cache.get(node.uuid);
+    const cached = this.cache.get(node);
     if (cached && cached.key === cacheKey) {
       return cached.result;
     }
@@ -93,7 +93,7 @@ export class DashboardNodeRenderer {
       views,
       getColumnLabel,
     });
-    this.cache.set(node.uuid, { key: cacheKey, result });
+    this.cache.set(node, { key: cacheKey, result });
     return result;
   }
 

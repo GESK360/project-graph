@@ -20,6 +20,7 @@ import { ControllerEntityClickSelectAndMoveClass } from "./ControllerEntityClick
 import { ControllerLayerMovingClass } from "./ControllerEntityLayerMoving";
 import { ControllerNodeConnectionClass } from "./ControllerNodeConnection";
 import {
+  getMindMapAllowedSides,
   MindMapDrag,
   mindMapPorts,
   moveMindMapSibling,
@@ -132,6 +133,8 @@ function setup() {
       getConnectableEntity: () => nodes,
       getEdges: () => edges,
       getLineEdges: () => edges,
+      getIncidentAssociations: (id: string) =>
+        edges.filter((edge) => edge.source.uuid === id || edge.target.uuid === id),
       getAssociations: () => edges,
       changeEdgesConnectLocation,
       getConnectableEntityByUUID: (id: string) => nodes.find((node) => node.uuid === id),
@@ -160,6 +163,47 @@ function setup() {
   });
   return { project, parent, root, node, section, edges, recordStep, pressingKeySet, changeEdgesConnectLocation };
 }
+
+describe("mind-map drag direction lookup", () => {
+  it("shares a single-parent path without leaking merged directions to either parent", () => {
+    const { project, parent, node } = setup();
+    const left = node(-300, 0);
+    const right = node(300, 0);
+    const merge = node(0, 300);
+    const child = node(0, 500);
+    const incoming = new Map([
+      [left, [new LineEdge(project, { associationList: [parent, left] })]],
+      [right, [new LineEdge(project, { associationList: [parent, right] })]],
+      [
+        merge,
+        [
+          new LineEdge(project, { associationList: [left, merge] }),
+          new LineEdge(project, { associationList: [right, merge] }),
+        ],
+      ],
+      [child, [new LineEdge(project, { associationList: [merge, child] })]],
+    ]);
+    const cache = new Map();
+    const result = getMindMapAllowedSides(child, incoming, cache);
+    expect(result).toEqual(new Set(["left", "right"]));
+    expect(getMindMapAllowedSides(merge, incoming, cache)).toBe(result);
+    expect(getMindMapAllowedSides(left, incoming, cache)).toEqual(new Set(["left"]));
+    expect(getMindMapAllowedSides(right, incoming, cache)).toEqual(new Set(["right"]));
+  });
+
+  it("refreshes the launch side when a connection changes between pointer updates", () => {
+    const { project, parent, node, root, edges } = setup();
+    const child = node(400, 300);
+    const edge = new LineEdge(project, { associationList: [parent, child] });
+    edges.push(edge);
+    const drag = new MindMapDrag(project, root, root.collisionBox.getRectangle().center);
+    const pointer = new Vector(445, 315);
+    expect(drag.update(pointer).contact).toEqual({ node: child, side: "right" });
+    edge.sourceRectangleRate = mindMapPorts.top.source.clone();
+    edge.targetRectangleRate = mindMapPorts.top.target.clone();
+    expect(drag.update(pointer).contact?.node).not.toBe(child);
+  });
+});
 
 describe("mind-map sibling shortcuts", () => {
   it("swaps the third and second branches and can swap them back", () => {
@@ -2370,6 +2414,20 @@ describe("persistent drag mode collapse and expand reflow", () => {
 
     return { project, stageManager, node, section, connectRight };
   }
+
+  it("indexes both ends of inherited edges immediately after packing a section", async () => {
+    const { project, node, connectRight } = setupCollapseReflow();
+    const parent = node(0, 0);
+    const middle = node(200, 0);
+    const child = node(400, 0);
+    const incoming = connectRight(parent, middle);
+    const outgoing = connectRight(middle, child);
+    const group = await new SectionPackManager(project).packEntityToSection([middle], true);
+    expect(group).toBeDefined();
+    expect(project.graphMethods.getIncomingEdges(group!).map((edge) => edge.uuid)).toEqual([incoming.uuid]);
+    expect(project.graphMethods.getOutgoingEdges(group!).map((edge) => edge.uuid)).toEqual([outgoing.uuid]);
+    expect(project.stageManager.getIncidentAssociations(middle.uuid)).toHaveLength(0);
+  });
 
   it("compacts and restores sibling spacing when collapsing and expanding an external branch with a tall child", () => {
     const { project, stageManager, node, connectRight } = setupCollapseReflow();

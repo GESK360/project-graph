@@ -158,6 +158,8 @@ function setupEditingTree() {
       get: (uuid: string) => entities.find((e) => e.uuid === uuid),
       getEdges: () => edges,
       getLineEdges: () => edges,
+      getIncidentAssociations: (id: string) =>
+        edges.filter((edge) => edge.source.uuid === id || edge.target.uuid === id),
       getAssociations: () => edges,
       getMultiTargetNonLineEdges: () => [],
       isHiddenByBranchCollapse: () => false,

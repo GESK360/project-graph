@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Color, Vector } from "@graphif/data-structures";
 import { Line, Rectangle } from "@graphif/shapes";
 import { Settings } from "@/core/service/Settings";
@@ -63,8 +63,10 @@ import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
+import { DashboardNode } from "@/core/stage/stageObject/entity/DashboardNode";
 import { createDefaultTableData } from "@/types/table";
 import { DocCommandBus } from "./DocCommandBus";
+import { DocClient, type DocChangeSet } from "./DocClient";
 import { insertHeaderGrid, extendHeaderGrid } from "@/core/stage/stageManager/concreteMethods/HeaderGrid";
 import {
   HeaderTableNode,
@@ -126,6 +128,104 @@ function createM2Harness() {
   register("historyManager", new HistoryManager(project));
   return project;
 }
+
+describe("SQLite command queue", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function setupWrites() {
+    const project = createM2Harness();
+    Object.assign(project, { isSqliteV3: true, v3DocId: "test-document" });
+    vi.spyOn(DocClient, "isAvailable").mockReturnValue(true);
+    const changes: DocChangeSet = {
+      docId: project.v3DocId,
+      canonicalPath: "",
+      revision: 1,
+      originWindow: "test",
+      source: "command",
+      dirtyEntities: [],
+      deletedEntityUuids: [],
+      dirtyEdges: [],
+      deletedEdgeUuids: [],
+      dirtyAssociations: [],
+      deletedAssociationUuids: [],
+      dirtyCells: [],
+      deletedCells: [],
+      schemaChanged: false,
+      metadataChanged: false,
+      canUndo: false,
+      canRedo: false,
+      undoCursor: 0,
+    };
+    const apply = vi.spyOn(DocClient, "applyCommands").mockResolvedValue(changes);
+    const bus: DocCommandBus = project.docCommandBus;
+    const writeCache = () =>
+      bus.dispatchCommands([{ type: "update_formula_cache_batch", entries: [] }], {
+        label: "formula_cache_sync",
+        recordHistory: false,
+        emitStageCommit: false,
+      });
+    return { project, bus, changes, apply, writeCache };
+  }
+
+  it("persists dashboard dimensions on resize without recalculating chart data on each mouse move", async () => {
+    const { project, bus, apply } = setupWrites();
+    const node = new DashboardNode(project, { title: "Sales" });
+    project.stageManager.add(node);
+    bus.commitDirtyStep();
+    await bus.flush();
+    const revision = project.stageRevision;
+    node.resizeHandle(new Vector(20, 10));
+    node.resizeHandle(new Vector(40, 30));
+    expect(project.stageRevision).toBe(revision);
+    bus.commitDirtyStep();
+    await bus.flush();
+    expect(apply.mock.calls[1][0].commands).toMatchObject([
+      { type: "upsert_entities", touchUpdatedAt: false, entities: [{ uuid: node.uuid, w: 520, h: 360 }] },
+    ]);
+  });
+
+  it("commits a batch move without reading rich text or scanning the stage for each node", async () => {
+    const { project, bus, apply } = setupWrites();
+    const nodes = Array.from({ length: 1500 }, () => new TextNode(project, { text: "move" }));
+    project.stage.push(...nodes);
+    project.stageManager.rebuildAllIndexes();
+    const lookup = vi.spyOn(project.stage, "indexOf");
+    const details = vi.spyOn(nodes[0], "details", "get");
+    for (const node of nodes) bus.markGeometryDirty(node);
+    bus.commitDirtyStep();
+    await bus.flush();
+    const command = apply.mock.calls[0][0].commands[0];
+    expect(command.type === "move_entities" && command.moves.length).toBe(nodes.length);
+    expect(lookup.mock.calls.length).toBe(0);
+    expect(details).not.toHaveBeenCalled();
+  });
+
+  it("preserves pending canvas edits and the stage revision during a cache-only write", async () => {
+    const { project, bus, apply, writeCache } = setupWrites();
+    project.stageManager.add(new TextNode(project, { text: "pending" }));
+    bus.scheduleDebouncedCommit({ label: "edit" });
+    const revision = project.stageRevision;
+    writeCache();
+    const pending = bus.hasPendingDirty();
+    const afterCache = project.stageRevision;
+    await bus.flush();
+    expect(pending).toBe(true);
+    expect(afterCache).toBe(revision);
+    expect(apply.mock.calls.map(([request]) => request.label)).toEqual(["formula_cache_sync", "edit"]);
+    expect(bus.hasPendingDirty()).toBe(false);
+  });
+
+  it("flush waits for formula entries queued while the preceding edit is being applied", async () => {
+    const { project, bus, changes, apply, writeCache } = setupWrites();
+    apply.mockResolvedValueOnce({ ...changes, schemaChanged: true }).mockResolvedValueOnce({ ...changes, revision: 2 });
+    vi.spyOn(project.stageTable, "onDocChangeSetApplied").mockImplementationOnce(writeCache);
+    project.stageManager.add(new TextNode(project, { text: "changed" }));
+    bus.commitDirtyStep();
+    await bus.flush();
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(project.v3Revision).toBe(2);
+  });
+});
 
 describe("DocCommandBus & M2 row-level undo/redo performance and semantic updatedAt rules", () => {
   it("keeps identity, selection, edges and children through type changes and undo", async () => {

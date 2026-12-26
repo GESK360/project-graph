@@ -1,10 +1,15 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { Project, ProjectState } from "@/core/Project";
 import { FileSystemProviderFile } from "./ClosedProjectFileSystemProvider";
 import { ClosedProjectEffects } from "./ClosedProjectEffects";
 import { finalizeRuntimeCleanup, runtimeCleanupFailure, RuntimeCleanupError } from "@/core/RuntimeCleanup";
 import { compareProjectVersions, LATEST_PROJECT_VERSION, parseProjectFile } from "@/core/ProjectFile";
-import { createClosedSqliteV3Project, isSqliteV3Buffer, saveClosedV3SqliteProject } from "./ClosedProjectSqliteV3";
+import {
+  createClosedSqliteV3Project,
+  getClosedArchiveAction,
+  readClosedProjectSource,
+  saveClosedV3SqliteProject,
+} from "./ClosedProjectSqliteV3";
 import {
   AIObjectReferenceRegistry,
   type AIObjectReferenceSnapshot,
@@ -205,6 +210,7 @@ function createClosedProject(
   dispose(): Promise<void>;
 } {
   const project = new Project(URI.file(canonicalPath));
+  project.isOffscreen = true;
   project.registerFileSystemProvider("file", FileSystemProviderFile);
   project.attachments = attachments;
   project.tags = parsed.tags;
@@ -279,20 +285,18 @@ async function executeClosedProjectTool(
     }
     return { ok: false, error: { code: "TOOL_EXECUTION_FAILED", message: "Built-in tool execution failed." } };
   }
-  let rawBytes: Uint8Array;
+  let source: Awaited<ReturnType<typeof readClosedProjectSource>>;
   try {
-    rawBytes = new Uint8Array(await readFile(options.canonicalPath));
+    source = await readClosedProjectSource(options.canonicalPath);
   } catch {
     return { ok: false, error: { code: "PROJECT_LOAD_FAILED", message: "Project file could not be loaded." } };
   }
 
   let loadedProject: { project: Project; dispose(): Promise<void> };
-  const isV3Sqlite = isSqliteV3Buffer(rawBytes);
-
-  if (isV3Sqlite) {
+  if (source.format === "sqlite") {
     try {
       const v3 = await createClosedSqliteV3Project(options.canonicalPath, attachments);
-      const v3Cmp = compareProjectVersions(v3.formatVersion, "3.0.0");
+      const v3Cmp = compareProjectVersions(v3.formatVersion, LATEST_PROJECT_VERSION);
       if (v3Cmp > 0) {
         await v3.dispose();
         return {
@@ -310,13 +314,13 @@ async function executeClosedProjectTool(
   } else {
     let parsed;
     try {
-      parsed = await parseProjectFile(rawBytes, new Decoder(), attachments);
+      parsed = await parseProjectFile(source.bytes, new Decoder(), attachments);
     } catch {
       return { ok: false, error: { code: "PROJECT_LOAD_FAILED", message: "Project file could not be loaded." } };
     }
 
-    const versionComparison = compareProjectVersions(parsed.metadata.version, LATEST_PROJECT_VERSION);
-    if (versionComparison > 0) {
+    const action = getClosedArchiveAction(parsed.metadata.version, options.allowUpgrade);
+    if (action === "unsupported") {
       return {
         ok: false,
         error: {
@@ -325,13 +329,13 @@ async function executeClosedProjectTool(
         },
       };
     }
-    if (versionComparison < 0 && !options.allowUpgrade) {
+    if (action === "upgrade_required") {
       return {
         ok: false,
         error: { code: "PROJECT_UPGRADE_REQUIRED", message: "Project must be upgraded before it can be invoked." },
       };
     }
-    if (versionComparison < 0) {
+    if (action === "upgrade") {
       try {
         const fileInfo = await stat(options.canonicalPath).catch(() => undefined);
         const { ProjectUpgrader } = await import("@/core/stage/ProjectUpgrader");
@@ -404,7 +408,7 @@ async function executeClosedProjectTool(
   let projectSaved = false;
   if (project.projectState === ProjectState.Unsaved) {
     try {
-      if (isV3Sqlite) {
+      if (source.format === "sqlite") {
         await saveClosedV3SqliteProject(options.canonicalPath, project);
       } else {
         await project.save({ includeThumbnail: false });

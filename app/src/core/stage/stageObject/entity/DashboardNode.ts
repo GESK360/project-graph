@@ -129,8 +129,7 @@ export class DashboardNode extends ConnectableEntity implements ResizeAble {
     const nextH = Math.max(DASHBOARD_NODE_MIN_SIZE.height, rect.size.y + delta.y);
     rect.size = new Vector(nextW, nextH);
     this.collisionBox.shapes[0] = rect;
-    this.project.stageRevision++;
-    this.project.docCommandBus?.markGeometryDirty(this);
+    this.project.docCommandBus?.markStyleDirty(this);
     this.updateFatherSectionByMove();
   }
 

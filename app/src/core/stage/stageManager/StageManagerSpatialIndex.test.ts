@@ -64,6 +64,99 @@ function createSpatialProject() {
   return project;
 }
 
+function createGraph(size: number) {
+  const project = createSpatialProject();
+  const nodes = Array.from({ length: size }, (_, i) => new TextNode(project, { uuid: `n${i}`, text: `N${i}` }));
+  project.stage.push(...nodes);
+  const connect = (source: number, target: number, lineType = "solid") => {
+    const edge = new LineEdge(project, { associationList: [nodes[source], nodes[target]], lineType });
+    project.stage.push(edge);
+    return edge;
+  };
+  return { nodes, connect, graph: project.graphMethods as GraphMethods, stage: project.stageManager as StageManager };
+}
+
+describe("indexed graph traversal", () => {
+  it("keeps DFS order, omits the root on request and follows updated endpoints", () => {
+    const { nodes, connect, graph, stage } = createGraph(5);
+    connect(0, 1);
+    connect(0, 2);
+    const moved = connect(1, 3);
+    connect(3, 0, "dashed");
+    connect(3, 4, "dashed");
+    stage.updateReferences();
+    expect(graph.getSuccessorSet(nodes[0], false)).toEqual([nodes[1], nodes[3], nodes[4], nodes[2]]);
+    expect(graph.isTree(nodes[0])).toBe(false);
+    expect(graph.isTree(nodes[0], true)).toBe(true);
+    moved.source = nodes[2];
+    stage.updateReferences();
+    expect(graph.getSuccessorSet(nodes[0], true, true)).toEqual(nodes.slice(0, 4));
+    expect(graph.nodeParentArray(nodes[3])).toEqual([nodes[2]]);
+    stage.delete(moved);
+    expect(graph.getIncomingEdges(nodes[3])).toEqual([]);
+  });
+
+  it("distinguishes parallel edges from distinct parents and reports each nested diamond", () => {
+    const { nodes, connect, graph } = createGraph(5);
+    connect(0, 1);
+    connect(0, 1);
+    connect(0, 2);
+    connect(1, 3);
+    connect(2, 3);
+    connect(3, 4);
+    connect(2, 4);
+    const { issues } = graph.validateTreeStructure(nodes[0]);
+    expect(issues.filter((issue) => issue.type === "overlappingEdges")).toHaveLength(1);
+    expect(
+      issues
+        .filter((issue) => issue.type === "diamond")
+        .map((issue) => issue.nodes![0].uuid)
+        .sort(),
+    ).toEqual(["n3", "n4"]);
+    expect(graph.isDAGByNodes(nodes)).toBe(true);
+    expect(graph.isTreeByNodes(nodes)).toBe(false);
+  });
+
+  it("counts self-loops inside a selection but ignores edges outside it", () => {
+    const { nodes, connect, graph } = createGraph(3);
+    connect(0, 1);
+    connect(1, 2);
+    connect(2, 2, "dashed");
+    expect(graph.isDAGByNodes(nodes)).toBe(false);
+    expect(graph.getTreeRootByNodes(nodes)).toBeNull();
+    expect(graph.isTreeByNodes(nodes.slice(0, 2))).toBe(true);
+    expect(graph.validateTreeStructure(nodes[0], true).isValid).toBe(true);
+    expect(graph.validateTreeStructure(nodes[0]).issues.map((issue) => issue.type)).toContain("selfLoop");
+  });
+
+  it("validates a balanced 4095-node tree and preserves branch traversal order", () => {
+    const { nodes, connect, graph, stage } = createGraph(4095);
+    for (let i = 1; i < nodes.length; i++) connect(Math.floor((i - 1) / 2), i);
+    stage.rebuildAllIndexes();
+    expect(graph.validateTreeStructure(nodes[0], true)).toEqual({ isValid: true, issues: [] });
+    const branch = graph.getSuccessorSet(nodes[1], true, true);
+    expect(branch).toHaveLength(2047);
+    expect(branch[1]).toBe(nodes[3]);
+    expect(branch.at(-1)).toBe(nodes[3070]);
+    expect(graph.getRoots(branch.at(-1)!, true)).toEqual([nodes[0]]);
+  });
+
+  it("walks a deep chain without recursion or whole-stage edge snapshots", () => {
+    const { nodes, connect, graph, stage } = createGraph(10000);
+    for (let i = 1; i < nodes.length; i++) connect(i - 1, i);
+    stage.rebuildAllIndexes();
+    const lines = vi.spyOn(stage, "getLineEdges");
+    const edges = vi.spyOn(stage, "getEdges");
+    expect(graph.getSuccessorSet(nodes[0])).toHaveLength(nodes.length);
+    expect(graph.isTree(nodes[0])).toBe(true);
+    expect(graph.validateTreeStructure(nodes[0]).isValid).toBe(true);
+    expect(graph.getTreeRootByNodes(nodes)).toBe(nodes[0]);
+    expect(graph.isDAGByNodes(nodes)).toBe(true);
+    expect(lines).not.toHaveBeenCalled();
+    expect(edges).not.toHaveBeenCalled();
+  });
+});
+
 describe("StageManager O(1) Map & RBush 2D spatial index", () => {
   it("culls 5,000 entities via RBush viewport query and updates spatial bounds incrementally on move & replace", () => {
     const project = createSpatialProject();

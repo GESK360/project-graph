@@ -27,29 +27,13 @@ import { ExtensionEntityRenderer } from "./ExtensionEntityRenderer";
  */
 @service("entityRenderer")
 export class EntityRenderer {
-  private visibleSectionsSorted: Section[] = [];
-  private lastSectionsFrame = -1;
   public extensionEntityRenderer: ExtensionEntityRenderer;
 
   constructor(private readonly project: Project) {
     this.extensionEntityRenderer = new ExtensionEntityRenderer(this.project);
   }
 
-  private getVisibleSectionsSorted(viewRectangle: Rectangle): Section[] {
-    const frame = this.project.renderer.frameIndex;
-    if (this.lastSectionsFrame === frame) {
-      return this.visibleSectionsSorted;
-    }
-    const visibleEntities = this.project.stageManager.queryEntitiesInRect(viewRectangle, { preserveOrder: false });
-    const sections = visibleEntities.filter((entity): entity is Section => entity instanceof Section);
-    sections.sort((a, b) => a.collisionBox.getRectangle().top - b.collisionBox.getRectangle().top);
-    this.visibleSectionsSorted = sections;
-    this.lastSectionsFrame = frame;
-    return sections;
-  }
-
-  renderAllSectionsBackground(viewRectangle: Rectangle) {
-    const sections = this.getVisibleSectionsSorted(viewRectangle);
+  renderAllSectionsBackground(viewRectangle: Rectangle, sections: readonly Section[]) {
     // 1 仅遍历 RBush 裁剪后的可视 Section 实体，画底部颜色
     for (const section of sections) {
       if (this.project.renderer.isOverView(viewRectangle, section)) {
@@ -68,14 +52,13 @@ export class EntityRenderer {
   /**
    * 统一渲染全部可视框的大标题
    */
-  renderAllSectionsBigTitle(viewRectangle: Rectangle) {
+  renderAllSectionsBigTitle(viewRectangle: Rectangle, sections: readonly Section[]) {
     if (
       Settings.sectionBitTitleRenderType === "none" ||
       this.project.camera.currentScale > Settings.sectionBigTitleCameraScaleThreshold
     ) {
       return;
     }
-    const sections = this.getVisibleSectionsSorted(viewRectangle);
     for (let z = sections.length - 1; z >= 0; z--) {
       const section = sections[z];
       if (this.project.renderer.isOverView(viewRectangle, section)) {
@@ -118,9 +101,7 @@ export class EntityRenderer {
   /**
    * 基于 RBush 空间索引精准裁剪并渲染可视区域内的实体
    */
-  renderAllEntities(viewRectangle: Rectangle) {
-    const visibleEntities = this.project.stageManager.queryEntitiesInRect(viewRectangle);
-    const visibleSections: Section[] = [];
+  renderAllEntities(viewRectangle: Rectangle, visibleEntities: readonly Entity[], visibleSections: readonly Section[]) {
     const visiblePenStrokes: PenStroke[] = [];
 
     // 1. 先渲染可视背景图片
@@ -137,12 +118,7 @@ export class EntityRenderer {
       }
     }
 
-    // 2. 再渲染所有可视非背景、非 Section、非涂鸦实体，同时顺手收集 Section 与涂鸦
     for (const entity of visibleEntities) {
-      if (entity instanceof Section) {
-        visibleSections.push(entity);
-        continue;
-      }
       if (entity instanceof PenStroke) {
         visiblePenStrokes.push(entity);
         continue;

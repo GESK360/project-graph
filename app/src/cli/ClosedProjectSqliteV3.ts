@@ -1,4 +1,6 @@
+import { open } from "node:fs/promises";
 import { Project, ProjectState } from "@/core/Project";
+import { compareProjectVersions, LATEST_PROJECT_VERSION, LATEST_V2_PROJECT_VERSION } from "@/core/ProjectFile";
 import type {
   V3AssociationRecord,
   V3AttachmentMeta,
@@ -46,6 +48,35 @@ export function isSqliteV3Buffer(bytes: Uint8Array): boolean {
     if (bytes[i] !== SQLITE_MAGIC_BYTES[i]) return false;
   }
   return true;
+}
+
+export async function readClosedProjectSource(
+  path: string,
+): Promise<{ format: "sqlite" } | { format: "archive"; bytes: Uint8Array }> {
+  const file = await open(path, "r");
+  try {
+    const header = new Uint8Array(SQLITE_MAGIC_BYTES.length);
+    let offset = 0;
+    while (offset < header.length) {
+      // 显式指定位置，让 ZIP 分支仍能从文件开头读取。
+      const { bytesRead } = await file.read(header, offset, header.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (isSqliteV3Buffer(header.subarray(0, offset))) return { format: "sqlite" };
+    return { format: "archive", bytes: await file.readFile() };
+  } finally {
+    await file.close();
+  }
+}
+
+export function getClosedArchiveAction(version: string, allowUpgrade: boolean) {
+  const comparison = compareProjectVersions(version, LATEST_PROJECT_VERSION);
+  if (comparison > 0) return "unsupported";
+  if (comparison === 0) return "open";
+  if (allowUpgrade) return "upgrade";
+  // 2.8 是仍可原格式读写的 ZIP 版本，不能仅因 SQLite 版本更新就强制升级。
+  return compareProjectVersions(version, LATEST_V2_PROJECT_VERSION) === 0 ? "open" : "upgrade_required";
 }
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -250,6 +281,7 @@ export async function createClosedSqliteV3Project(
 }> {
   const opened = await readClosedV3SqliteDocument(canonicalPath);
   const project = new Project(URI.file(canonicalPath));
+  project.isOffscreen = true;
   project.registerFileSystemProvider("file", FileSystemProviderFile);
   project.attachments = attachments;
   project.storageFormat = "v3_sqlite";
