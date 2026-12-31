@@ -47,8 +47,8 @@ export class CopyEngineText {
       const { valid, text, url } = PathString.isMarkdownUrl(item);
       if (valid) {
         entity = new TextNode(this.project, {
-          text: TextNode.isWebLink(url) ? text || url : `${text} (${url})`,
-          hyperlink: TextNode.isWebLink(url) ? url : "",
+          text: PathString.isNodeLink(url) ? text || url : `${text} (${url})`,
+          hyperlink: PathString.isNodeLink(url) ? url : "",
           collisionBox,
         });
       } else if (PathString.isAbsolutePath(item)) {

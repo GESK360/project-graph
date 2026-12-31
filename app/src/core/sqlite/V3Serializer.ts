@@ -1,4 +1,5 @@
 import type { Project } from "@/core/Project";
+import { PathString } from "@/utils/pathString";
 import { LATEST_PROJECT_VERSION } from "@/core/ProjectFile";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
@@ -1304,7 +1305,7 @@ export interface HydratedV3Data {
 function legacyLinkLabel(props: Record<string, unknown>, fallback: string) {
   const title = typeof props.title === "string" ? props.title : fallback;
   const url = typeof props.url === "string" ? props.url : "";
-  return title && url && !TextNode.isWebLink(url) ? `${title}\n${url}` : title || url;
+  return title && url && !PathString.isNodeLink(url) ? `${title}\n${url}` : title || url;
 }
 
 function withEntityRibbonMetadata(entity: Entity, props: Record<string, unknown>): Record<string, unknown> {
@@ -1337,7 +1338,7 @@ export function restoreEntityRibbonMetadata(entity: Entity, props: Record<string
     entity.strikethrough = props.strikethrough === true;
     entity.gridPlaceholder = props.gridPlaceholder === true;
     const link = props.hyperlink ?? props.url;
-    entity.hyperlink = typeof link === "string" && TextNode.isWebLink(link) ? link : "";
+    entity.hyperlink = typeof link === "string" && PathString.isNodeLink(link) ? link : "";
   }
 }
 

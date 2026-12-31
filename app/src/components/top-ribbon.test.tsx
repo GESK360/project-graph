@@ -19,10 +19,14 @@ import {
   detectWebLink,
   linkAt,
   normalizeWebLink,
+  normalizeLinkAddress,
   type LinkTarget,
 } from "@/core/stage/stageObject/entity/TextLinks";
 import { RibbonKeybindDialog } from "./ribbon-keybind-dialog";
 import { OverlayHost } from "@/components/overlay-host";
+import { Dialog } from "@/components/ui/dialog";
+import { onOpenFile } from "@/core/service/GlobalMenu";
+import { handleDeepLink } from "@/core/service/dataFileService/DeepLinkHandler";
 import {
   findKeyBindConflicts,
   isKeyBindOverlap,
@@ -83,7 +87,11 @@ vi.mock("@/core/service/Settings", () => ({
   },
   getSelectedHandwritingPen: () => ({ width: 4, color: "#234567" }),
 }));
-vi.mock("@/core/service/GlobalMenu", () => ({ GlobalMenu: () => <nav>Original menu</nav> }));
+vi.mock("@/core/service/GlobalMenu", () => ({ GlobalMenu: () => <nav>Original menu</nav>, onOpenFile: vi.fn() }));
+vi.mock("@/core/service/dataFileService/DeepLinkHandler", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/service/dataFileService/DeepLinkHandler")>()),
+  handleDeepLink: vi.fn(),
+}));
 vi.mock("@/components/overlay-host", () => ({ OverlayHost: { open: vi.fn(), close: vi.fn() } }));
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: vi.fn() }));
 vi.mock("@/utils/externalOpen", () => ({ openBrowserOrFileByEntity: vi.fn() }));
@@ -296,6 +304,71 @@ it("recognizes one link, rejects multiple links and opens shorthand domains thro
   expect(normalizeWebLink("file:///c:/dir")).toBeUndefined();
   openWebLink("www.example.org");
   expect(open).toHaveBeenCalledWith("https://www.example.org/");
+});
+
+it("recognizes local paths with spaces and opens them without URL conversion", async () => {
+  const path = "D:\\示例项目\\视频\\演示 02.mp4";
+  expect(detectWebLink('"' + path + '"')).toEqual({ label: path, address: path });
+  expect(detectWebLink("[视频](" + path + ")")).toEqual({ label: "视频", address: path });
+  expect(normalizeLinkAddress("file:///D:/My%20Videos/1.mp4")).toBe("D:/My Videos/1.mp4");
+  expect(normalizeLinkAddress("file://server/share")).toBeUndefined();
+  expect(normalizeLinkAddress("D:\\a\nD:\\b")).toBeUndefined();
+  expect(normalizeLinkAddress("javascript:alert(1)")).toBeUndefined();
+  await openWebLink('"' + path + '"');
+  expect(open).toHaveBeenCalledWith(path);
+  await openWebLink("D:\\我的视频");
+  expect(open).toHaveBeenCalledWith("D:\\我的视频");
+  await act(async () =>
+    root.render(<LinkEditor project={project} target={{ node: first, range: { from: 1, to: 4 } }} />),
+  );
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const address = dialog.querySelector<HTMLInputElement>('[aria-label="link"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, path);
+    address.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(first.textRuns).toEqual([{ from: 1, to: 4, style: { hyperlink: path } }]);
+});
+
+it("preserves app deep links and routes Flux links to the current instance", async () => {
+  const note =
+    "onenote:///D:\\OneNote%20笔记本\\示例\\第一章%20导图.one#Example&section-id={11111111-1111-4111-8111-111111111111}&page-id={22222222-2222-4222-8222-222222222222}&object-id={33333333-3333-4333-8333-333333333333}&21";
+  const graph =
+    "prg://open?path=./示例/notes.prg&doc=44444444-4444-4444-8444-444444444444&name=notes&target=55555555-5555-4555-8555-555555555555";
+  for (const url of [note, graph, "obsidian://open?vault=笔记&file=第一章"]) {
+    expect(normalizeLinkAddress("  " + url + "  ")).toBe(url);
+    expect(detectWebLink(url)).toEqual({ label: url, address: url });
+    expect(detectWebLink("链接 " + url)).toEqual({ label: "链接", address: url });
+    expect(detectWebLink("[笔记](" + url + ")")).toEqual({ label: "笔记", address: url });
+  }
+  expect(detectWebLink(note + "\n" + graph)).toEqual({ error: "multipleLinks" });
+  for (const invalid of ["javascript://example.org", "data://text/html", "file://server/x", "shell://open", "prg://"])
+    expect(normalizeLinkAddress(invalid)).toBeUndefined();
+  await openWebLink(note);
+  expect(open).toHaveBeenCalledWith(note);
+  await openWebLink(graph);
+  expect(handleDeepLink).toHaveBeenCalledWith([graph]);
+  expect(open).not.toHaveBeenCalledWith(graph);
+  const alias = graph.replace("prg:", "flux:");
+  await openWebLink(alias);
+  expect(handleDeepLink).toHaveBeenCalledWith([alias]);
+});
+
+it("opens linked projects in Flux Graph and honors cancellation for executable links", async () => {
+  await openWebLink("D:/项目/笔记.prg");
+  expect(onOpenFile).toHaveBeenCalledWith(
+    expect.objectContaining({ scheme: "file", path: "/D:/项目/笔记.prg" }),
+    "node-link",
+  );
+  const confirm = vi.spyOn(Dialog, "confirm").mockResolvedValueOnce(false);
+  try {
+    await openWebLink("D:/tools/start.cmd");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalledWith("D:/tools/start.cmd");
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 it("creates links in free space, appends to one node and edits the exact clicked span", async () => {

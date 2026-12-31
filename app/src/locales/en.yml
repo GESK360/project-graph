@@ -45,11 +45,13 @@ ribbon:
   editLink: Edit link
   linkLabel: Display text
   detectLink: Detect link
-  detectHint: Paste text and a URL or leave empty to read the clipboard
+  detectHint: Paste a URL, file path or deep link, or leave empty to read the clipboard
+  linkHint: URL  File path  Deep link
+  confirmLocalProgram: This link may run a local program. Open it?
   linkCancel: Cancel
   linkConfirm: Confirm
   multipleLinks: Multiple links found. Detect one link at a time.
-  invalidLink: Enter a valid address such as example.com.
+  invalidLink: Enter a valid URL, absolute file path or app deep link.
   linkTargetChanged: The node changed. Select the text again.
   headerGrid: Header grid
   dashboardNode: Dashboard node
@@ -94,6 +96,7 @@ ribbon:
     smaller: Reduce to 80%
     fit: AutoFit contents
     focus: Zoom to cell
+    compact: Tidy up
     focusTable: Zoom to table
     deleteTable: Delete entire table
   columnLabel: Column {{index}}
@@ -215,6 +218,7 @@ ribbon:
       manage_views: Edit table views, dashboards or shared fields
       design_canvas: Edit canvas layout, objects or edges
       organize_tree: Organize workspace pages and folders
+      workspace_delete: Move pages and folders to the workspace trash
       create_folder: Create folder
       move: Move page or folder
       rename: Rename page or folder

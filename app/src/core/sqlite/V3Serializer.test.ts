@@ -105,6 +105,39 @@ function makeStubProject() {
 }
 
 describe("V3Serializer", () => {
+  it("round-trips app deep links in node and inline hyperlinks without escaping them twice", () => {
+    const project = makeStubProject();
+    const hyperlink = "prg://open?path=./示例/notes.prg&doc=test&name=notes&target=123";
+    const textRuns = [
+      { from: 1, to: 3, style: { hyperlink: "onenote:///D:\\OneNote%20笔记本\\示例\\导图.one#页&id={123}" } },
+    ];
+    project.stage = [new TextNode(project, { text: "图笔记", hyperlink, textRuns })];
+    const reopened = hydrateV3OpenResult(makeStubProject(), {
+      ...serializeProjectToV3Payload(project),
+      canonicalPath: "/tmp/deeplinks.prg",
+      revision: 2,
+      attachments: [],
+    });
+    expect(reopened.stage[0]).toMatchObject({ hyperlink, textRuns });
+  });
+
+  it("restores local hyperlinks on whole nodes and partial text", () => {
+    const project = makeStubProject();
+    const node = new TextNode(project, {
+      text: "路径和视频",
+      hyperlink: "D:\\本地文件",
+      textRuns: [{ from: 3, to: 5, style: { hyperlink: "D:\\本地文件\\审核 02.mp4" } }],
+    });
+    project.stage = [node];
+    const reopened = hydrateV3OpenResult(makeStubProject(), {
+      ...serializeProjectToV3Payload(project),
+      canonicalPath: "/tmp/links.prg",
+      revision: 2,
+      attachments: [],
+    });
+    expect(reopened.stage[0]).toMatchObject({ hyperlink: node.hyperlink, textRuns: node.textRuns });
+  });
+
   it("reopens independent headers, body membership and partial text styles", () => {
     const project = makeStubProject();
     const table = new HeaderTableNode(project, { origin: new Vector(-100, 53) });

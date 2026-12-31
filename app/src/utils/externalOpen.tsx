@@ -37,8 +37,9 @@ function openOneEntity(node: Entity, project: Project) {
  * @param node
  */
 function openOneTextNode(node: TextNode, project: Project) {
-  if (node.hyperlink && TextNode.isWebLink(node.hyperlink)) {
-    void open(node.hyperlink);
+  if (node.hyperlink && PathString.isNodeLink(node.hyperlink)) {
+    const address = node.hyperlink;
+    void import("@/components/link-editor").then(({ openWebLink }) => openWebLink(address));
     return;
   }
   let targetUrl = node.text;

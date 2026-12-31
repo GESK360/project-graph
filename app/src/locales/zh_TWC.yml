@@ -45,11 +45,13 @@ ribbon:
   editLink: 修改連結
   linkLabel: 顯示文字
   detectLink: 自動辨識
-  detectHint: 貼上文字和網址，留空則辨識剪貼簿
+  detectHint: 貼上網址、檔案路徑或 deeplink，留空則辨識剪貼簿
+  linkHint: 網址 檔案路徑 deeplink
+  confirmLocalProgram: 此連結可能執行本機程式，確定要開啟？
   linkCancel: 取消
   linkConfirm: 確認
   multipleLinks: 偵測到多個連結，請一次只辨識一個連結。
-  invalidLink: 請輸入有效網址，例如 example.com。
+  invalidLink: 請輸入有效的網址、檔案絕對路徑或應用程式 deeplink。
   linkTargetChanged: 節點內容已變更，請重新選取文字。
   headerGrid: 表頭節點
   dashboardNode: 儀表節點
@@ -94,6 +96,7 @@ ribbon:
     smaller: 縮小至 80%
     fit: 依內容自動調整
     focus: 縮放至儲存格
+    compact: 整理
     focusTable: 縮放至整個表格
     deleteTable: 刪除整個表格
   columnLabel: 第 {{index}} 欄
@@ -179,6 +182,7 @@ ribbon:
       manage_views: 修改表格檢視、儀表板或共用欄位
       design_canvas: 修改畫布排版、物件或連線
       organize_tree: 整理工作區檔案樹
+      workspace_delete: 將檔案樹項目移至工作區資源回收筒
       create_folder: 新增資料夾
       move: 移動頁面或資料夾
       rename: 重新命名頁面或資料夾

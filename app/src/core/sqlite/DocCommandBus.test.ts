@@ -271,6 +271,106 @@ describe("DocCommandBus & M2 row-level undo/redo performance and semantic update
     expect(stage.get(edge.uuid).source).toBe(stage.get(node.uuid));
     expect(stage.get(node.uuid).grid.members).toHaveLength(1);
   });
+  it("moves a fork as one block inside a section, keeping both relative vectors, ports and undo", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    project.stageManager.add(new Section(project, { children: [table] }));
+    table.resize("column", 1, 940);
+    table.resize("row", 1, 480);
+    const cell = { row: 1, column: 1 };
+    const add = (text: string, x: number, y: number) => {
+      const node = new TextNode(project, { text });
+      project.stageManager.add(node);
+      projectIntoTable(project, table.bounds(cell).location.add(new Vector(x, y)), [node]);
+      return node;
+    };
+    const upper = add("燃烧反应", 440, 100);
+    const root = add("…", 150, 175);
+    const lower = add("取代反应", 440, 250);
+    const loose = add("独立", 750, 300);
+    const edges = [upper, lower].map((child) => LineEdge.fromTwoEntity(project, root, child));
+    for (const edge of edges) {
+      edge.sourceRectangleRate = new Vector(1, 0.5);
+      edge.targetRectangleRate = new Vector(0, 0.5);
+      project.stageManager.add(edge);
+    }
+    const positions = () => [root, upper, lower, loose].map((node) => node.rectangle.location.clone());
+    const vectors = () => edges.map((edge) => edge.target.geometryCenter.subtract(edge.source.geometryCenter));
+    const before = positions();
+    const offsets = vectors();
+    project.historyManager.recordStep();
+    table.compact();
+    expect(root.rectangle.left).toBeCloseTo(table.bounds(cell).left + 10);
+    expect(upper.rectangle.top).toBeCloseTo(table.bounds(cell).top + 10);
+    expect(loose.rectangle.left).toBeCloseTo(Math.max(upper.rectangle.right, lower.rectangle.right) + 10);
+    expect(vectors()).toEqual(offsets);
+    expect(edges[0].sourceRectangleRate).toEqual(new Vector(1, 0.5));
+    expect(edges[1].targetRectangleRate).toEqual(new Vector(0, 0.5));
+    const after = positions();
+    table.compact();
+    expect(positions()).toEqual(after);
+    await project.docCommandBus.undo();
+    expect(positions()).toEqual(before);
+    await project.docCommandBus.redo();
+    expect(positions()).toEqual(after);
+    expect(vectors()).toEqual(offsets);
+  });
+
+  it("keeps cross-cell endpoints fixed when compacting a split table", () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    const cell = { row: 2, column: 2 };
+    table.splitCell(cell, 2, 2);
+    table.resize("column", 2, 800);
+    table.resize("row", 2, 450);
+    const nodes = [cell, { ...cell, part: 3 }, { row: 1, column: 1 }].map((address) => {
+      const node = new TextNode(project, { text: "A" });
+      project.stageManager.add(node);
+      projectIntoTable(project, table.bounds(address).center, [node]);
+      return node;
+    });
+    project.stageManager.add(LineEdge.fromTwoEntity(project, nodes[0], nodes[1]));
+    project.stageManager.add(LineEdge.fromTwoEntity(project, nodes[1], nodes[2]));
+    const before = nodes.map((node) => node.rectangle.location.clone());
+    table.compact();
+    expect(nodes.map((node) => node.rectangle.location)).toEqual(before);
+  });
+
+  it("packs each cell independently, shrinks slack and restores all positions with one undo", async () => {
+    const project = createM2Harness();
+    project.camera = { location: Vector.getZero(), currentScale: 1 };
+    const table = insertHeaderTable(project);
+    const cell = { row: 1, column: 1 };
+    table.splitCell(cell, 2, 2);
+    table.resize("column", 1, 1300);
+    table.resize("row", 1, 700);
+    const other = { ...cell, part: 3 };
+    const add = (address: typeof cell, x: number, y: number) => {
+      const node = new TextNode(project, { text: "A" });
+      project.stageManager.add(node);
+      node.moveTo(table.bounds(address).location.add(new Vector(x, y)));
+      table.place(node, address);
+      return node;
+    };
+    const b = add(cell, 315, 80);
+    const a = add(cell, 140, 80);
+    const c = add(other, 150, 120);
+    const original = [a, b, c].map((n) => n.rectangle.location);
+    const members = structuredClone(table.grid.members);
+    project.historyManager.recordStep();
+    table.compact();
+    expect(table.grid.members).toEqual(members);
+    expect(table.grid.columns[1].size).toBeLessThan(1300);
+    expect(table.grid.rows[1].size).toBeLessThan(700);
+    expect(a.rectangle.location).toEqual(table.bounds(cell).location.add(Vector.same(10)));
+    expect(b.rectangle.left).toBeCloseTo(a.rectangle.right + 10);
+    expect(c.rectangle.location).toEqual(table.bounds(other).location.add(Vector.same(10)));
+    await project.docCommandBus.undo();
+    expect([a, b, c].map((n) => n.rectangle.location)).toEqual(original);
+    expect(table.grid.columns[1].size).toBe(1300);
+  });
   it("targets a single subcell, preserving offsets on resize, insertion, merge and undo", async () => {
     const project = createM2Harness();
     project.camera = { location: Vector.getZero(), currentScale: 1 };

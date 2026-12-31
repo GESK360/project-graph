@@ -92,6 +92,29 @@ it("delivers one draft, hides the native view during review and returns the deci
       menu.remove();
     });
     expect(bridge.invoke.mock.calls.slice(beforeMenu).filter(([name]) => name === "harness_view")).toEqual([]);
+    delete menu.dataset.canvasMenu;
+    menu.dataset.ribbonMenu = "";
+    menu.getBoundingClientRect = () => new DOMRect(24, 74, 310, 430);
+    await act(async () => {
+      document.body.append(menu);
+    });
+    expect(bridge.invoke.mock.calls.slice(beforeMenu).filter(([name]) => name === "harness_view")).toEqual([]);
+    menu.getBoundingClientRect = () => new DOMRect(710, 74, 310, 430);
+    await act(async () => sync());
+    expect(bridge.invoke).toHaveBeenLastCalledWith(
+      "harness_view",
+      expect.objectContaining({
+        bounds: { x: 800, y: 504, width: 400, height: 136 },
+        resizeOnly: true,
+      }),
+    );
+    delete menu.dataset.ribbonMenu;
+    await act(async () => sync());
+    expect(bridge.invoke).toHaveBeenLastCalledWith("harness_view", expect.objectContaining({ bounds: null }));
+    await act(async () => {
+      menu.remove();
+    });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("harness_view", expect.objectContaining({ resizeOnly: false }));
     await act(async () => events.onmessage({ type: "conversation", sessionId: "A" }));
     await act(async () => events.onmessage({ type: "prepare", sessionId: "A" }));
     const picker = container.querySelector("select")!;
@@ -115,6 +138,7 @@ it("delivers one draft, hides the native view during review and returns the deci
       draft: request.draft,
       resizeOnly: false,
     });
+    const beforeResize = bridge.invoke.mock.calls.length;
     let complete!: () => void;
     bridge.invoke.mockImplementationOnce(
       () =>
@@ -126,14 +150,14 @@ it("delivers one draft, hides the native view during review and returns the deci
       rect.mockReturnValue(new DOMRect(800 - i, 140, 400 + i, 500));
       sync();
     }
-    expect(bridge.invoke.mock.calls.filter(([cmd]) => cmd === "harness_view")).toHaveLength(2);
+    expect(bridge.invoke.mock.calls.slice(beforeResize).filter(([cmd]) => cmd === "harness_view")).toHaveLength(1);
     await act(async () => complete());
     expect(bridge.invoke).toHaveBeenLastCalledWith("harness_view", {
       bounds: { x: 770, y: 140, width: 430, height: 500 },
       resizeOnly: true,
       draft: undefined,
     });
-    expect(bridge.invoke.mock.calls.filter(([cmd]) => cmd === "harness_view")).toHaveLength(3);
+    expect(bridge.invoke.mock.calls.slice(beforeResize).filter(([cmd]) => cmd === "harness_view")).toHaveLength(2);
     const photo = document.createElement("div");
     const chart = document.createElement("div");
     const start = bridge.invoke.mock.calls.length;

@@ -45,6 +45,7 @@ const mock = vi.hoisted(() => {
         ],
       ),
       createFolder: vi.fn(),
+      isProtectedTempDraftDir: (path: string) => path === "d:/maps/草稿",
     },
     move: vi.fn(),
     rename: vi.fn(),
@@ -585,6 +586,60 @@ it("keeps tree commands independent of a bound file closing, while pinning the w
   await expect(
     runHarnessTool("organize_tree", {}, approve, sessions.capture("tree", false, undefined, "organize_tree")),
   ).rejects.toThrow("工作空间");
+});
+
+it("trashes ten numbered directories in a single request, keeping unrelated siblings and rejecting stale tickets", async () => {
+  const paths = Array.from({ length: 10 }, (_, i) => "随笔/" + String(i + 1).padStart(2, "0"));
+  const dirs = ["随笔", "随笔/1月", ...paths];
+  mock.workspace.readTree.mockImplementation(async () =>
+    dirs.map((path) => ({ kind: "dir", path: "d:/maps/" + path, children: [] as never[] })),
+  );
+  mock.workspace.createFolder.mockImplementation(async (base, name) => {
+    dirs.push(name);
+    return base + "/" + name;
+  });
+  const stale = await readQuick("organize_tree");
+  dirs.push("其他");
+  await expect(runHarnessTool("workspace_delete", { ticket: stale.ticket, paths }, approve)).rejects.toThrow();
+  expect(mock.move).not.toHaveBeenCalled();
+  const { ticket } = await readQuick("organize_tree");
+  await expect(runHarnessTool("workspace_delete", { ticket, paths }, approve)).resolves.toMatchObject({
+    deletedCount: 10,
+  });
+  expect(approve).toHaveBeenCalledOnce();
+  expect(mock.workspace.createFolder).toHaveBeenCalledExactlyOnceWith("d:/maps", "回收站");
+  expect(mock.move.mock.calls).toEqual(paths.map((path) => ["d:/maps/" + path, "d:/maps/回收站"]));
+});
+
+it("moves only the requested tree entries to trash with preview, collision handling and draft protection", async () => {
+  const { sessions } = sessionFixture();
+  sessions.select("files", "global");
+  sessions.start("files");
+  const run = (name: string, input = {}, review: () => Promise<boolean> = approve) =>
+    runHarnessTool(name, input, review, sessions.capture("files", false, undefined, name));
+  const dirs = ["随笔", "随笔/01", "随笔/02", "随笔/保留", "草稿", "回收站", "回收站/01"];
+  mock.workspace.readTree.mockImplementation(async () => [
+    ...dirs.map((path) => ({ kind: "dir", path: "d:/maps/" + path, children: [] as never[] })),
+    { kind: "page", path: "d:/maps/旧.prg" },
+  ]);
+  mock.workspace.createFolder.mockImplementation(async (base, name) => {
+    dirs.push(base.slice("d:/maps/".length) + "/" + name);
+    return base + "/" + name;
+  });
+  const remove = async (paths: string[], review: () => Promise<boolean> = approve) => {
+    const { ticket } = (await run("organize_tree")) as { ticket: string };
+    return run("workspace_delete", { ticket, paths }, review);
+  };
+  for (const path of [".", "../随笔", "草稿", "回收站", "回收站/01"]) await expect(remove([path])).rejects.toThrow();
+  await expect(remove(["随笔", "随笔/01"])).rejects.toThrow("嵌套");
+  await expect(remove(["随笔/02"], async () => false)).rejects.toThrow("Cancelled");
+  expect(mock.move).not.toHaveBeenCalled();
+  await expect(remove(["随笔/01", "随笔/02", "旧.prg"])).resolves.toMatchObject({ completed: 4 });
+  expect(mock.move.mock.calls).toEqual([
+    ["d:/maps/随笔/01", "d:/maps/回收站/批次-1"],
+    ["d:/maps/随笔/02", "d:/maps/回收站"],
+    ["d:/maps/旧.prg", "d:/maps/回收站"],
+  ]);
 });
 
 it("moves only loose pages into a child folder with no canvas open", async () => {
@@ -2157,7 +2212,7 @@ it("keeps file delivery and cross-page operations opt-in per claimed Flux Graph 
     expect(section.mock.calls[0][0].text).toContain("Flux Graph 的内置 AI");
     expect(context.mock.calls[0][0].required).toBe(true);
     const prompt = (id: string) => context.mock.calls[0][0].text({ session: { id } });
-    const restrict = vi.fn((_rules: { allow: string[] } | { deny: string[] }) => vi.fn());
+    const restrict = vi.fn<(rules: { allow: string[] } | { deny: string[] }) => () => void>(() => vi.fn());
     const menu = () => {
       const rules = restrict.mock.calls.at(-1)![0];
       if ("allow" in rules) return rules.allow;
@@ -2218,6 +2273,17 @@ it("keeps file delivery and cross-page operations opt-in per claimed Flux Graph 
     expect(menu()).toContain(tree);
     expect(check(agent.id, tree, { moves: [{ paths: ["test/a.prg"], to: "test/草稿" }] })).toBeUndefined();
     expect(check(agent.id, prefix + "workspace_change", { action: "move" })).toBeUndefined();
+    const remove = prefix + "workspace_delete";
+    expect(check(agent.id, remove)).toContain("明确指定");
+    request("删掉文件树的草稿文件夹里只用数字命名的文件夹");
+    expect(menu()).toEqual(expect.arrayContaining([tree, remove]));
+    expect(check(agent.id, remove)).toBeUndefined();
+    expect(check(agent.id, tree, { pages: ["新建.prg"] })).toContain("未执行跨页操作");
+    for (const text of ["不要删除文件树的文件夹", "如何删除文件夹", "删除文件夹里的节点", "给我删除文件夹的示例", "打开页面"]) {
+      request(text);
+      expect(check(agent.id, remove)).toContain("明确指定");
+    }
+    request("删掉文件树中纯数字命名的文件夹");
     expect(check(agent.id, page, { action: "open" })).toContain("未执行跨页操作");
     expect(check(agent.id, file)).toContain("未执行外部操作");
     idle();
@@ -3165,7 +3231,8 @@ it.runIf(process.env.FLUX_HARNESS_SMOKE === "1")(
 
 it("requires a project ID except for scoped context reads and shortcuts", () => {
   const catalog = harnessCatalog();
-  expect(catalog).toHaveLength(builtInToolCatalog.length + 32);
+  expect(catalog).toHaveLength(builtInToolCatalog.length + 33);
+  expect(catalog.map((entry) => entry.name)).toContain("workspace_delete");
   expect(catalog.find((entry) => entry.name === "orient_edges")?.inputSchema.required).toEqual(["scope", "direction"]);
   for (const name of ["import_images", "create_nodes", "import_text", "export_canvas", "edit_settings"])
     expect(catalog.find((entry) => entry.name === name)?.inputSchema.properties).toBeDefined();

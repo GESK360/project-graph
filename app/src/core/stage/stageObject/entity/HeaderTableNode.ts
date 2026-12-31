@@ -3,6 +3,7 @@ import { Settings } from "@/core/service/Settings";
 import { getTextSize } from "@/utils/font";
 import { insertAtGap, type ListSelection } from "@/utils/listSelection";
 import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
+import { ConnectableAssociation } from "@/core/stage/stageObject/abstract/Association";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { Vector } from "@graphif/data-structures";
@@ -533,7 +534,7 @@ export class HeaderTableNode extends ConnectableEntity {
     this.project.docCommandBus?.markStyleDirty(this);
   }
 
-  fitContents(only?: TableAddress) {
+  private contentGroups(only?: TableAddress) {
     const groups = new Map<string, { cell: TableAddress; items: Entity[] }>();
     for (const member of this.grid.members) {
       const { row, column } = member;
@@ -545,7 +546,126 @@ export class HeaderTableNode extends ConnectableEntity {
       group.items.push(item);
       groups.set(key, group);
     }
-    for (const { cell, items } of groups.values()) {
+    return groups.values();
+  }
+
+  private connectedBlocks(items: Entity[]) {
+    const members = new Set(items);
+    const visited = new Set<Entity>();
+    const edges = new Set<ConnectableAssociation>();
+    const blocks: { nodes: Entity[]; box: Rectangle }[] = [];
+    for (const start of items) {
+      if (visited.has(start)) continue;
+      const nodes = [start];
+      visited.add(start);
+      // Follow links in both directions, including shared children and cycles.
+      for (const node of nodes) {
+        for (const edge of this.project.stageManager.getIncidentAssociations(node.uuid)) {
+          if (!(edge instanceof ConnectableAssociation) || edges.has(edge)) continue;
+          edges.add(edge);
+          for (const endpoint of edge.associationList) {
+            if (!members.has(endpoint)) return;
+            if (visited.has(endpoint)) continue;
+            nodes.push(endpoint);
+            visited.add(endpoint);
+          }
+        }
+      }
+      const box = Rectangle.getBoundingRectangle(nodes.map((node) => node.collisionBox.getRectangle()));
+      blocks.push({ nodes, box });
+    }
+    return blocks.sort((a, b) => a.box.top - b.box.top || a.box.left - b.box.left);
+  }
+
+  compact() {
+    if (Settings.viewerMode || this.nearestLockedAncestorSection || this.isHiddenBySectionCollapse) return;
+    const gap = 10;
+    const widths = this.grid.columns.map((_, i) => Math.max(72, this.titleMinimum("column", i)));
+    const heights = this.grid.rows.map((_, i) => Math.max(44, this.titleMinimum("row", i)));
+    const placements: { cell: TableAddress; nodes: Entity[]; origin: Vector; offset: Vector }[] = [];
+    let fixedColumn = -1,
+      fixedRow = -1;
+    for (const { cell, items } of this.contentGroups()) {
+      if (items.some((item) => item.nearestLockedAncestorSection)) return;
+      const blocks = this.connectedBlocks(items);
+      // A link leaving this cell cannot move rigidly with it. Keep both the cell
+      // and its preceding grid lines in place so neither endpoint drifts.
+      if (!blocks) {
+        fixedColumn = Math.max(fixedColumn, cell.column);
+        fixedRow = Math.max(fixedRow, cell.row);
+        continue;
+      }
+      const split = this.splitAt(cell);
+      const rect = this.bounds(cell);
+      const first = placements.length;
+      let x = gap,
+        y = gap,
+        lineHeight = 0,
+        width = 0;
+      for (const { nodes, box } of blocks) {
+        if (x > gap && x + box.width + gap > rect.width + 1e-6) {
+          x = gap;
+          y += lineHeight + gap;
+          lineHeight = 0;
+        }
+        placements.push({ cell, nodes, origin: box.location, offset: new Vector(x, y) });
+        x += box.width + gap;
+        width = Math.max(width, x);
+        lineHeight = Math.max(lineHeight, box.height);
+      }
+      let height = y + lineHeight + gap;
+      // Interleaved branches may fit together even though their bounding boxes do not.
+      if (height > rect.height + 1e-6) {
+        placements.length = first;
+        const box = Rectangle.getBoundingRectangle(blocks.map((block) => block.box));
+        placements.push({ cell, nodes: items, origin: box.location, offset: Vector.same(gap) });
+        width = box.width + 2 * gap;
+        height = box.height + 2 * gap;
+      }
+      widths[cell.column] = Math.max(widths[cell.column], width * (split?.columns ?? 1));
+      heights[cell.row] = Math.max(heights[cell.row], height * (split?.rows ?? 1));
+    }
+    for (const [entries, sizes, fixed] of [
+      [this.grid.columns, widths, fixedColumn],
+      [this.grid.rows, heights, fixedRow],
+    ] as const) {
+      entries.forEach((entry, i) => {
+        if (i <= fixed) return;
+        entry.size = sizes[i];
+        delete entry.minimum;
+      });
+    }
+    this.refreshBounds();
+    const moved = new Map<Entity, Vector>();
+    this.project.sectionMoveDepth++;
+    try {
+      for (const { cell, nodes, origin, offset } of placements) {
+        const delta = this.bounds(cell).location.add(offset).subtract(origin);
+        if (delta.isZero()) continue;
+        for (const node of nodes) {
+          node.move(delta);
+          moved.set(node, delta);
+        }
+      }
+      for (const edge of this.project.stageManager.getCrEdges()) {
+        const delta = moved.get(edge.source);
+        if (!delta || moved.get(edge.target) !== delta) continue;
+        const points = edge.getControlPoints();
+        for (let i = 2; i < points.length - 2; i++) points[i] = points[i].add(delta);
+        edge.autoUpdateControlPoints();
+        this.project.docCommandBus?.markEdgeStyleDirty(edge);
+        this.project.stageManager.updateSpatialIndex(edge);
+      }
+    } finally {
+      this.project.sectionMoveDepth--;
+    }
+    this.project.docCommandBus?.markStyleDirty(this);
+    this.updateFatherSectionByMove();
+    this.project.historyManager.recordStep(i18next.t("ribbon:cells.compact"));
+  }
+
+  fitContents(only?: TableAddress) {
+    for (const { cell, items } of this.contentGroups(only)) {
       const bounds = Rectangle.getBoundingRectangle(items.map((item) => item.collisionBox.getRectangle()));
       const rect = this.bounds(cell);
       const dx = Math.max(0, rect.left + 10 - bounds.left);

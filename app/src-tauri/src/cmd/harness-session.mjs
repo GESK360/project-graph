@@ -49,7 +49,7 @@ const helpers = new Set([
 // Treat an output destination as an opt-in, never infer it from a source filename,
 // a tool argument, a quoted example, or a previous request to export.
 function destinations(message) {
-  const scope = { external: false, pages: false, tree: false, schedule: false, plugins: false };
+  const scope = { external: false, pages: false, tree: false, deleteTree: false, schedule: false, plugins: false };
   if (message?.source?.kind !== "user" || !Array.isArray(message.content)) return scope;
   const input = message.content
     .filter((block) => block.type === "text")
@@ -92,6 +92,15 @@ function destinations(message) {
       scope.tree = true;
     if (/\b(?:move|rename|organize|copy|archive)\b.*\b(?:pages?|folders?|workspace|file tree)\b/.test(part))
       scope.tree = true;
+    if (
+      !/(?:如何|怎么|为什么|能否|节点|连线|图片|素材|示例|教程|步骤|说明|禁止|不删|没删|\b(?:how|why|example|nodes?|edges?)\b)/.test(
+        part,
+      ) &&
+      ((/(?:文件树|工作空间|工作区|目录|文件夹|\.prg|@flux\[)/.test(text) &&
+        /删除|删掉|删去|移除|移[入到至]回收站|清理掉/.test(text)) ||
+        /\b(?:delete|remove|trash)\b.*\b(?:folders?|workspace|file tree|directories|directory|\.prg)\b/.test(part))
+    )
+      scope.deleteTree = true;
     if (
       /(?:外部操作|允许外部|操作外部|打开浏览器|运行程序|执行终端|调用外部|用终端|用命令行|在资源管理器)/.test(text) ||
       /(?:修改|编辑|新建|创建|写入|保存|输出|生成|下载).{0,40}(?:[a-z]:[\\/]|桌面|外部文件|本地文件)/.test(text) ||
@@ -260,6 +269,10 @@ function canvasMenu(message, names, scope, previousCanvas) {
     !scope.external &&
     !scope.pages &&
     !/节点|导图|网页|联网|导入|导出|技能|脚本|代码|附件|https?:|然后|并且|同时|接着|[，,；;。]\S/.test(text);
+  if (scope.deleteTree) {
+    add("organize_tree", "workspace_delete");
+    if (nativeOnly && !scope.tree) return menu.add(contextTool);
+  }
   const preferences =
     /软件设置|应用设置|偏好设置|设置里|设置项|(?:绘图|绘画|手写|画图|压感|画笔|鼠标|外观|工作空间|自动保存|网格).{0,8}(?:设置|配置|偏好)|(?:设置|配置).{0,8}(?:汇总|总结|概览|清单)|preferences|settings/i.test(
       text,
@@ -615,9 +628,11 @@ export function apply(ctx, { origin, allow }) {
         scope?.external
           ? "按本轮明确指定的外部用途操作。画布操作仍默认使用绑定画布。"
           : "制作默认交付到绑定画布，软件配置、文件树操作直接使用原生工具。",
-        scope?.pages || scope?.tree
-          ? "只操作用户明确指定的页面或目录。整理散落页面先读 organize_tree({})，再提交 ticket 和 moveDirectPages:{from,to}。"
-          : "不要另建、打开或转移到其他页面。",
+        scope?.deleteTree
+          ? "文件树删除只用 organize_tree({}) 核对相对路径，再 workspace_delete({ticket,paths}) 批量移至回收站。只选用户明确指定的条目。"
+          : scope?.pages || scope?.tree
+            ? "只操作用户明确指定的页面或目录。整理散落页面先读 organize_tree({})，再提交 ticket 和 moveDirectPages:{from,to}。"
+            : "不要另建、打开或转移到其他页面。",
         "普通表格用 mcp__flux_graph__header_table。不要因为缺少素材或工具报错而改变交付位置。",
         scope?.snapshot
           ? "\n已经读取 " +
@@ -636,6 +651,8 @@ export function apply(ctx, { origin, allow }) {
       const native = exec.name.slice("mcp__flux_graph__".length);
       if (native === "workspace_control" && !scope?.workspace && ["open", "close"].includes(exec.arguments?.action))
         return "请用户明确指定要打开或关闭的工作空间。";
+      if (native === "workspace_delete")
+        return scope?.deleteTree ? undefined : "请用户明确指定要删除的文件树页面或文件夹。";
       if (scope?.tree && (native === "organize_tree" || native === "workspace_change")) return;
       if (!scope?.pages && otherPage(native, exec.arguments ?? {}))
         return "未执行跨页操作。请直接在本会话绑定画布上制作，不要另建或打开页面。表格用 mcp__flux_graph__header_table。";

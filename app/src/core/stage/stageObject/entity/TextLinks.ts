@@ -1,4 +1,5 @@
 import type { Project } from "@/core/Project";
+import { PathString } from "@/utils/pathString";
 import { Settings } from "@/core/service/Settings";
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
@@ -19,13 +20,22 @@ export function normalizeWebLink(input: string) {
   return url.href;
 }
 
+export function normalizeLinkAddress(input: string) {
+  return PathString.localLinkPath(input) ?? PathString.appDeepLink(input) ?? normalizeWebLink(input);
+}
+
 export function detectWebLink(input: string) {
+  const address = PathString.localLinkPath(input) ?? PathString.appDeepLink(input);
+  if (address) return { label: address, address };
+  const link = PathString.isMarkdownUrl(input);
+  if (link.valid && (PathString.localLinkPath(link.url) || PathString.appDeepLink(link.url)))
+    return { label: link.text || link.url, address: link.url };
   const pattern =
-    /https?:\/\/[^\s<>"'，。；！？、【】（）]+|(?<![\w@/.:-])(?:(?:[a-z\d-]+\.)+(?:[a-z]{2,}|[0-9]{1,3})|localhost)(?::\d+)?(?:[/?#][^\s<>"'，。；！？、【】（）]*)?/gi;
+    /[a-z][a-z\d+.-]+:\/\/[^\s<>"'，。；！？、【】（）]+|(?<![\w@/.:-])(?:(?:[a-z\d-]+\.)+(?:[a-z]{2,}|[0-9]{1,3})|localhost)(?::\d+)?(?:[/?#][^\s<>"'，。；！？、【】（）]*)?/gi;
   const matches = Array.from(input.matchAll(pattern), (m) => ({
-    raw: m[0].replace(/[.,;:!?\])}]+$/g, ""),
+    raw: PathString.appDeepLink(m[0]) ?? m[0].replace(/[.,;:!?\])}]+$/g, ""),
     index: m.index,
-  })).filter((m) => normalizeWebLink(m.raw));
+  })).filter((m) => normalizeLinkAddress(m.raw));
   if (matches.length !== 1) return { error: matches.length ? "multipleLinks" : "invalidLink" } as const;
   const { raw, index } = matches[0];
   const markdown = input.match(/^\s*\[([^\]]+)\]\([^)]+\)\s*$/);

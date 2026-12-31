@@ -300,6 +300,42 @@ export namespace PathString {
     }
   }
 
+  export function localLinkPath(input: string): string | undefined {
+    let path = input.trim().replace(/^(["'])(.*)\1$/, "$2");
+    if (/^file:\/\//i.test(path)) {
+      if (!URL.canParse(path)) return;
+      const url = new URL(path);
+      if (url.hostname || url.search || url.hash) return;
+      try {
+        path = decodeURIComponent(url.pathname).replace(/^\/([a-z]:\/)/i, "$1");
+      } catch (error) {
+        if (error instanceof URIError) return;
+        throw error;
+      }
+    }
+    // Keep protocol-relative URLs and network shares out of the local file handler.
+    if (/^[/\\]{2}/.test(path) || [...path].some((c) => c.charCodeAt(0) < 32)) return;
+    return isAbsolutePath(path) ? path : undefined;
+  }
+
+  export function appDeepLink(input: string): string | undefined {
+    const raw = input.trim();
+    const scheme = /^([a-z][a-z\d+.-]+):\/\/(?=[^/?#]|\/[^/])/i.exec(raw)?.[1].toLowerCase();
+    if (!scheme || /[\s"<>]/u.test(raw) || !URL.canParse(raw)) return;
+    if (
+      /^(?:https?|file|javascript|vbscript|data|blob|about|shell|powershell|cmd|ms-msdt|search-ms|ms-search|tauri|asset)$/.test(
+        scheme,
+      )
+    )
+      return;
+    // OneNote fragments and Flux Graph query strings must reach their handlers verbatim.
+    return raw;
+  }
+
+  export function isNodeLink(value: string): boolean {
+    return (/^https?:\/\//i.test(value) && URL.canParse(value)) || !!localLinkPath(value) || !!appDeepLink(value);
+  }
+
   /**
    * 识别一个url是否是一个markdown格式的url，并提取出内容
    * [text](url)
@@ -318,6 +354,8 @@ export namespace PathString {
         text = text.substring(1);
         // url 去除右侧第一个 )
         url = url.substring(0, url.length - 1);
+        const address = localLinkPath(url) ?? appDeepLink(url);
+        if (address) return { valid: true, text, url: address };
         // url可能是 `http://xxx "title"` 的格式
         if (url.includes(" ")) {
           // eslint-disable-next-line @typescript-eslint/no-unused-vars

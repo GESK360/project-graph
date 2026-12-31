@@ -1,6 +1,7 @@
 import type { Project } from "@/core/Project";
 import type { TextNode } from "./TextNode";
 import { getTextSize } from "@/utils/font";
+import { PathString } from "@/utils/pathString";
 import { Vector } from "@graphif/data-structures";
 
 export type TextStyle = Pick<
@@ -36,7 +37,7 @@ export function readRuns(raw: unknown, length: number): TextRun[] {
       if (key === "size") {
         if (Number.isFinite(v) && v >= 1 && v <= 4096) style.size = v;
       } else if (key === "hyperlink") {
-        if (typeof v === "string" && (!v || (/^https?:\/\//i.test(v) && URL.canParse(v)))) style.hyperlink = v;
+        if (typeof v === "string" && (!v || PathString.isNodeLink(v))) style.hyperlink = v;
       } else if (key === "fontFamily" || key === "fontWeight") {
         if (typeof v === "string") style[key] = v;
       } else if (typeof v === "boolean") style[key] = v;

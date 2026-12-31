@@ -1,4 +1,5 @@
 import { openLinkEditor, openWebLink } from "@/components/link-editor";
+import { PathString } from "@/utils/pathString";
 import type { Project } from "@/core/Project";
 import { Settings } from "@/core/service/Settings";
 import type { ShapeName } from "@/core/service/controlService/controller/InkTransform";
@@ -257,7 +258,7 @@ export function getRibbonSelectedWebLink(
 ): string | undefined {
   if (!project) return undefined;
   const { style } = getRibbonTextSelectionState(project, nodes);
-  if (style?.hyperlink && TextNode.isWebLink(style.hyperlink)) {
+  if (style?.hyperlink && PathString.isNodeLink(style.hyperlink)) {
     return style.hyperlink;
   }
   return undefined;

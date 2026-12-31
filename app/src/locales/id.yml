@@ -45,11 +45,13 @@ ribbon:
   editLink: Ubah tautan
   linkLabel: Teks tampilan
   detectLink: Deteksi tautan
-  detectHint: Tempel teks dan URL atau kosongkan untuk membaca papan klip
+  detectHint: Tempel URL, jalur berkas, atau tautan dalam, atau kosongkan untuk membaca papan klip
+  linkHint: URL  Jalur berkas  Tautan dalam
+  confirmLocalProgram: Tautan ini dapat menjalankan program lokal. Buka?
   linkCancel: Batal
   linkConfirm: Konfirmasi
   multipleLinks: Terdapat beberapa tautan. Deteksi satu tautan saja.
-  invalidLink: Masukkan alamat yang valid seperti example.com.
+  invalidLink: Masukkan URL, jalur absolut, atau tautan dalam aplikasi yang valid.
   linkTargetChanged: Simpul berubah. Pilih teks lagi.
   headerGrid: Tabel simpul
   dashboardNode: Simpul dasbor
@@ -94,6 +96,7 @@ ribbon:
     smaller: Perkecil ke 80%
     fit: Sesuaikan dengan isi
     focus: Perbesar ke sel
+    compact: Rapikan
     focusTable: Perbesar ke tabel
     deleteTable: Hapus seluruh tabel
   columnLabel: Kolom {{index}}
@@ -179,6 +182,7 @@ ribbon:
       manage_views: Ubah tampilan tabel, dasbor, atau kolom bersama
       design_canvas: Ubah tata letak kanvas, objek, atau garis
       organize_tree: Tata halaman dan folder ruang kerja
+      workspace_delete: Pindahkan halaman dan folder ke tempat sampah ruang kerja
       create_folder: Buat folder
       move: Pindahkan halaman atau folder
       rename: Ubah nama halaman atau folder

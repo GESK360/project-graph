@@ -612,8 +612,8 @@ export default function HarnessPanel({
     if (!element || status !== "ready") return;
     let previous = "";
     const detail = "[data-image-lightbox], [data-dashboard-chart-dialog]";
-    const blocking =
-      detail + ', [role="dialog"], [role="alertdialog"], [role="menu"][data-state="open"]:not([data-canvas-menu])';
+    const blocking = detail + ', [role="dialog"], [role="alertdialog"]';
+    const menus = '[role="menu"][data-state="open"]:not([data-canvas-menu])';
     async function flush() {
       const state = view.current;
       if (state.busy) return;
@@ -670,21 +670,38 @@ export default function HarnessPanel({
     const pane = element.closest("[data-harness-pane]");
     const sync = () => {
       const { x, y, width, height } = element.getBoundingClientRect();
-      const overlay = document.querySelector(blocking);
+      // The native child view sits above DOM portals. On narrow windows, leave room
+      // below the overlapping part of a ribbon menu without hiding the whole chat.
+      let top = y;
+      for (const menu of document.querySelectorAll(menus)) {
+        const rect = (menu.closest("[data-radix-popper-content-wrapper]") ?? menu).getBoundingClientRect();
+        if (rect.right <= x || rect.left >= x + width || rect.bottom <= y || rect.top >= y + height) continue;
+        if (!menu.hasAttribute("data-ribbon-menu")) return updateView(null);
+        top = Math.max(top, Math.ceil(rect.bottom));
+      }
       updateView(
-        overlay || width < 1 || height < 1
+        document.querySelector(blocking) || width < 1 || y + height - top < 1
           ? null
           : {
               x: Math.round(x),
-              y: Math.round(y),
+              y: Math.round(top),
               width: Math.round(x + width) - Math.round(x),
-              height: Math.round(height),
+              height: Math.round(y + height - top),
               ...(pane?.hasAttribute("data-live-resize") ? { dragging: true as const } : {}),
             },
       );
     };
     const resize = new ResizeObserver(sync);
     resize.observe(element);
+    const menuPosition = new MutationObserver(sync);
+    const trackMenus = () => {
+      menuPosition.disconnect();
+      for (const menu of document.querySelectorAll(menus)) {
+        const wrapper = menu.closest("[data-radix-popper-content-wrapper]");
+        if (wrapper) menuPosition.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
+      }
+      sync();
+    };
     // Release may keep the last width, so ResizeObserver alone cannot end the drag.
     const drag = new MutationObserver(sync);
     if (pane) drag.observe(pane, { attributes: true, attributeFilter: ["data-live-resize"] });
@@ -700,7 +717,7 @@ export default function HarnessPanel({
               ),
         )
       )
-        sync();
+        trackMenus();
     });
     overlays.observe(document.body, {
       childList: true,
@@ -709,10 +726,11 @@ export default function HarnessPanel({
       attributeFilter: ["role", "data-state", "data-image-lightbox", "data-dashboard-chart-dialog", "data-canvas-menu"],
     });
     window.addEventListener("resize", sync);
-    sync();
+    trackMenus();
     return () => {
       window.removeEventListener("resize", sync);
       overlays.disconnect();
+      menuPosition.disconnect();
       drag.disconnect();
       resize.disconnect();
       updateView(null);

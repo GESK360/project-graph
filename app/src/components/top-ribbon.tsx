@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { GlobalMenu } from "@/core/service/GlobalMenu";
+import { PathString } from "@/utils/pathString";
 import { openRibbonKeybindDialog } from "@/components/ribbon-keybind-dialog";
 import { useKeyBind } from "@/core/service/controlService/shortcutKeysEngine/useKeyBind";
 import {
@@ -184,7 +185,7 @@ function RibbonShortcutControl({
           </Tooltip>
         </span>
       </ContextMenuTrigger>
-      <ContextMenuContent className="min-w-40">
+      <ContextMenuContent data-ribbon-menu="" className="min-w-40">
         <ContextMenuItem
           onSelect={() => {
             openRibbonKeybindDialog({ keybindId, label, description: detail || label });
@@ -280,7 +281,7 @@ function FileTools({
             </Button>
           </DropdownMenuTrigger>
         </RibbonShortcutControl>
-        <DropdownMenuContent align="start">
+        <DropdownMenuContent data-ribbon-menu="" align="start">
           {items.map((item) => {
             const { disabled, onClick, shortcut } = menuAction(item.id, project);
             return (
@@ -489,7 +490,7 @@ function GridMenu() {
           </Button>
         </DropdownMenuTrigger>
       </RibbonShortcutControl>
-      <DropdownMenuContent align="start" className="min-w-32">
+      <DropdownMenuContent data-ribbon-menu="" align="start" className="min-w-32">
         {gridOptions.map(([id, GridIcon]) => (
           <DropdownMenuItem key={id} onSelect={() => setRibbonBackgroundMode(id)}>
             <GridIcon />
@@ -736,7 +737,7 @@ function TextTools({ project, nodes }: { project?: Project; nodes: TextNode[] })
         disabled={!canEditRibbonLink(project, nodes)}
         onClick={() => openRibbonLinkEditor(project, nodes)}
       />
-      {style?.hyperlink && TextNode.isWebLink(style.hyperlink) && (
+      {style?.hyperlink && PathString.isNodeLink(style.hyperlink) && (
         <RibbonCommand
           keybindId="ribbonOpenLink"
           label={t("openLink")}

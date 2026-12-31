@@ -1,4 +1,4 @@
-# Flux Graph AI 协作与编辑指南（v6.4.0）
+# Flux Graph AI 协作与编辑指南（v6.4.1）
 
 侧栏的“表头节点 / 表格节点”使用 `header_table`。用 `{from:"中心原文或 UUID"}` 将导图复制成独立网格，或用 `{create:{title:"阅读",rows:["第一章"],columns:["摘要"]},cells:[{row:1,column:1,text:"要点"}]}` 新建。用 `{}` 列出网格和导图，用 `{id}` 读取网格，再用 `{id,ticket,appendRows:["第二章"],headers:[{axis:"column",index:1,title:"内容"}],cells:[{row:2,column:1,text:"示例"}]}` 更新，行列从 1 开始。多维表格和仪表盘分别使用 `edit_table` 和 `manage_views`，不可代替表头节点。
 
@@ -8,7 +8,7 @@
 
 ---
 
-## 桌面内嵌 DeepSeek Harness（Flux Graph 6.4.0）
+## 桌面内嵌 DeepSeek Harness（Flux Graph 6.4.1）
 
 点击右侧表格开关下方的机器人图标，或在顶部「AI」选项卡选择常用操作。快捷操作会把指令填入输入框，可修改后发送。拖动 AI 面板左边缘时，对话区会跟随鼠标实时调整宽度。松开后会保存宽度，切换到多维表格时沿用相同宽度。切换标签、切回表格或收起侧栏后，已发送的原生操作可以继续。后台有确认请求时可从通知返回。点击「停止本轮原生操作」会取消等待中的确认并阻止后续原生步骤。已写入的修改保留，模型对话通过 Harness 的停止按钮控制。
 
@@ -38,6 +38,8 @@
 3. `manage_views({ticket,create:{type:"dashboard",name:"汇总"},widgets:[{type:"metric",title:"总分",sourceViewId,columnId,aggregation:"sum"}]})` 创建仪表盘。来源视图提供筛选条件，统计范围始终限定在本表内。用 `stats.sourceRows`、`matched`、`metric`、`categories` 核对总量和分组。工作空间按 500 行分页取数，缺失或重复来源时拒绝报告结果。跨文件更新和多次结构操作没有整体撤销，失败先重读。
 
 ### 文件树、跨画布操作与知识来源
+
+用户明确要求删除文件树条目时，先读 `organize_tree({})` 核对相对路径，再提交 `workspace_delete({ticket,paths:["随笔/01","随笔/02"]})`。每批最多 50 项。目录连同内容一起移到工作空间的「回收站」，重名项分批存放。恢复时按回执中的实际路径移回原目录。
 
 1. 在同一绑定目标上调用 `organize_tree({})`，以相对路径提交 `{ticket,folders:["归档","归档/旧"],pages:["归档/地图.prg"],moves:[{paths:["复习.prg"],to:"归档/旧"}]}`。复制改用 `copies`。按目录、页面、复制、移动、改名的顺序执行，单批最多 60 步。移动与改名保持文档身份，副本需要新身份。绑定画布和它的上级目录不可直接移动。
 2. 中断后重读 `organize_tree({})` 的 `interrupted`。核对 `steps` 和 `completed`，确认要继续且 `canResume` 为真时只提交 `{resume:interrupted.resume}`。记录保存在原标签内存中，仅保留最近一个未完成批次。发现名称冲突、身份变化或部分落盘时检查实际结果，再规划剩余项。没有跨文件整体撤销。

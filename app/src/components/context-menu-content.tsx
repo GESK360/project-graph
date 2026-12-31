@@ -637,6 +637,7 @@ function TableMenu({ project, target }: { project: Project; target: TableMenuTar
           {item("fit", () => scale(0))}
         </>,
       )}
+      {item("compact", () => table.compact())}
       {body && item("focus", () => project.camera.resetByRectangle(table.bounds(cell)))}
       {item("focusTable", () => project.camera.resetByRectangle(table.rectangle))}
       {corner && item("deleteTable", () => stage.deleteEntities([table]))}

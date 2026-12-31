@@ -1,6 +1,6 @@
 # Flux Graph 内置 AI 功能覆盖清单
 
-适用于 Flux Graph 6.4.0。以下按人工入口核对第七阶段的实际能力。工具名是原生调用名，右键和快捷入口仅填入草稿，仍由用户发送。表中“单步”指一次成功的原生批量修改。整段对话、跨文档操作和组合任务不具备整体撤销。
+适用于 Flux Graph 6.4.1。以下按人工入口核对第七阶段的实际能力。工具名是原生调用名，右键和快捷入口仅填入草稿，仍由用户发送。表中“单步”指一次成功的原生批量修改。整段对话、跨文档操作和组合任务不具备整体撤销。
 
 | 人工功能与入口 | 读取能力 | 原生编辑入口 | 结果检查 | 撤销或恢复 | 回归用例 | 状态与缺口 |
 |---|---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 | 表格行列、单元格和选区工具条 | table、edit_table、table_get_schema | edit_table、table_update_cells、table_create_row | 比较筛选、选区、字段与行 ID | 画布批量填值走历史，新增列另计 | StageTableService、stage-table-panel、FluxHarness | 选区引用要求 selectedOnly。仅返回命中行及选中字段值，保留行标题、来源及原页编号。保护字段和公式结果拒写 |
 | 当前文件夹、工作空间及全屏表 | 来源、文档 ID、行 UUID | workspace_table、edit_table、locate_table_row | 校验原始页和筛选，行定位 | 逐项报告，跨文件无整体撤销 | WorkspaceTableSource、桌面四范围 | 同 UUID 或跨页选区需缩小范围 |
 | 七种视图、公式编辑器和仪表盘 | manage_views、列与视图 ID | manage_views、table_update_column | 对比指标卡与筛选后源行 | 视图配置按原生规则处理 | dashboardEngine、formulaEngine、桌面统计 | 表格、看板、日历、甘特、画廊、间隔重复、仪表盘。高级组件选项部分支持 |
-| 文件树多选、右键、排序 | tree、相对路径、文档身份 | workspace_control、organize_tree、workspace_page、app_settings | 核对每步实际落盘路径 | 中断续做或移出回收站 | FluxHarness、桌面归档 | moveDirectPages 只移直属页，文件树任务按提交时工作空间执行。回收站仍参与索引 |
+| 文件树多选、右键、排序 | tree、相对路径、文档身份 | workspace_control、organize_tree、workspace_delete、workspace_page、app_settings | 核对每步实际落盘路径 | 中断续做或移出回收站 | FluxHarness、桌面归档 | moveDirectPages 只移直属页，workspace_delete 批量移入工作空间回收站。文件树任务按提交时工作空间执行。回收站仍参与索引 |
 | 快照和版本预览 | versions、preview | workspace_page | 恢复后重开核对来源 | 覆盖前备份 | 桌面版本恢复 | 目标需关闭，按路径保存的历史不随改名迁移 |
 | 跨画布复制、移动 | transfer_canvas 预览 | transfer_canvas | 分组成员与内部边 | 两页分别撤销 | 桌面复制与移动 | 两个打开的 V3 页面，外部深链接可能失效 |
 | 检索、反链、报告写回 | workspace_knowledge | workspace_report、workspace_locate | 校验来源凭据和链接 | 详情保留原文，跨页分别处理 | DeepLinkDocId、桌面知识地图 | 事实与推断由模型判断，索引上限和缺失项需披露 |

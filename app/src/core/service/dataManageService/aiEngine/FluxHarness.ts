@@ -543,7 +543,14 @@ export class HarnessConversations {
     // Keep the workspace from submission and never borrow a different canvas.
     turn.workspaceOnly =
       !!tool &&
-      ["workspace_control", "workspace_tree", "workspace_change", "organize_tree", "workspace_page"].includes(tool) &&
+      [
+        "workspace_control",
+        "workspace_tree",
+        "workspace_change",
+        "workspace_delete",
+        "organize_tree",
+        "workspace_page",
+      ].includes(tool) &&
       !referencedTabs(turn.refs).size &&
       !hasSelectionReference(turn.refs, "canvas") &&
       !hasSelectionReference(turn.refs, "cells");
@@ -891,7 +898,9 @@ export async function runHarnessTool(
   } finally {
     if (steps.length) {
       entry.steps = steps;
-      entry.count = steps.filter((step) => step.status === "ok").length;
+      entry.count = steps.filter(
+        (step) => step.status === "ok" && (name !== "workspace_delete" || step.action === "move"),
+      ).length;
     }
     entry.durationMs = Math.round(performance.now() - started);
     if (owner && name !== "flux_context") history.set(owner, [entry, ...(history.get(owner) ?? [])].slice(0, 20));
@@ -1025,7 +1034,14 @@ async function executeTool(
   if (
     target?.global &&
     !(
-      ["workspace_tree", "workspace_change", "organize_tree", "workspace_page", "workspace_locate"].includes(name) ||
+      [
+        "workspace_tree",
+        "workspace_change",
+        "workspace_delete",
+        "organize_tree",
+        "workspace_page",
+        "workspace_locate",
+      ].includes(name) ||
       (name === "workspace_knowledge" && ["workspace", "folder", "page"].includes(String(input.scope))) ||
       (name === "flux_context" &&
         contextSchema.parse(input).include.every((item) => ["tree", "tools", "recent"].includes(item)))
@@ -1213,6 +1229,7 @@ async function executeTool(
   if (
     [
       "organize_tree",
+      "workspace_delete",
       "workspace_page",
       "transfer_canvas",
       "workspace_knowledge",
@@ -1250,7 +1267,15 @@ async function executeTool(
       if (!project) throw new Error("请先绑定来源画布。");
       return transferCanvas(root, project, input, review, check, steps);
     }
-    return organizeFiles(input, review, valid, steps, owner, boundPath);
+    return organizeFiles(
+      input,
+      review,
+      valid,
+      steps,
+      owner,
+      boundPath,
+      name === "workspace_delete" ? name : "organize_tree",
+    );
   }
   if (name === "classify_canvas") {
     if (!project) throw new Error("请先打开目标画布。");
@@ -1356,6 +1381,7 @@ async function executeTool(
             ![
               "workspace_tree",
               "workspace_change",
+              "workspace_delete",
               "organize_tree",
               "workspace_page",
               "workspace_knowledge",
@@ -1371,6 +1397,7 @@ async function executeTool(
               "organize_tree",
               "workspace_tree",
               "workspace_change",
+              "workspace_delete",
               "workspace_page",
               "workspace_knowledge",
               "workspace_locate",
@@ -1380,7 +1407,7 @@ async function executeTool(
             return (
               !!root &&
               root === WorkspaceManager.root &&
-              (!["workspace_change", "workspace_report"].includes(tool) || !Settings.viewerMode)
+              (!["workspace_change", "workspace_delete", "workspace_report"].includes(tool) || !Settings.viewerMode)
             );
           if (tool === "workspace_table") return !!workspace && tableValid();
           if (!project || ((workspace || !tableValid()) && tool.startsWith("table_"))) return false;

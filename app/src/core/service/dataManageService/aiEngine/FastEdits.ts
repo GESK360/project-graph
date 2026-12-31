@@ -15,6 +15,7 @@ import type { TableDataSource } from "../stageTableService/TableDataSource";
 import type { TableSelectionState } from "@/components/stage-table-selection-store";
 import { tableSignature } from "../stageTableService/TablePanelContext";
 import { ReadTickets } from "./ReadTickets";
+import { PathString } from "@/utils/pathString";
 
 const ticket = z.string().min(1).optional();
 const canvasPageSize = 200;
@@ -36,7 +37,7 @@ const textStyle = z
     hyperlink: z
       .string()
       .max(4096)
-      .refine((s) => !s || (/^https?:\/\//i.test(s) && URL.canParse(s)))
+      .refine((s) => !s || PathString.isNodeLink(s))
       .optional(),
   })
   .strict()
@@ -153,6 +154,11 @@ const organizeTree = z
   })
   .strict();
 
+const deleteTree = z.strictObject({
+  ticket: z.string().min(1),
+  paths: z.array(z.string().min(1)).min(1).max(50).describe("文件树中的准确相对路径，页面含 .prg 后缀"),
+});
+
 const clearEdges = z.object({ scope: z.enum(["all", "selected", "between_selected"]) }).strict();
 const arrange = z.strictObject({
   scope: z.enum(["all", "selected"]),
@@ -192,8 +198,14 @@ export const fastTools = [
   {
     name: "organize_tree",
     description:
-      "文件树批量归档。先 {} 取相对路径和 ticket，再 {ticket,folders:['归档','归档/旧'],pages:['归档/索引.prg'],moves:[{paths:['A.prg'],to:'归档/旧'}]}。copies 同 moves。中断后 {} 查看 interrupted，核对后只传 {resume}。删除请移动到回收目录保留原件。",
+      "文件树批量归档。先 {} 取相对路径和 ticket，再 {ticket,folders:['归档','归档/旧'],pages:['归档/索引.prg'],moves:[{paths:['A.prg'],to:'归档/旧'}]}。copies 同 moves。中断后 {} 查看 interrupted，核对后只传 {resume}。删除用 workspace_delete。",
     inputSchema: organizeTree,
+  },
+  {
+    name: "workspace_delete",
+    description:
+      "仅按用户明确要求删除文件树页面或文件夹（含其内容）。先 organize_tree({}) 核对路径，再传 {ticket,paths:['随笔/01','随笔/02']}，每批最多 50 项。移入工作空间回收站，可用 organize_tree 移回。",
+    inputSchema: deleteTree,
   },
 ];
 
@@ -885,8 +897,10 @@ export async function organizeFiles(
   log: OperationStep[] = [],
   owner: object = WorkspaceManager,
   boundPath?: string,
+  tool: "organize_tree" | "workspace_delete" = "organize_tree",
 ) {
-  const args = organizeTree.parse(input);
+  const deletion = tool === "workspace_delete" ? deleteTree.parse(input) : undefined;
+  const args = organizeTree.parse(deletion ? { ticket: deletion.ticket } : input);
   const { ticket, folders = [], pages = [], copies = [], moves = [], renames = {}, resume } = args;
   const root = WorkspaceManager.root;
   if (!root) throw new Error("请先打开工作空间");
@@ -932,7 +946,7 @@ export async function organizeFiles(
           : undefined,
       folders: [...entries].filter(([, v]) => v === "dir").map(([k]) => k),
       pages: [...entries].filter(([, v]) => v === "page").map(([k]) => k),
-      next: "提交 organize_tree({ticket,folders,moves:[{paths,to}],renames})。散落页面用 {ticket,moveDirectPages:{from,to}}，只移动直属页。",
+      next: "提交 organize_tree({ticket,folders,moves:[{paths,to}],renames})。散落页面用 {ticket,moveDirectPages:{from,to}}，只移动直属页。删除用 workspace_delete({ticket,paths})。",
     };
   if (
     resume &&
@@ -967,6 +981,28 @@ export async function organizeFiles(
     steps.push(step);
   }
   const dirs = new Set([...entries].filter(([, v]) => v === "dir").map(([k]) => k));
+  if (deletion) {
+    const trash = "回收站";
+    if (!dirs.has(trash)) folders.push(trash);
+    const targets = new Set(reserved);
+    for (const path of deletion.paths) {
+      if (path === "." || !entries.has(path)) throw new Error("请使用文件树里准确的相对路径。");
+      if (path === trash || path.startsWith(trash + "/") || WorkspaceManager.isProtectedTempDraftDir(base + path))
+        throw new Error("不能移除受保护目录或回收站中的内容。");
+      const leaf = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+      let to = trash;
+      if (targets.has(trash + "/" + leaf)) {
+        let suffix = 1;
+        do {
+          to = trash + "/批次-" + suffix++;
+        } while (reserved.has(to) || targets.has(to + "/" + leaf) || (targets.has(to) && !folders.includes(to)));
+        if (!folders.includes(to)) folders.push(to);
+        targets.add(to);
+      }
+      targets.add(to + "/" + leaf);
+      moves.push({ paths: [path], to });
+    }
+  }
   if (args.moveDirectPages) {
     const { from, to } = args.moveDirectPages;
     if (!ticket || !dirs.has(from) || from === to) throw new Error("请读取文件树凭据，核对来源和目标文件夹。");
@@ -1044,7 +1080,7 @@ export async function organizeFiles(
   )
     throw new Error("不能移动或改名本次绑定的画布，请先改绑到其他画布。");
   const preview = remaining.map((s) => s.action + "  " + s.path + " → " + s.target).join("\n");
-  if (!(await review("organize_tree", root + "\n\n" + preview))) throw new Error("Cancelled by user");
+  if (!(await review(tool, root + "\n\n" + preview))) throw new Error("Cancelled by user");
   check();
   if (busy.has(root) || (resume && interrupted.get(owner) !== job))
     throw new Error("文件任务正在执行或已完成，请重读。");
@@ -1113,7 +1149,7 @@ export async function organizeFiles(
     await verifyTree(job.expected);
     check();
     interrupted.delete(owner);
-    return { ...done, completed: job.next, steps: log };
+    return { ...done, completed: job.next, steps: log, ...(deletion && { deletedCount: deletion.paths.length }) };
   } catch (err) {
     if (!log.length) throw err;
     if (log[job.next]?.status === "failed" && root === WorkspaceManager.root && active()) {

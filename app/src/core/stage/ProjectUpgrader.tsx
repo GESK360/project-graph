@@ -1,6 +1,7 @@
 import { Serialized } from "@/types/node";
 import { PrgMetadata } from "@/types/metadata";
 import { Path } from "@/utils/path";
+import { PathString } from "@/utils/pathString";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { v4 as uuidv4 } from "uuid";
 import { URI } from "vscode-uri";
@@ -418,9 +419,9 @@ export namespace ProjectUpgrader {
       if (item?._ !== "UrlNode") continue;
       item._ = "TextNode";
       const url = typeof item.url === "string" ? item.url : "";
-      const web = /^https?:\/\//i.test(url) && URL.canParse(url);
-      item.text = item.title && url && !web ? `${item.title}\n${url}` : item.title || url;
-      item.hyperlink = web ? url : "";
+      const linked = PathString.isNodeLink(url);
+      item.text = item.title && url && !linked ? `${item.title}\n${url}` : item.title || url;
+      item.hyperlink = linked ? url : "";
     }
     return [data, metadata];
   }

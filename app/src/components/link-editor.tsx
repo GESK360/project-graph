@@ -5,7 +5,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { Project } from "@/core/Project";
 import { Settings } from "@/core/service/Settings";
-import { applyLink, detectWebLink, normalizeWebLink, type LinkTarget } from "@/core/stage/stageObject/entity/TextLinks";
+import {
+  applyLink,
+  detectWebLink,
+  normalizeLinkAddress,
+  type LinkTarget,
+} from "@/core/stage/stageObject/entity/TextLinks";
+import { PathString } from "@/utils/pathString";
+import { URI } from "vscode-uri";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-shell";
 import { useState } from "react";
@@ -13,13 +20,36 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import i18next from "i18next";
 
-export function openWebLink(address: string) {
-  const url = normalizeWebLink(address);
+export async function openWebLink(address: string) {
+  const url = normalizeLinkAddress(address);
   if (!url) {
     toast.warning(i18next.t("ribbon:invalidLink"));
     return;
   }
-  void open(url);
+  try {
+    if (/^(?:prg|flux):\/\//i.test(url)) {
+      const { handleDeepLink } = await import("@/core/service/dataFileService/DeepLinkHandler");
+      await handleDeepLink([url]);
+      return;
+    }
+    if (PathString.isAbsolutePath(url)) {
+      if (/\.prg$/i.test(url)) {
+        const { onOpenFile } = await import("@/core/service/GlobalMenu");
+        await onOpenFile(URI.file(url), "node-link");
+        return;
+      }
+      if (
+        /\.(exe|com|cmd|bat|ps1|vbs|vbe|js|jse|wsf|wsh|hta|msi|reg|lnk|url|scr|cpl|sh|command|app|desktop)[. ]*$/i.test(
+          url,
+        ) &&
+        !(await Dialog.confirm(i18next.t("ribbon:confirmLocalProgram"), url))
+      )
+        return;
+    }
+    await open(url);
+  } catch (error) {
+    toast.error(String(error));
+  }
 }
 
 export function openLinkEditor(project: Project, target: LinkTarget) {
@@ -58,7 +88,7 @@ export function LinkEditor({
     setError("");
   };
   const submit = () => {
-    const normalized = normalizeWebLink(address);
+    const normalized = normalizeLinkAddress(address);
     const unlink = !!url && !address.trim();
     if (!normalized && !unlink) {
       setError(t("invalidLink"));
@@ -126,7 +156,7 @@ export function LinkEditor({
               aria-label={t("link")}
               readOnly={readOnly}
               value={address}
-              placeholder="example.com"
+              placeholder={t("linkHint")}
               onChange={(e) => {
                 setAddress(e.target.value);
                 setError("");
