@@ -61,7 +61,13 @@ pub(crate) enum ProjectRuntimeEvent {
 }
 
 type InvocationEmitter = dyn Fn(ProjectRuntimeEvent) -> Result<(), ()> + Send + Sync;
-type AppControlHandler = dyn Fn(&str, Option<&str>, Option<&str>, bool, &Arc<Mutex<HashMap<String, Sender<Value>>>>) -> Result<Value, Value>
+type AppControlHandler = dyn Fn(
+        &str,
+        Option<&str>,
+        Option<&str>,
+        bool,
+        &Arc<Mutex<HashMap<String, Sender<Value>>>>,
+    ) -> Result<Value, Value>
     + Send
     + Sync;
 
@@ -76,7 +82,7 @@ impl Drop for AppControlRegistration {
     }
 }
 
-fn register_app_control_endpoint(endpoint: &str) -> Option<AppControlRegistration> {
+fn register_app_control_endpoint(endpoint: &str, token: &str) -> Option<AppControlRegistration> {
     let dir = app_data_root_directory()?;
     fs::create_dir_all(&dir).ok()?;
     let lock_path = dir.join(APP_CONTROL_LOCK_FILE);
@@ -92,6 +98,7 @@ fn register_app_control_endpoint(endpoint: &str) -> Option<AppControlRegistratio
     let payload = json!({
         "pid": std::process::id(),
         "endpoint": endpoint,
+        "nativeToken": token,
     });
     fs::write(&record_path, format!("{payload}\n")).ok()?;
     Some(AppControlRegistration {
@@ -149,8 +156,36 @@ impl ProjectRuntimeBridgeManager {
         ownership: Arc<DesktopProjectOwnershipManager>,
     ) -> std::io::Result<Arc<Self>> {
         let app_for_emit = app.clone();
+        let native_token = uuid::Uuid::new_v4().to_string();
+        let expected_token = native_token.clone();
         let ownership_for_emit = Arc::clone(&ownership);
         let emit: Arc<InvocationEmitter> = Arc::new(move |invocation| match &invocation {
+            ProjectRuntimeEvent::Invoke {
+                project_path,
+                tool_name,
+                input,
+                request_id,
+            } if tool_name == "__flux_native__" => {
+                if input.get("token").and_then(Value::as_str) != Some(expected_token.as_str()) {
+                    return Err(());
+                }
+                let label = if project_path.is_empty() {
+                    app_for_emit
+                        .state::<Arc<WindowManagerState>>()
+                        .resolve_target_window(&app_for_emit)
+                        .ok_or(())?
+                        .label()
+                        .to_owned()
+                } else {
+                    ownership_for_emit
+                        .host_window_for_path(project_path)
+                        .ok_or(())?
+                };
+                app_for_emit.emit_to(&label, PROJECT_RUNTIME_INVOCATION_EVENT, ProjectRuntimeEvent::Invoke {
+                    request_id: request_id.clone(), project_path: project_path.clone(),
+                    tool_name: tool_name.clone(), input: json!({"window": label, "request": input.get("request").ok_or(())?}),
+                }).map_err(|_| ())
+            }
             ProjectRuntimeEvent::Invoke { project_path, .. } => {
                 if let Some(host_label) = ownership_for_emit.host_window_for_path(project_path) {
                     app_for_emit
@@ -174,7 +209,7 @@ impl ProjectRuntimeBridgeManager {
                     let wm = app_for_ctrl.state::<Arc<WindowManagerState>>();
                     let focused = wm.last_focused_label();
                     let windows: Vec<Value> = app_for_ctrl
-                        .webview_windows()
+                        .windows()
                         .keys()
                         .filter(|label| !wm.is_standby(label))
                         .map(|label| {
@@ -205,7 +240,7 @@ impl ProjectRuntimeBridgeManager {
                         .to_protocol_string();
 
                     if let Some(label) = ownership_for_ctrl.host_window_for_path(&canonical) {
-                        if let Some(win) = app_for_ctrl.get_webview_window(&label) {
+                        if let Some(win) = app_for_ctrl.get_window(&label) {
                             focus_window(&win);
                         }
                         if let Some(req_id) = request_id {
@@ -236,7 +271,8 @@ impl ProjectRuntimeBridgeManager {
                     focus_window(&target);
                     let files = vec![canonical.clone()];
                     if wm.queue_routed_events(&target_label, &files, &[]) {
-                        let _ = app_for_ctrl.emit_to(&target_label, "open-file-from-os", &canonical);
+                        let _ =
+                            app_for_ctrl.emit_to(&target_label, "open-file-from-os", &canonical);
                     }
 
                     let deadline = Instant::now() + Duration::from_secs(8);
@@ -244,7 +280,10 @@ impl ProjectRuntimeBridgeManager {
                         if let Some(entry) = ownership_for_ctrl
                             .list_open_projects()
                             .into_iter()
-                            .find(|item| item.canonical_path.eq_ignore_ascii_case(&canonical) && item.is_connectable)
+                            .find(|item| {
+                                item.canonical_path.eq_ignore_ascii_case(&canonical)
+                                    && item.is_connectable
+                            })
                         {
                             return Ok(json!({
                                 "ok": true,
@@ -275,9 +314,11 @@ impl ProjectRuntimeBridgeManager {
                         .map_err(|_| json!({ "ok": false, "error": { "code": "PROJECT_NOT_FOUND", "message": "Project file was not found." } }))?
                         .to_protocol_string();
                     let Some(label) = ownership_for_ctrl.host_window_for_path(&canonical) else {
-                        return Err(json!({ "ok": false, "error": { "code": "PROJECT_MUST_BE_OPEN", "message": "Project is not open in desktop app." } }));
+                        return Err(
+                            json!({ "ok": false, "error": { "code": "PROJECT_MUST_BE_OPEN", "message": "Project is not open in desktop app." } }),
+                        );
                     };
-                    if let Some(win) = app_for_ctrl.get_webview_window(&label) {
+                    if let Some(win) = app_for_ctrl.get_window(&label) {
                         focus_window(&win);
                     }
                     let req_id = request_id.unwrap_or("app-focus");
@@ -324,33 +365,32 @@ impl ProjectRuntimeBridgeManager {
                         json!({ "saveFirst": save_first }),
                     )
                 }
-                _ => Err(json!({ "ok": false, "error": { "code": "INVALID_COMMAND", "message": format!("Unknown app control action: {action}") } })),
+                _ => Err(
+                    json!({ "ok": false, "error": { "code": "INVALID_COMMAND", "message": format!("Unknown app control action: {action}") } }),
+                ),
             },
         );
 
-        Self::start_with_handlers(emit, Some(app_control_handler), true)
+        Self::start_with_handlers(emit, Some(app_control_handler), Some(native_token))
     }
 
     #[cfg(test)]
     fn start_with_emitter(
         emit: impl Fn(ProjectRuntimeEvent) -> Result<(), ()> + Send + Sync + 'static,
     ) -> std::io::Result<Arc<Self>> {
-        Self::start_with_handlers(Arc::new(emit), None, false)
+        Self::start_with_handlers(Arc::new(emit), None, None)
     }
 
     fn start_with_handlers(
         emit: Arc<InvocationEmitter>,
         app_control_handler: Option<Arc<AppControlHandler>>,
-        register_control_file: bool,
+        native_token: Option<String>,
     ) -> std::io::Result<Arc<Self>> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let endpoint = format!("tcp://{}", listener.local_addr()?);
         let pending = Arc::new(Mutex::new(HashMap::new()));
-        let app_control = if register_control_file {
-            register_app_control_endpoint(&endpoint)
-        } else {
-            None
-        };
+        let app_control =
+            native_token.and_then(|token| register_app_control_endpoint(&endpoint, &token));
         let manager = Arc::new(Self {
             endpoint,
             pending: Arc::clone(&pending),
@@ -432,9 +472,14 @@ fn handle_connection(
                     if request_id.is_empty() {
                         return Err(());
                     }
-                    let project_path = canonicalize_project_path(Path::new(&project_path))
-                        .map_err(|_| ())?
-                        .to_protocol_string();
+                    let project_path = if tool_name == "__flux_native__" && project_path.is_empty()
+                    {
+                        project_path
+                    } else {
+                        canonicalize_project_path(Path::new(&project_path))
+                            .map_err(|_| ())?
+                            .to_protocol_string()
+                    };
                     let (response_sender, response_receiver) = mpsc::channel();
                     {
                         let mut pending = pending.lock().map_err(|_| ())?;

@@ -92,7 +92,6 @@ pub fn run() {
         .manage(Arc::clone(&sqlite_actor_pool))
         .manage(Arc::clone(&sqlite_migration_sessions))
         .manage(Arc::clone(&workspace_engine))
-        .manage(cmd::mcp::McpStdioManager::default())
         .manage(cmd::clipboard::SharedStageClipboard::default())
         .register_uri_scheme_protocol("flux-media", move |_ctx, request| {
             sqlite_engine::media_protocol::handle_flux_media_request_with_workspace(
@@ -117,6 +116,8 @@ pub fn run() {
                     wm.record_focus(window.label());
                 }
                 WindowEvent::Destroyed => {
+                    #[cfg(desktop)]
+                    cmd::harness::disconnect(window.label());
                     let ownership =
                         app.state::<Arc<project_ownership::DesktopProjectOwnershipManager>>();
                     wm.on_window_destroyed(app, ownership.inner(), window.label());
@@ -161,6 +162,8 @@ pub fn run() {
                 custom_drag_drop::install(app.handle().clone());
                 windows_drag_compat::install_main(app.handle().clone());
             }
+            #[cfg(desktop)]
+            cmd::harness::prewarm(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -281,18 +284,24 @@ pub fn run() {
             sqlite_engine::ws_reissue_copied_doc_ids,
             sqlite_engine::ws_list_backlinks,
             cmd::shell::run_command,
+            #[cfg(desktop)]
+            cmd::harness::harness_start,
+            #[cfg(desktop)]
+            cmd::harness::harness_preloaded,
+            #[cfg(desktop)]
+            cmd::harness_runtime::harness_check,
+            #[cfg(desktop)]
+            cmd::harness_runtime::harness_install,
+            #[cfg(desktop)]
+            cmd::harness::harness_view,
+            #[cfg(desktop)]
+            cmd::harness::harness_resize,
+            #[cfg(desktop)]
+            cmd::harness::harness_reply,
             cmd::clipboard::clipboard_set_stage,
             cmd::clipboard::clipboard_get_stage,
             cmd::clipboard::clipboard_clear_stage,
             cmd::device::get_distribution,
-            #[cfg(desktop)]
-            cmd::mcp::mcp_stdio_start,
-            #[cfg(desktop)]
-            cmd::mcp::mcp_stdio_list_tools,
-            #[cfg(desktop)]
-            cmd::mcp::mcp_stdio_call_tool,
-            #[cfg(desktop)]
-            cmd::mcp::mcp_stdio_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

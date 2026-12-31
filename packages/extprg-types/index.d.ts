@@ -21,7 +21,6 @@ import type {
 } from "react";
 import type { Camera, Eraser, LucideProps, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Decoder, Encoder } from "@msgpack/msgpack";
-import type { DefaultChatTransport, UIMessage } from "ai";
 import type { DirEntry, exists, mkdir, readDir, remove, stat } from "@tauri-apps/plugin-fs";
 import type { fetch } from "@tauri-apps/plugin-http";
 import type { join } from "@tauri-apps/api/path";
@@ -313,7 +312,7 @@ declare interface Project {
   rectangleSelect: RectangleSelect;
   stageNodeRotate: StageNodeRotate;
   complexityDetector: ComplexityDetector;
-  aiEngine: AIEngine;
+  toolReferences: ProjectToolReferences;
   copyEngine: CopyEngine;
   autoLayout: AutoLayout;
   autoLayoutFastTree: AutoLayoutFastTree;
@@ -4878,52 +4877,11 @@ declare interface TreeImporter {
   getIndentLevel(line: string, indention: number): number;
   readonly project: Project;
 }
-declare interface AIEngine {
-  references: AIObjectReferenceRegistry | undefined;
-  referencesInitialization: Promise<AIObjectReferenceRegistry> | undefined;
-  readonly requestTraceBuffer: AIRequestTraceBuffer;
+declare interface ProjectToolReferences {
   getProjectReferences(project: Project | SerializedObject<"Project">): AIObjectReferenceRegistry;
   prepareProjectReferences(project: Project | SerializedObject<"Project">): Promise<AIObjectReferenceRegistry>;
-  getRequestTraceBuffer(): AIRequestTraceBuffer;
-  createConversation(
-    project: Project | SerializedObject<"Project">,
-    references: AIObjectReferenceRegistry | SerializedObject<"AIObjectReferenceRegistry">,
-    getContextWindowTokenLimit: () => number | undefined,
-  ): {
-    references: AIObjectReferenceRegistry;
-    transport: DefaultChatTransport<UIMessage<unknown, UIDataTypes, UITools>>;
-  };
-  createChatFetch(
-    project: Project | SerializedObject<"Project">,
-    references: AIObjectReferenceRegistry | SerializedObject<"AIObjectReferenceRegistry">,
-  ): (input: string | URL | Request, init?: (RequestInit & ClientOptions) | undefined) => Promise<Response>;
-  getModels(): Promise<string[]>;
-  readRequestBody(
-    body:
-      | undefined
-      | null
-      | string
-      | ArrayBuffer
-      | SerializedObject<"ArrayBuffer">
-      | Blob
-      | SerializedObject<"Blob">
-      | ReadableStream<any>
-      | SerializedObject<"ReadableStream">
-      | ArrayBufferView<ArrayBuffer>
-      | SerializedObject<"ArrayBufferView">
-      | FormData
-      | SerializedObject<"FormData">
-      | URLSearchParams
-      | SerializedObject<"URLSearchParams">,
-  ): Promise<any>;
 }
-declare type AIMessageMetadata = {
-  inputTokens?: number;
-  outputTokens?: number;
-  totalTokens?: number;
-  lastStepInputTokens?: number;
-  lastStepOutputTokens?: number;
-};
+
 declare type AIEdgeRef = `e${number}`;
 declare type AINodeRef = `n${number}`;
 declare type AIObjectRef = AINodeRef | AIEdgeRef;
@@ -4954,7 +4912,6 @@ declare type AIObjectReferenceSnapshot = {
   nextEdgeRef: number;
 };
 declare type AIObjectRefKind = "node" | "edge";
-declare type AIRequestTraceCallKind = "agent" | "memory-summary" | "unknown";
 /**
  * 舞台场景复杂度检测器
  */
@@ -5747,13 +5704,7 @@ declare const settingsSchema: ZodObject<
     persistentDragToConnectMindMapAligned: ZodDefault<ZodBoolean>;
     enableTextSelectionContextMenu: ZodDefault<ZodBoolean>;
     enableCtrlWheelRotateStructure: ZodDefault<ZodBoolean>;
-    aiApiBaseUrl: ZodDefault<ZodString>;
-    aiApiKey: ZodDefault<ZodString>;
-    aiModel: ZodDefault<ZodString>;
-    aiCustomHeaders: ZodDefault<ZodString>;
-    aiContextWindow: ZodDefault<ZodNumber>;
-    aiShowTokenCount: ZodDefault<ZodBoolean>;
-    aiAutoApproveMcpTools: ZodDefault<ZodBoolean>;
+    aiHarnessFullAccess: ZodDefault<ZodBoolean>;
     mouseRightDragBackground: ZodDefault<ZodUnion<readonly [ZodLiteral<"cut">, ZodLiteral<"moveCamera">]>>;
     enableSpaceKeyMouseLeftDrag: ZodDefault<ZodBoolean>;
     enableDragAutoAlign: ZodDefault<ZodBoolean>;

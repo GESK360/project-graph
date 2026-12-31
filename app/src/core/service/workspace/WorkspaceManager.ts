@@ -148,7 +148,10 @@ export class WorkspaceManagerClass {
     await this.startWatching();
     if (WorkspaceClient.isAvailable()) {
       this.indexOpenedRoot = root;
-      void WorkspaceClient.openWorkspace(root).catch(() => {});
+      void WorkspaceClient.openWorkspace(root).catch((error) => {
+        if (this.indexOpenedRoot === root) this.indexOpenedRoot = undefined;
+        toast.error(String(error));
+      });
     }
     this.emit("root-change");
     this.emit("change");
@@ -187,7 +190,10 @@ export class WorkspaceManagerClass {
     }
     if (WorkspaceClient.isAvailable() && this.indexOpenedRoot !== root) {
       this.indexOpenedRoot = root;
-      void WorkspaceClient.openWorkspace(root).catch(() => {});
+      void WorkspaceClient.openWorkspace(root).catch((error) => {
+        if (this.indexOpenedRoot === root) this.indexOpenedRoot = undefined;
+        toast.error(String(error));
+      });
     }
     if (this.watchingRoot === root && (this.unwatch || this.watchTask || this.watchUnavailableRoot === root)) {
       return;
@@ -631,6 +637,7 @@ export class WorkspaceManagerClass {
     await DocClient.releasePath(source);
     await this.writeSnapshot(source, true);
     await copyFile(versionPath, source);
+    await this.prunePageSnapshots(source);
     if (WorkspaceClient.isAvailable()) {
       await WorkspaceClient.syncFile(source).catch(() => {});
     }
@@ -1082,7 +1089,8 @@ export class WorkspaceManagerClass {
     await mkdir(dir, { recursive: true });
     this.snapshotTimes.set(source, now);
     await copyFile(source, WorkspacePaths.join(dir, `${formatVersionId(now)}.prg`));
-    await this.pruneVersions(dir);
+    // 恢复最早的版本时，保护快照可能挤掉正在读取的文件，待覆盖完成后再清理。
+    if (!force) await this.pruneVersions(dir);
   }
 
   private async pruneVersions(dirPath: string): Promise<void> {

@@ -368,12 +368,14 @@ export default function RightToolbar({
 
   useEffect(() => {
     const load = async () => setSidebarItems(await QuickSettingsManager.getSidebarItems());
+    const unsubscribe = QuickSettingsManager.subscribe(setSidebarItems);
     void load();
     const interval = setInterval(load, 5000);
     window.addEventListener("focus", load);
 
     return () => {
       clearInterval(interval);
+      unsubscribe();
       window.removeEventListener("focus", load);
     };
   }, []);

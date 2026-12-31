@@ -113,7 +113,82 @@ ribbon:
   select: 選擇
   draw: 繪圖
   drawingToolsHint: 畫筆、顏色同橡皮擦設定仍然喺右邊工具列。
-  aiPlaceholder: AI 工具暫時未開放。
+  aiTools:
+    harness: AI 小幫手
+    unbound: 尚未綁定畫布
+    boundCanvas: 固定
+    followCanvas: 跟隨目前畫布
+    globalScope: 全域 · 請先選擇或 @ 指定畫布
+    chooseCanvas: 首次傳送時綁定目前畫布，之後可手動改綁
+    edgeReview:
+      all: 整張畫布 · 刪除全部 {{amount}} 條一般連線
+      selected: 刪除選取的 {{amount}} 條一般連線
+      between_selected: 刪除所選節點之間的 {{amount}} 條一般連線
+      refs: 刪除指定的 {{amount}} 條一般連線
+      undo: 保留節點，略過受保護的連線。可一次復原。
+    focusCanvas: 回到這個對話綁定的畫布
+    stopNative: 停止本輪原生操作
+    canvasClosed: 畫布已關閉
+    summarize: 摘要畫布
+    rewrite: 潤飾節點
+    expandTree: 延伸分支
+    layout: 整理版面
+    cells: 整理多維表格
+    organize: 整理檔案樹
+    close: 關閉
+    preparing: 正在準備內建 AI，首次使用需要連網下載，可能需要幾分鐘…
+    starting: 正在啟動內建 DeepSeek Harness…
+    draftHint: 可以先寫下問題，AI 就緒後填入對話…
+    transferDraft: 填入對話
+    failed: 無法啟動內建 AI。請檢查網路和磁碟空間後重試。若更新失敗，重試將使用上次可用的版本。
+    versions: 版本管理
+    check: 檢查更新
+    checkFailed: 暫時無法取得官方版本，請檢查網路後重試。
+    available: 可更新至 {{version}}
+    latest: 官方預設版
+    next: 官方預覽版
+    current: 使用中
+    install: 安裝
+    installing: 正在安裝…
+    installFailed: 安裝失敗，請檢查網路和磁碟空間並重新檢查更新。目前版本未變更。
+    restartHint: 已安裝 {{version}}。重啟內建 AI 會中斷進行中的工作，請先儲存尚未送出的內容。畫布會保持開啟。
+    restartAI: 重啟 AI 並切換
+    retry: 重新連線
+    copy: 複製指令
+    copied: 已複製指令
+    review: 確認這次的修改
+    cancel: 取消
+    approve: 允許這一次
+    operations:
+      header_table: 編輯表頭節點
+      clear_edges: 批次刪除連線
+      orient_edges: 調整連線方向和樹狀排版
+      arrange_nodes: 排列節點與整理連線
+      draw_strokes: 用畫筆繪製
+      delete_edges: 刪除指定連線
+      import_images: 匯入本機圖片到畫布
+      import_text: 匯入文字到畫布
+      export_canvas: 將畫布匯出到新檔案
+      edit_settings: 修改軟體設定
+      shortcuts: 快速鍵與速查表
+      edit_sidebar: 畫筆與右側欄
+      app_settings: 應用程式偏好設定
+      gui_command: 執行介面命令
+      workspace_control: 管理工作空間
+      workspace_table: 更新工作區多維表格
+      manage_views: 修改表格檢視、儀表板或共用欄位
+      design_canvas: 修改畫布排版、物件或連線
+      organize_tree: 整理工作區檔案樹
+      create_folder: 新增資料夾
+      move: 移動頁面或資料夾
+      rename: 重新命名頁面或資料夾
+    prompts:
+      summarize: 用 Flux Graph 工具摘要選取的節點，沒有選取時就摘要目前畫布。列出重點、關係和待辦事項，保留原文。
+      rewrite: 用 Flux Graph 工具直接潤飾選取的節點，保留原意、數字和專有名詞。沒選取時先問我。
+      expandTree: 用 Flux Graph 工具為選取的節點新增 3 到 5 個子節點並連線，避免重疊。沒選取時先問我。
+      layout: 用 Flux Graph 工具整理選取節點的版面，保留連線和群組，檢查是否重疊。沒選取時先問我。
+      cells: 用 Flux Graph 工具讀取目前多維表格的欄位和範例資料，分類並批次補齊有依據的缺漏值。
+      organize: 用 organize_tree 讀取目前的檔案樹，批次新增資料夾、搬移和重新命名，保留所有頁面。
   selectNode: 請先揀至少一個文字節點或者分組框。
   selectedCount: 已揀 {{count}} 項
   outlineTitle: 大綱
@@ -843,7 +918,7 @@ settings:
   categories:
     ai:
       title: AI
-      api: API
+      api: DeepSeek Harness
     automation:
       title: 自動化
       autoNamer: 自動命名
@@ -1882,32 +1957,9 @@ settings:
       傳送的資料僅用於統計，不會包含您的個人隱私資訊
 
       您的資料會在中國香港的雲端伺服器上儲存，不會傳送到國外'
-  aiApiBaseUrl:
-    title: AI API 地址
-    description: 目前僅支援 OpenAI 格式的 API
-  aiApiKey:
-    title: AI API 密钥
-    description: '密钥将会明文存储在本地
-
-      '
-  aiModel:
-    title: AI 模型
-  aiCustomHeaders:
-    title: AI 請求標頭
-    description: |
-      一行一個請求標頭，格式係「名稱: 值」，以 # 開頭嗰啲會唔理
-      例如 OpenCode 推理 API 要：x-opencode-org-id: 你嘅組織ID
-  aiContextWindow:
-    title: AI 上下文視窗大小
-    description: 輸入 0 時自動從 OpenRouter 取得；其他相容服務可手動填寫模型的上下文 token 上限
-  aiShowTokenCount:
-    title: 顯示 AI 消耗的token數
-    description: |
-      啟用後，在 AI 操作時顯示消耗的token數
-  aiAutoApproveMcpTools:
-    title: 自動批准 MCP 工具
-    description: |
-      開啟後，MCP 工具不用逐次確認就可以執行。本機 stdio 程序第一次啟動時仍然需要另外確認。
+  aiHarnessFullAccess:
+    title: AI 原生操作完整權限
+    description: 預設開啟。允許 AI 直接刪除節點和連線、修改表格、管理檔案及變更常用設定。關閉後，敏感操作會要求確認。
   textIntegerLocationAndSizeRender:
     title: 文字整數位置和大小渲染
     description: '開啟後，一切文字的大小和位置都是整數，以節省渲染效能。
@@ -2343,9 +2395,6 @@ controlSettingsGroup:
   openAIPanel:
     title: 打開AI面板
     description: 打開AI助手面板
-  openAITools:
-    title: 打開AI工具
-    description: 打開AI工具窗口
   openAboutWindow:
     title: 關於窗口
     description: 打開關於Project Graph的窗口

@@ -49,9 +49,6 @@ vi.mock("@/core/Tab", () => ({
 }));
 vi.mock("@/core/service/Settings", () => ({
   Settings: {
-    aiApiBaseUrl: "",
-    aiApiKey: "",
-    aiModel: "",
     isEnableEntityCollision: false,
     isEnableSectionCollision: false,
     maxPastedImageSize: 0,
@@ -86,7 +83,7 @@ vi.mock("@/core/service/dataManageService/aiEngine/AIProjectReferenceStore", () 
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
-import { AIEngine } from "@/core/service/dataManageService/aiEngine/AIEngine";
+import { ProjectToolReferences } from "@/core/service/dataManageService/aiEngine/ProjectToolReferences";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { AIProjectReferenceStore } from "@/core/service/dataManageService/aiEngine/AIProjectReferenceStore";
@@ -166,7 +163,7 @@ function createLiveProject(canonicalPath = "/projects/graph.prg", restoreReferen
   const project = new Project(URI.file(canonicalPath));
   Object.defineProperty(project, "canonicalProjectPath", { configurable: true, value: canonicalPath });
   project.loadService(LiveStageManager);
-  project.loadService(AIEngine);
+  project.loadService(ProjectToolReferences);
   Object.assign(project, {
     historyManager: {
       recordStep: vi.fn(() => {
@@ -178,7 +175,7 @@ function createLiveProject(canonicalPath = "/projects/graph.prg", restoreReferen
     },
   });
   project.stage = [node];
-  const references = project.aiEngine.getProjectReferences(project);
+  const references = project.toolReferences.getProjectReferences(project);
   if (restoreReference) {
     references.restoreSnapshot({
       entries: [{ ref: "n7", uuid: node.uuid }],
@@ -419,9 +416,9 @@ describe("Open Project Runtime Host", () => {
 
   it("does not execute a queued destructive invocation cancelled before dequeue", async () => {
     const fixture = createLiveProject();
-    const references = fixture.project.aiEngine.getProjectReferences(fixture.project);
+    const references = fixture.project.toolReferences.getProjectReferences(fixture.project);
     let releasePreparation: ((value: typeof references) => void) | undefined;
-    vi.spyOn(fixture.project.aiEngine, "prepareProjectReferences")
+    vi.spyOn(fixture.project.toolReferences, "prepareProjectReferences")
       .mockReturnValueOnce(
         new Promise((resolve) => {
           releasePreparation = resolve;
@@ -474,7 +471,7 @@ describe("Open Project Runtime Host", () => {
 
   it("classifies live subscription release failure as Runtime Host cleanup failure", async () => {
     const fixture = createLiveProject();
-    const references = fixture.project.aiEngine.getProjectReferences(fixture.project);
+    const references = fixture.project.toolReferences.getProjectReferences(fixture.project);
     vi.spyOn(references, "subscribe").mockReturnValue(() => {
       throw new Error("unsubscribe failed");
     });
@@ -500,7 +497,7 @@ describe("Open Project Runtime Host", () => {
         },
       },
     } as never);
-    const references = fixture.project.aiEngine.getProjectReferences(fixture.project);
+    const references = fixture.project.toolReferences.getProjectReferences(fixture.project);
     vi.spyOn(references, "subscribe").mockReturnValue(() => {
       throw new Error("unsubscribe failed");
     });
@@ -938,7 +935,7 @@ describe("Open Project Runtime Host", () => {
 
       fixture.node.isSelected = false;
       fixture.project.projectState = ProjectState.Saved;
-      const partialFailure = await runCli(
+      const invalidSelection = await runCli(
         "tool",
         "invoke",
         "select_objects",
@@ -947,6 +944,7 @@ describe("Open Project Runtime Host", () => {
         "--input",
         '{"refs":["n1","n99"]}',
       );
+      expect(fixture.node.isSelected).toBe(false);
       const mutation = await runCli(
         "tool",
         "invoke",
@@ -965,7 +963,7 @@ describe("Open Project Runtime Host", () => {
       expect(JSON.parse(viewport.stdout)).toEqual({
         nodes: [expect.objectContaining({ ref: "n1", position: { x: 10, y: 20 } })],
       });
-      expect(partialFailure).toMatchObject({
+      expect(invalidSelection).toMatchObject({
         status: 1,
         stdout: "",
         stderr: '{"code":"unknown_ref","message":"Project Object Reference does not exist.","details":{"ref":"n99"}}\n',
@@ -975,7 +973,7 @@ describe("Open Project Runtime Host", () => {
         stdout: '{"deletedNodeCount":1,"deletedAssociationCount":0}\n',
         stderr: "",
       });
-      expect(fixture.node.isSelected).toBe(true);
+      expect(fixture.node.isSelected).toBe(false);
       expect(fixture.project.stage).toEqual([]);
       expect(fixture.project.projectState).toBe(ProjectState.Unsaved);
       expect(readFileSync(projectPath)).toEqual(persistedBefore);

@@ -17,6 +17,42 @@ import {
   type TableViewSchema,
 } from "@/types/table";
 import type { StageTableRow, StageTableRowKind } from "./StageTableService";
+import type { TableDataSource } from "./TableDataSource";
+
+export async function readDashboardRows(source: TableDataSource, valid: () => boolean) {
+  if (source.scopeKind === "single_doc") return source.getAllRowsSync();
+  const scope = JSON.stringify(source.getScope?.());
+  const rows: StageTableRow[] = [];
+  const seen = new Set<string>();
+  let total: number | undefined;
+  do {
+    if (!valid()) throw new Error("仪表盘已切换。");
+    const page = await source.queryPage({
+      offset: rows.length,
+      limit: 500,
+      filters: [],
+      filterGroup: null,
+      sort: null,
+    });
+    if (
+      !valid() ||
+      JSON.stringify(source.getScope?.()) !== scope ||
+      (total !== undefined && total !== page.totalCount) ||
+      page.offset !== rows.length ||
+      (!page.rows.length && rows.length < page.totalCount)
+    )
+      throw new Error("仪表盘来源在读取期间变化，请刷新。");
+    total = page.totalCount;
+    for (const row of page.rows) {
+      const key = JSON.stringify([row.docId, row.uuid]);
+      if (!row.docId || seen.has(key)) throw new Error("仪表盘来源缺失或重复，请刷新工作空间。");
+      seen.add(key);
+      rows.push(row);
+    }
+  } while (rows.length < total);
+  if (rows.length !== total) throw new Error("仪表盘行数与数据源不一致。");
+  return rows;
+}
 
 export interface DashboardCategoryBucket {
   key: string;

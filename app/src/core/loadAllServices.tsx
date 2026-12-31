@@ -49,7 +49,7 @@ import { StageExport } from "@/core/service/dataGenerateService/stageExportEngin
 import { StageExportPng } from "@/core/service/dataGenerateService/stageExportEngine/StageExportPng";
 import { StageExportSvg } from "@/core/service/dataGenerateService/stageExportEngine/StageExportSvg";
 import { StageImport } from "@/core/service/dataGenerateService/stageImportEngine/stageImportEngine";
-import { AIEngine } from "@/core/service/dataManageService/aiEngine/AIEngine";
+import { ProjectToolReferences } from "@/core/service/dataManageService/aiEngine/ProjectToolReferences";
 import { ComplexityDetector } from "@/core/service/dataManageService/ComplexityDetector";
 import { ContentSearch } from "@/core/service/dataManageService/contentSearchEngine/contentSearchEngine";
 import { CopyEngine } from "@/core/service/dataManageService/copyEngine/copyEngine";
@@ -117,7 +117,7 @@ export function loadAllServicesBeforeInit(project: Project): void {
   project.loadService(RectangleSelect);
   project.loadService(StageNodeRotate);
   project.loadService(ComplexityDetector);
-  project.loadService(AIEngine);
+  project.loadService(ProjectToolReferences);
   project.loadService(CopyEngine);
   project.loadService(AutoLayout);
   project.loadService(AutoLayoutFastTree);

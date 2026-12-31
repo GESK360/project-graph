@@ -17,7 +17,3 @@ export function getCliDesktopAcceptanceImage(): Blob | undefined {
     { type: "image/png" },
   );
 }
-
-export function getCliDesktopAcceptanceRecognition(): string | undefined {
-  return enabled ? "desktop acceptance image" : undefined;
-}

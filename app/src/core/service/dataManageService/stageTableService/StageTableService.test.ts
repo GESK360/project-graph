@@ -80,6 +80,7 @@ import { ArcEdge } from "@/core/stage/stageObject/association/ArcEdge";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
 import { ConnectPoint } from "@/core/stage/stageObject/entity/ConnectPoint";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { SvgNode } from "@/core/stage/stageObject/entity/SvgNode";
 import { PenStroke, PenStrokeSegment } from "@/core/stage/stageObject/entity/PenStroke";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
@@ -95,6 +96,14 @@ import {
   type PrgTableData,
 } from "@/types/table";
 import { StageTableService } from "./StageTableService";
+import { SingleFileTableSource } from "./TableDataSource";
+import { classifyCanvas } from "../aiEngine/CanvasClassification";
+import { designCanvas } from "../aiEngine/CanvasDesign";
+import { manageViews } from "../aiEngine/TableViews";
+import { editCells, editTextNodes } from "../aiEngine/FastEdits";
+
+vi.mock("@/core/service/workspace/WorkspaceManager", () => ({ WorkspaceManager: { root: null } }));
+vi.mock("@/core/service/workspace/WorkspacePageOps", () => ({}));
 
 // Make sure Vector, Color, Rectangle, Line are registered for @graphif/serializer roundtrips
 void new Vector(0, 0);
@@ -162,6 +171,253 @@ function createTestHarness() {
     camera: Camera;
   };
 }
+
+describe("native AI batches", () => {
+  it("groups only selected integers, handles repeated endpoints and rolls back a failed attachment", async () => {
+    const p = createTestHarness();
+    const nodes = ["100", "0", "100", "300", "99", "200", "100"].map((text, i) => {
+      const node = new TextNode(p as never, {
+        uuid: "number-" + i,
+        text,
+        collisionBox: new CollisionBox([new Rectangle(new Vector(120 * i, 0), new Vector(80, 50))]),
+      });
+      node.isSelected = i !== 6;
+      return node;
+    });
+    p.stage.push(...nodes);
+    p.stageManager.updateReferences();
+    p.historyManager.clearHistory();
+    vi.spyOn(p.camera, "resetByRectangle").mockImplementation(() => {});
+    const record = vi.spyOn(p.historyManager, "recordStep");
+    const before = nodes.map((n) => n.rectangle.location.clone());
+    const group = (end = 300) =>
+      classifyCanvas(p as never, { selectedOnly: true, interval: { start: 0, step: 100, end } }, false);
+    await expect(group(200)).rejects.toThrow("覆盖所有数字");
+    const attach = p.sectionInOutManager.attachEntityToSection.bind(p.sectionInOutManager);
+    const fault = vi
+      .spyOn(p.sectionInOutManager, "attachEntityToSection")
+      .mockImplementationOnce(attach)
+      .mockReturnValueOnce(false);
+    await expect(group()).rejects.toThrow("分组失败");
+    fault.mockRestore();
+    expect(record).not.toHaveBeenCalled();
+    expect(p.stageManager.getSections()).toHaveLength(0);
+    expect(nodes.every((n, i) => !n.parentSection && n.rectangle.location.equals(before[i]))).toBe(true);
+    await expect(group()).resolves.toMatchObject({ verified: true, nodes: 6, upper: 300 });
+    expect(p.stageManager.getSections().map((frame) => frame.children.map((n) => (n as TextNode).text))).toEqual([
+      ["0", "99"],
+      ["100", "100"],
+      ["200", "300"],
+    ]);
+    expect(nodes[6].parentSection).toBeFalsy();
+    expect(nodes[6].rectangle.location.equals(before[6])).toBe(true);
+    expect(record).toHaveBeenCalledOnce();
+  });
+
+  it("classifies 100 nodes around a locked section, retaining data and undoing the batch once", async () => {
+    const p = createTestHarness();
+    const nodes = Array.from(
+      { length: 100 },
+      (_, i) =>
+        new TextNode(p as never, {
+          uuid: String(i),
+          text: "节点 " + i,
+          tableFields: { score: i },
+          collisionBox: new CollisionBox([new Rectangle(new Vector(0, i * 100), new Vector(100 + i, 40 + (i % 8)))]),
+        }),
+    );
+    const child = new TextNode(p as never, {
+      uuid: "child",
+      text: "原文",
+      collisionBox: new CollisionBox([new Rectangle(new Vector(280, 0), new Vector(150, 100))]),
+    });
+    const locked = new Section(p as never, { uuid: "locked", text: "锁定", locked: true, children: [child] });
+    p.stage.push(...nodes, child, locked);
+    p.stageManager.updateReferences();
+    p.historyManager.clearHistory();
+    vi.spyOn(p.camera, "resetByRectangle").mockImplementation(() => {});
+    const step = vi.spyOn(p.historyManager, "recordStep");
+    const data = () =>
+      nodes.map((n) => {
+        const current = p.stageManager.get(n.uuid) as TextNode;
+        return [current.uuid, current.text, current.tableFields.score];
+      });
+    const before = data();
+    const fixed = serialize([child, locked]);
+    const groups = Array.from({ length: 5 }, (_, i) =>
+      Array.from({ length: i === 4 ? 19 : 20 }, (_, j) => 2 + 20 * i + j),
+    );
+    const read = await classifyCanvas(p as never, {}, false);
+    expect(read).toMatchObject({ skipped: 2 });
+    const result = await classifyCanvas(p as never, { ticket: read.ticket, root: 1, groups, frames: true }, false);
+    expect(result.frames).toHaveLength(5);
+    expect(
+      p.stageManager
+        .getSections()
+        .filter((s) => s !== locked)
+        .flatMap((s) => s.children),
+    ).toHaveLength(99);
+    expect(result).toMatchObject({ nodes: 100, edges: 99, verified: true, overlaps: 0 });
+    expect(data()).toEqual(before);
+    expect(serialize([child, locked])).toEqual(fixed);
+    const rects = [...nodes, locked].map((n) => n.collisionBox.getRectangle());
+    expect(rects.some((r, i) => rects.slice(i + 1).some((other) => r.isCollideWith(other)))).toBe(false);
+    expect(step).toHaveBeenCalledTimes(1);
+    p.historyManager.undo();
+    expect(p.stageManager.getSections().map((s) => s.uuid)).toEqual(["locked"]);
+    expect(p.stageManager.getEdges()).toHaveLength(0);
+    expect(data()).toEqual(before);
+    expect(nodes.map((n) => p.stageManager.get(n.uuid)!.collisionBox.getRectangle().top)).toEqual(
+      nodes.map((_, i) => 100 * i),
+    );
+  });
+
+  it("formats ranges and commits layout, anchors and direction together, rejecting collisions", async () => {
+    const p = createTestHarness();
+    const a = new TextNode(p as never, { uuid: "a", text: "A🚀B" });
+    const b = new TextNode(p as never, { uuid: "b", text: "B" });
+    p.stage.push(a, b);
+    p.stageManager.updateReferences();
+    const edge = p.nodeConnector.connectConnectableEntity(a, b)!;
+    p.historyManager.clearHistory();
+    await expect(
+      editTextNodes(p as never, { apply: { scope: "all", ranges: [{ from: 1, to: 2, style: { italic: true } }] } }),
+    ).rejects.toThrow("富文本");
+    const text = await editTextNodes(p as never, {});
+    await editTextNodes(p as never, {
+      ticket: text.ticket,
+      changes: [
+        {
+          ids: [1],
+          style: { size: 36 },
+          borderStyle: "dashed",
+          ranges: [{ from: 1, to: 3, style: { hyperlink: "https://example.com", italic: true } }],
+        },
+      ],
+    });
+    expect(a.textRuns).toMatchObject([{ from: 1, to: 3, style: { italic: true, hyperlink: "https://example.com" } }]);
+    const design = (args: unknown) => designCanvas(p as never, args, false, LineEdge);
+    const { ticket } = await design({});
+    const step = vi.spyOn(p.historyManager, "recordStep");
+    await design({
+      ticket,
+      layout: { mode: "flow", ids: ["a", "b"] },
+      edges: [
+        { id: edge.uuid, reverse: true, text: "反向", lineType: "dashed", sourceRate: [1, 0.5], targetRate: [0, 0.5] },
+      ],
+    });
+    expect(edge.source).toBe(b);
+    expect(edge.target).toBe(a);
+    expect(edge.sourceRectangleRate.x).toBe(1);
+    expect(edge.targetRectangleRate.x).toBe(0);
+    expect(b.rectangle.right).toBeLessThan(a.rectangle.left);
+    const second = await design({});
+    await expect(
+      design({
+        ticket: second.ticket,
+        layout: { mode: "left", ids: ["a", "b"] },
+        edges: [{ id: edge.uuid, reverse: true }],
+      }),
+    ).rejects.toThrow("重叠");
+    expect(edge.source).toBe(b);
+    expect(b.rectangle.right).toBeLessThan(a.rectangle.left);
+    expect(step).toHaveBeenCalledTimes(1);
+    p.historyManager.undo();
+    expect(p.stageManager.getEdges()[0].source.uuid).toBe("a");
+  });
+
+  it("centers tree parents, rejects cycles and checks scaled artwork against fixed obstacles", async () => {
+    const p = createTestHarness();
+    const [a, b, c] = ["a", "b", "c"].map((uuid) => new TextNode(p as never, { uuid, text: uuid }));
+    const svg = new SvgNode(p as never, {
+      collisionBox: new CollisionBox([new Rectangle(new Vector(1000, 0), new Vector(100, 100))]),
+    });
+    svg.originalSize = new Vector(100, 100);
+    p.stage.push(a, b, c, svg);
+    p.stageManager.updateReferences();
+    p.nodeConnector.connectConnectableEntity(a, b);
+    p.nodeConnector.connectConnectableEntity(a, c);
+    const run = (input: unknown) => designCanvas(p as never, input, false, LineEdge);
+    const read = async () => (await run({})).ticket;
+    const layout = { ids: ["a", "b", "c"], mode: "tree", origin: [1200, 0] };
+    await run({ ticket: await read(), layout });
+    expect(a.rectangle.center.y).toBeCloseTo((b.rectangle.center.y + c.rectangle.center.y) / 2);
+    const object = { id: svg.uuid, scale: 3 };
+    await expect(run({ ticket: await read(), object })).rejects.toThrow("重叠");
+    expect(svg.scale).toBe(1);
+    await run({ ticket: await read(), object: { ...object, scale: 1.5 } });
+    expect(svg.collisionBox.getRectangle().width).toBe(150);
+    const oldTicket = await read();
+    p.nodeConnector.connectConnectableEntity(b, a);
+    await expect(run({ ticket: oldTicket, layout })).rejects.toThrow("重新读取");
+    await expect(run({ ticket: await read(), layout })).rejects.toThrow("环");
+  });
+
+  it("uses seven native views, edits only matching rows and checks the dashboard against its source", async () => {
+    const p = createTestHarness();
+    const source = new SingleFileTableSource(p as never);
+    const score = p.stageTable.addCustomColumn({ name: "分数", type: "number" });
+    const date = p.stageTable.addCustomColumn({ name: "日期", type: "date" });
+    const status = p.stageTable.addCustomColumn({ name: "状态", type: "select" });
+    const rows = [10, 20, 30].map(
+      (value, i) => new TextNode(p as never, { uuid: String(i), text: "row " + i, tableFields: { [score.id]: value } }),
+    );
+    p.stage.push(...rows);
+    p.stageManager.updateReferences();
+    const call = (args: unknown) =>
+      manageViews(
+        source,
+        p,
+        args,
+        async () => true,
+        () => {},
+        () => {},
+        p as never,
+      );
+    const create = async (type: string, extra = {}) =>
+      call({ ticket: (await call({})).ticket, create: { type, name: "测试" + type }, ...extra });
+    await create("kanban", { config: { kanban: { groupByColumnId: status.id } } });
+    await create("gantt", { config: { gantt: { startDateColumnId: date.id } } });
+    await create("gallery", { config: { gallery: { cardSize: "large" } } });
+    await create("calendar", { config: { calendar: { dateColumnId: date.id } } });
+    await create("spaced_repetition", { config: { spacedRepetition: { columns: 3 } } });
+    const table = await create("table", {
+      conditions: [{ columnId: score.id, operator: "gte", value: "20" }],
+      sort: { columnId: score.id, direction: "desc" },
+      columns: [{ id: score.id, visible: true, width: 180 }],
+      freeze: score.id,
+    });
+    const cells = (args: unknown) =>
+      editCells(
+        p as never,
+        undefined,
+        args,
+        async () => true,
+        () => true,
+        source,
+      );
+    const read = await cells({});
+    expect(read.rows).toMatchObject([{ uuid: "2" }, { uuid: "1" }]);
+    await cells({ ticket: read.ticket, updates: [{ rows: [1], cells: { 分数: 45 } }] });
+    expect(rows.map((r) => r.tableFields[score.id])).toEqual([10, 20, 45]);
+    const dashboard = await create("dashboard", {
+      widgets: [
+        { type: "metric", title: "合计", aggregation: "sum", columnId: score.id },
+        { type: "bar", title: "分布", categoryColumnId: "name" },
+        { type: "metric", title: "全部", sourceViewId: "all" },
+      ],
+    });
+    expect(dashboard.stats).toMatchObject({
+      sourceRows: 3,
+      widgets: [
+        { matched: 2, metric: 65, sourceViewId: table.active.id },
+        { matched: 2, categoryCount: 2 },
+        { matched: 3, metric: 3 },
+      ],
+    });
+    await expect(call({ ticket: (await call({})).ticket, deleteView: table.active.id })).rejects.toThrow("引用");
+  });
+});
 
 describe("table root relations", () => {
   it("reuses computed rows across chart reads and refreshes them on a formula or stage change", () => {
@@ -1092,6 +1348,22 @@ describe("StageTableService & .prg v2.8.0", () => {
     const normalized = normalizeTableData(JSON.parse(JSON.stringify(project.table)));
     expect(normalized.views.length).toBe(project.table.views.length);
     expect(normalized.views.map((v) => v.type)).toEqual(["table", "kanban", "kanban", "gantt", "gallery", "calendar"]);
+  });
+
+  it("commits a 100-row fill once and refreshes the formula cache once", () => {
+    const project = createTestHarness();
+    const col = project.stageTable.addCustomColumn({ name: "分值", type: "number" });
+    const rows = Array.from({ length: 100 }, (_, i) => project.stageTable.createRow({ text: "任务" + i })!);
+    const step = vi.spyOn(project.historyManager, "recordStep");
+    const refresh = vi.spyOn(project.stageTable, "syncFormulaCacheIncremental");
+    step.mockClear();
+    refresh.mockClear();
+    expect(
+      project.stageTable.updateRowsCustomFields(rows.map(({ uuid }, i) => ({ uuid, patch: { [col.id]: i } }))),
+    ).toEqual(rows.map((row) => row.uuid));
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(rows.every((r, i) => r.entity!.tableFields[col.id] === i)).toBe(true);
   });
 
   it("creates rows on canvas with prefilled fields and atomically updates multiple fields", () => {

@@ -100,7 +100,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
     }
 
     // 注册UI级别快捷键
-    KeyBindsUI.registerAllUIKeyBinds();
+    void KeyBindsUI.registerAllUIKeyBinds();
     KeyBindsUI.uiStartListen();
 
     // 在捕获阶段禁止浏览器/WebView 原生右键菜单，但允许 Radix ContextMenu 处理自己的触发区域。
@@ -231,6 +231,13 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
       globalShortcutManager.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isStandby)
+      void import("@/core/OpenProjectRuntimeHost").then(({ ensureOpenProjectRuntimeBridgeListener }) =>
+        ensureOpenProjectRuntimeBridgeListener(),
+      );
+  }, [isStandby]);
 
   useEffect(() => {
     setIsClassroomMode(Settings.isClassroomMode);
@@ -614,6 +621,7 @@ export default function App({ initialStandby = false }: { initialStandby?: boole
 
           {/* 右键菜单 */}
           <ContextMenu
+            canvas
             modal={false}
             onOpenChange={(open) => {
               if (!open) {

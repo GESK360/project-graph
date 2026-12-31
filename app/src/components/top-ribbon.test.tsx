@@ -65,7 +65,7 @@ vi.mock("./global-menu-content", () => ({
   WorkspaceToggleButton: () => <button>workspace</button>,
 }));
 vi.mock("jotai", () => ({ useAtomValue: () => mock.tab }));
-vi.mock("@/state", () => ({ activeResourceTabAtom: {} }));
+vi.mock("@/state", () => ({ activeResourceTabAtom: {}, activeDockedTabAtom: {} }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@/core/Project", () => ({ Project: class {}, service: () => (target: unknown) => target }));
 vi.mock("@/core/service/Settings", () => ({
@@ -211,7 +211,10 @@ it("opens one tab at a time, collapses on double click and restores the last tab
   await click("expand");
   expect(host.querySelector("nav")).toBeTruthy();
   await click("sections.ai");
-  expect(host.querySelector('[role="tabpanel"]')?.textContent).toBe("aiPlaceholder");
+  const openHarness = vi.fn();
+  window.addEventListener("flux-open-harness", openHarness, { once: true });
+  await click("aiTools.cells");
+  expect(openHarness.mock.calls[0][0].detail).toBe("aiTools.prompts.cells");
   await click("sections.drawing");
   await click("triangle");
   const ink = project.controller.ink;

@@ -16,7 +16,6 @@ const closedProjectCapabilities = new Set<BuiltInToolCapability>([
   "image",
   "settings",
   "network",
-  "model",
   "abort-signal",
   "table",
 ]);

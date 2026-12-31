@@ -6,6 +6,8 @@ import { Entity } from "@/core/stage/stageObject/abstract/StageEntity";
 import type { StageObject } from "@/core/stage/stageObject/abstract/StageObject";
 import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox";
 import { ImageNode } from "@/core/stage/stageObject/entity/ImageNode";
+import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
+import { headerInfo } from "./HeaderTableTool";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
 import { MediaNode } from "@/core/stage/stageObject/entity/MediaNode";
 import { PenStroke } from "@/core/stage/stageObject/entity/PenStroke";
@@ -15,12 +17,12 @@ import { extractPlainTextFromDetails, serializeColumnToV3Record } from "@/core/s
 import { type TableCellValue } from "@/types/table";
 import { Color, Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
+import { getOriginalNameOf } from "virtual:original-class-name";
 import type { BuiltInToolExecutor } from "./BuiltInToolRegistry";
 import { findFirstImageInChildren } from "./imageNodeFinder";
 import type { ImageOrientation, OpenverseImageCandidate } from "./OpenverseImageSearch";
-import { parseAIRequestHeaders } from "./AIRequestHeaders";
-import { resolveHttpRequestBody } from "./AIHttpBody";
 import { clusterPenStrokes, type PenStrokeClusterInput } from "./penStrokeClustering";
+import { arrangeChildren } from "./BranchLayout";
 
 const builtInToolExecutorLoaders: Record<string, () => BuiltInToolExecutor> = {};
 
@@ -40,11 +42,12 @@ function toAgentObjectInfo(object: StageObject, references: AIObjectReferenceReg
   const info: Record<string, unknown> = {
     ref: references.getOrCreateRef(object),
     uuid: object.uuid,
-    type: object.constructor.name,
+    type: getOriginalNameOf(object.constructor),
     position: { x: rect.location.x, y: rect.location.y },
     size: { width: rect.size.x, height: rect.size.y },
   };
   if (object instanceof TextNode) info.text = object.text;
+  if (object instanceof HeaderTableNode) Object.assign(info, headerInfo(object), { text: object.grid.title });
   if (object instanceof TextNode && object.hyperlink) info.url = object.hyperlink;
   if (object instanceof MediaNode) info.text = object.title;
   if (object instanceof LatexNode) info.text = object.latexSource;
@@ -134,11 +137,9 @@ function deleteEntities(project: Project, entities: Entity[]) {
 
 addExecutor("get_all_nodes", () => (project, data, references) => {
   const includePenStrokes = Boolean(data?.includePenStrokes);
-  if (includePenStrokes) {
-    return {
-      objects: project.stage.map((object) => toAgentObjectInfo(object, references)),
-    };
-  }
+  const offset = data?.offset ?? 0;
+  const end = data?.limit === undefined ? Infinity : offset + data.limit;
+  let total = 0;
   const wantClusters = Boolean(data?.clusterPenStrokes);
   const objects: Record<string, unknown>[] = [];
   const strokeItems: PenStrokeClusterInput[] = [];
@@ -148,7 +149,7 @@ addExecutor("get_all_nodes", () => (project, data, references) => {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const object of project.stage) {
-    if (object instanceof PenStroke) {
+    if (!includePenStrokes && object instanceof PenStroke) {
       penStrokeCount += 1;
       const rect = object.collisionBox.getRectangle();
       minX = Math.min(minX, rect.left);
@@ -167,8 +168,10 @@ addExecutor("get_all_nodes", () => (project, data, references) => {
       }
       continue;
     }
-    objects.push(toAgentObjectInfo(object, references));
+    if (total >= offset && total < end) objects.push(toAgentObjectInfo(object, references));
+    total++;
   }
+  const page = data?.limit === undefined && !offset ? {} : { total, nextOffset: end < total ? end : null };
   if (penStrokeCount > 0) {
     const penStrokeSummary: Record<string, unknown> = {
       count: penStrokeCount,
@@ -185,9 +188,9 @@ addExecutor("get_all_nodes", () => (project, data, references) => {
         splitByColor: data?.splitPenStrokesByColor,
       });
     }
-    return { objects, penStrokeSummary };
+    return { objects, penStrokeSummary, ...page };
   }
-  return { objects };
+  return { objects, ...page };
 });
 addExecutor("delete_node", () => (project, { ref }, references) => {
   return deleteEntities(project, resolveEntityRefs([ref], references));
@@ -399,9 +402,9 @@ addExecutor("auto_layout_dag", () => (project, { refs }, references) => {
   }
 
   const nodeIds = new Set(entities.map((entity) => entity.uuid));
-  const internalEdgeCount = project.stageManager
-    .getEdges()
-    .filter((edge) => nodeIds.has(edge.source.uuid) && nodeIds.has(edge.target.uuid)).length;
+  const edges = project.stageManager.getEdges();
+  const internal = edges.filter((edge) => nodeIds.has(edge.source.uuid) && nodeIds.has(edge.target.uuid));
+  const internalEdgeCount = internal.length;
   if (internalEdgeCount === 0) {
     return {
       success: false,
@@ -412,6 +415,27 @@ addExecutor("auto_layout_dag", () => (project, { refs }, references) => {
     return { success: false, error: { code: "not_dag", message: "指定节点不构成有向无环图" } };
   }
 
+  const root = internal[0].source;
+  if (
+    entities.length >= 3 &&
+    internalEdgeCount === entities.length - 1 &&
+    entities.every((n) => n instanceof TextNode && !project.stageManager.isHiddenByBranchCollapse(n)) &&
+    new Set(internal.map((e) => e.target)).size === internalEdgeCount &&
+    internal.every(
+      (e) =>
+        e.source === root &&
+        (e.isUnknownDirection() || e.isLeftToRight()) &&
+        !("lineType" in e && e.lineType === "dashed"),
+    ) &&
+    edges.every(
+      (e) =>
+        (!nodeIds.has(e.source.uuid) && (!nodeIds.has(e.target.uuid) || e.target === root)) ||
+        (e.source === root && nodeIds.has(e.target.uuid)),
+    )
+  ) {
+    const { children } = arrangeChildren(project, root, []);
+    return { success: true, movedCount: children.length, internalEdgeCount };
+  }
   const result = project.autoLayout.autoLayoutDAG(entities);
   return { success: true, ...result };
 });
@@ -618,7 +642,9 @@ addExecutor("change_edge_text", () => (project, { edgeRef, text }, references) =
   project.historyManager.recordStep();
   return { success: true };
 });
-addExecutor("select_objects", () => (project, { refs, clearOthers }, references) => {
+addExecutor("select_objects", () => (project, { refs, clearOthers }, references, context) => {
+  // Resolve the entire request before clearing anything. A stale ref must leave the old selection intact.
+  const objects = new Set((refs as string[]).map((ref) => references.resolve(ref)));
   if (clearOthers) {
     // 清除所有对象的选中状态
     for (const obj of project.stageManager.getEntities()) {
@@ -628,35 +654,109 @@ addExecutor("select_objects", () => (project, { refs, clearOthers }, references)
       assoc.isSelected = false;
     }
   }
-  let selectedCount = 0;
-  for (const ref of refs) {
-    const obj = references.resolve(ref);
-    obj.isSelected = true;
-    selectedCount++;
-  }
+  for (const obj of objects) obj.isSelected = true;
+  const selectedCount = objects.size;
+  // Snapshot synchronously. A click while the runtime flushes must not become part of this turn.
+  context?.onSelection?.(new Set(project.stageManager.getSelectedStageObjects().map((obj) => obj.uuid)));
   if (selectedCount > 0) {
     project.historyManager.recordStep();
   }
   return { selectedCount };
 });
-addExecutor("get_selected_nodes", () => (project, _data, references) => ({
-  objects: [...project.stageManager.getSelectedEntities(), ...project.stageManager.getSelectedAssociations()].map(
-    (object) => toAgentObjectInfo(object, references),
-  ),
-}));
+function inspectObjects(
+  project: Project,
+  objects: StageObject[],
+  key: "objects" | "nodes",
+  { offset = 0, limit, styles }: { offset?: number; limit?: number; styles?: boolean },
+  references: AIObjectReferenceRegistry,
+) {
+  const end = limit === undefined ? objects.length : offset + limit;
+  const order = styles ? new Map(project.stage.map((object, index) => [object, index])) : undefined;
+  const items = objects.slice(offset, end).map((object) => {
+    const info = toAgentObjectInfo(object, references);
+    if (!styles) return info;
+    info.stageIndex = order?.get(object);
+    info.selected = object.isSelected;
+    if (object instanceof Entity) {
+      info.hiddenBySection = object.isHiddenBySectionCollapse;
+      info.parentLocked = object.parentSection?.locked ?? false;
+    }
+    if (object instanceof TextNode) {
+      info.style = {
+        fontFamily: object.fontFamily,
+        fontSize: object.getFontSize(),
+        fontWeight: object.fontWeight,
+        italic: object.italic,
+        underline: object.underline,
+        strikethrough: object.strikethrough,
+        borderStyle: object.borderStyle,
+        borderWidth: object.getBorderWidth(),
+        borderRadius: object.getBorderRadius(),
+        fontScaleLevel: object.fontScaleLevel,
+        sizeAdjust: object.sizeAdjust,
+        textRuns: object.textRuns,
+      };
+    }
+    if (object instanceof Edge) {
+      info.style = {
+        sourceRate: [object.sourceRectangleRate.x, object.sourceRectangleRate.y],
+        targetRate: [object.targetRectangleRate.x, object.targetRectangleRate.y],
+        lineType: "lineType" in object ? object.lineType : undefined,
+        arrowType: "arrowType" in object ? object.arrowType : undefined,
+      };
+    } else {
+      const edges = project.stageManager.getIncidentAssociations(object.uuid);
+      info.connectionCount = edges.length;
+      info.connections = edges.slice(0, 16).map((edge) => {
+        const ref = references.getOrCreateRef(edge);
+        if (!(edge instanceof Edge)) return { ref };
+        const outgoing = edge.source.uuid === object.uuid;
+        const neighbor = outgoing ? edge.target : edge.source;
+        return {
+          ref,
+          direction: outgoing ? "out" : "in",
+          text: edge.text,
+          sourceRate: [edge.sourceRectangleRate.x, edge.sourceRectangleRate.y],
+          targetRate: [edge.targetRectangleRate.x, edge.targetRectangleRate.y],
+          neighbor: references.getOrCreateRef(neighbor),
+          label: neighbor instanceof TextNode || neighbor instanceof Section ? neighbor.text.slice(0, 160) : undefined,
+        };
+      });
+    }
+    return info;
+  });
+  if (!offset && limit === undefined) return { [key]: items };
+  return { [key]: items, total: objects.length, nextOffset: end < objects.length ? end : null };
+}
 
-addExecutor("get_nodes_in_viewport", () => (project, _data, references) => {
+addExecutor(
+  "get_selected_nodes",
+  () => (project, input, references) =>
+    inspectObjects(
+      project,
+      [...project.stageManager.getSelectedEntities(), ...project.stageManager.getSelectedAssociations()],
+      "objects",
+      input,
+      references,
+    ),
+);
+
+addExecutor("get_nodes_in_viewport", () => (project, input, references) => {
   const viewRect = project.renderer.getCoverWorldRectangle();
-  const results: Array<Record<string, unknown>> = [];
+  const results: StageObject[] = [];
 
   for (const entity of project.stageManager.getEntities()) {
     const rect = entity.collisionBox.getRectangle();
-    if (rect.isAbsoluteIn(viewRect)) {
-      results.push(toAgentObjectInfo(entity, references));
+    if (
+      input.includePartial
+        ? !entity.isHiddenBySectionCollapse && rect.isCollideWith(viewRect)
+        : rect.isAbsoluteIn(viewRect)
+    ) {
+      results.push(entity);
     }
   }
 
-  return { nodes: results };
+  return inspectObjects(project, results, "nodes", input, references);
 });
 addExecutor("get_selected_refs", () => (project, _data, references) => {
   const selectedEntities = project.stageManager.getSelectedEntities();
@@ -672,44 +772,9 @@ addExecutor("breadth_expand_node", () => (project, { ref, texts }, references) =
     return { success: false, error: "源节点不存在或不是可连接对象" };
   }
 
-  const sourceRect = sourceNode.collisionBox.getRectangle();
-  const startX = sourceRect.location.x + sourceRect.size.x + 100; // 右侧100像素
-  const startY = sourceRect.location.y;
-  const verticalSpacing = 60;
-
-  const results: Array<{ text: string; ref?: string; success: boolean; error?: string }> = [];
-
-  for (let i = 0; i < texts.length; i++) {
-    const text = texts[i];
-    try {
-      const node = new TextNode(project, {
-        text,
-        color: new Color(0, 0, 0, 0), // 透明
-        collisionBox: new CollisionBox([
-          new Rectangle(new Vector(startX, startY + i * verticalSpacing), new Vector(100, 50)),
-        ]),
-        sizeAdjust: "auto" as "auto" | "manual",
-      });
-      project.stageManager.add(node);
-
-      // 创建连线
-      project.nodeConnector.connectConnectableEntity(sourceNode, node, "");
-
-      results.push({ text, ref: references.getOrCreateRef(node), success: true });
-    } catch (error) {
-      results.push({
-        text,
-        success: false,
-        error: error instanceof Error ? error.message : "创建节点失败",
-      });
-    }
-  }
-
-  if (results.some((r) => r.success)) {
-    project.historyManager.recordStep();
-  }
-
-  return { results };
+  if (!texts.length) return { results: [] };
+  const { added } = arrangeChildren(project, sourceNode, texts);
+  return { results: added.map((node) => ({ text: node.text, ref: references.getOrCreateRef(node), success: true })) };
 });
 
 addExecutor("depth_expand_node", () => (project, { ref, texts }, references) => {
@@ -932,29 +997,30 @@ addExecutor("recognize_image", () => async (project, { ref, prompt }, references
   if (!imageNode) {
     return { success: false, error: "该节点不是 ImageNode，且其内部未找到图片" };
   }
-  const blob = project.attachments.get(imageNode.attachmentId);
-  if (!blob) {
-    return { success: false, error: "图片数据未找到（附件可能已丢失）" };
-  }
   try {
+    const blob = await project.readAttachmentBlob(imageNode.attachmentId);
+    if (!blob) return {
+      success: false,
+      error: project.getService?.("renderer")
+        ? "无法读取原图附件，请用 capture_canvas_image 读取该节点的可见内容。"
+        : "图片数据未找到（附件可能已丢失）",
+    };
     const dataUrl = await encodeModelImageDataUrl(blob, Settings.maxPastedImageSize);
-    const description = await recognizeImage(dataUrl, prompt);
-    return { success: true, description };
+    const prefix = "data:image/png;base64,";
+    if (!dataUrl.startsWith(prefix)) throw new Error("无法编码画布图片");
+    return { success: true, mimeType: "image/png", base64: dataUrl.slice(prefix.length), prompt };
   } catch (e) {
     return { success: false, error: e instanceof Error ? e.message : "图片识别失败" };
   }
 });
 
 addExecutor("delete_edges", () => (project, { edgeRefs }, references) => {
-  let deletedCount = 0;
-  for (const edgeRef of edgeRefs) {
-    const obj = references.resolve(edgeRef, "edge");
-    if (obj instanceof Edge) {
-      if (project.deleteManager.deleteEdge(obj)) {
-        deletedCount++;
-      }
-    }
+  const edges: Edge[] = [];
+  for (const ref of edgeRefs) {
+    const obj = references.resolve(ref, "edge");
+    if (obj instanceof Edge) edges.push(obj);
   }
+  const deletedCount = project.deleteManager.deleteEdges(edges);
   if (deletedCount > 0) {
     project.historyManager.recordStep();
   }
@@ -1311,7 +1377,7 @@ addExecutor(
       }
 
       const scaleFactor = isExplicitOrFullRange
-        ? Math.max(0.05, Math.min(2, maxDim / targetRect.width, maxDim / targetRect.height))
+        ? Math.min(2, maxDim / targetRect.width, maxDim / targetRect.height)
         : project.camera.currentScale *
           Math.min(1, maxDim / Math.max(1, project.renderer.w), maxDim / Math.max(1, project.renderer.h));
       const canvasWidth = Math.max(1, Math.round(targetRect.width * scaleFactor));
@@ -1394,6 +1460,7 @@ function resolveStageTableCellInput(
   createMissingOptions: boolean,
 ): { colId: string; value: TableCellValue } {
   const col = resolveStageTableColumn(project, colIdOrName);
+  if (col.protectedRole) throw new Error("受保护列：" + col.name);
   if (col.type === "formula") {
     throw new Error(`Cannot write directly to formula column "${col.name}"`);
   }
@@ -1522,7 +1589,21 @@ addExecutor(
     },
 );
 
-addExecutor("table_update_cells", () => (project, { updates, createMissingOptions = true }) => {
+addExecutor("table_update_cells", () => (project, { updates: input, createMissingOptions = true }) => {
+  const updates: { uuid: string; primaryText?: string; cells?: Record<string, TableCellValue> }[] = input;
+  const resolvePatch = (cells: Record<string, TableCellValue>) => {
+    const patch: Record<string, TableCellValue> = {};
+    for (const [key, val] of Object.entries(cells)) {
+      const resolved = resolveStageTableCellInput(project, key, val, createMissingOptions);
+      patch[resolved.colId] = resolved.value;
+    }
+    return patch;
+  };
+  if (updates.length > 1 && updates.every((item) => item.primaryText === undefined)) {
+    const patches = updates.map(({ uuid, cells }) => ({ uuid, patch: resolvePatch(cells ?? {}) }));
+    const updatedUuids = project.stageTable.updateRowsCustomFields(patches);
+    return { updatedCount: updatedUuids.length, updatedUuids };
+  }
   const updatedUuids: string[] = [];
   for (const item of updates) {
     let touched = false;
@@ -1532,12 +1613,7 @@ addExecutor("table_update_cells", () => (project, { updates, createMissingOption
       }
     }
     if (item.cells && typeof item.cells === "object") {
-      const resolvedPatch: Record<string, TableCellValue> = {};
-      for (const [key, val] of Object.entries(item.cells)) {
-        const resolved = resolveStageTableCellInput(project, key, val as TableCellValue, createMissingOptions);
-        resolvedPatch[resolved.colId] = resolved.value;
-      }
-      if (project.stageTable.updateRowCustomFields(item.uuid, resolvedPatch)) {
+      if (project.stageTable.updateRowCustomFields(item.uuid, resolvePatch(item.cells))) {
         touched = true;
       }
     }
@@ -1591,6 +1667,7 @@ addExecutor(
   () =>
     (project, { columnId, name, width, format, formula, addOptions, renameOptions, removeOptionIds }) => {
       const col = resolveStageTableColumn(project, columnId);
+      if (col.protectedRole) throw new Error("受保护列：" + col.name);
       if (name !== undefined || format !== undefined || formula !== undefined) {
         project.stageTable.updateColumn(col.id, { name, format, formula });
       }
@@ -1645,6 +1722,7 @@ addExecutor(
 
 addExecutor("table_delete_column", () => (project, { columnId }) => {
   const col = resolveStageTableColumn(project, columnId);
+  if (col.protectedRole) throw new Error("受保护列：" + col.name);
   const deleted = project.stageTable.deleteCustomColumn(col.id);
   if (!deleted) {
     return { success: false, error: `Cannot delete column "${col.name}" (${col.id})` };
@@ -1687,49 +1765,3 @@ addExecutor("table_manage_view", () => (project, { action, viewId, name, type = 
 });
 
 Object.freeze(builtInToolExecutorLoaders);
-
-async function recognizeImage(dataUrl: string, prompt: string): Promise<string> {
-  const { getCliDesktopAcceptanceRecognition } = await import("./CliDesktopAcceptanceAdapter");
-  const acceptanceRecognition = getCliDesktopAcceptanceRecognition();
-  if (acceptanceRecognition) return acceptanceRecognition;
-  const [{ Settings }, { createOpenAICompatible }, { fetch }, { generateText }] = await Promise.all([
-    import("@/core/service/Settings"),
-    import("@ai-sdk/openai-compatible"),
-    import("@tauri-apps/plugin-http"),
-    import("ai"),
-  ]);
-  const provider = createOpenAICompatible({
-    name: "project-graph",
-    baseURL: Settings.aiApiBaseUrl,
-    apiKey: Settings.aiApiKey || undefined,
-    fetch: async (url: any, init: any) => {
-      const response = await fetch(url.toString(), {
-        ...init,
-        body: await resolveHttpRequestBody(init?.body),
-        headers: {
-          ...(init?.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : init?.headers),
-          ...parseAIRequestHeaders(Settings.aiCustomHeaders),
-        },
-        mode: "cors",
-      });
-      if (!response.ok) {
-        const errorText = await response.text().catch(() => "unknown error");
-        throw new Error(`图像识别请求失败 (${response.status}): ${errorText}`);
-      }
-      return response;
-    },
-  });
-  const result = await generateText({
-    model: provider.chatModel(Settings.aiModel),
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: prompt },
-          { type: "image", image: dataUrl },
-        ],
-      },
-    ],
-  });
-  return result.text;
-}

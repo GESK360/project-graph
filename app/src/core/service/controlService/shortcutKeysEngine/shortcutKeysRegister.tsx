@@ -30,7 +30,6 @@ import { writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import FindWindow from "@/sub/FindWindow";
 // import KeyboardRecentFilesWindow from "@/sub/KeyboardRecentFilesWindow";
 import { LatexNode } from "@/core/stage/stageObject/entity/LatexNode";
-import AIToolsWindow from "@/sub/AIToolsWindow";
 import AttachmentsWindow from "@/sub/AttachmentsWindow";
 import LogicNodePanel from "@/sub/AutoComputeWindow";
 import BackgroundManagerWindow from "@/sub/BackgroundManagerWindow";
@@ -255,7 +254,6 @@ import {
   View,
   Wand2,
   Workflow,
-  Wrench,
   X,
   Zap,
   ZoomIn,
@@ -4200,18 +4198,8 @@ export const allKeyBinds: KeyBindItem[] = [
     defaultKey: "",
     icon: ExternalLink,
     when: whenHasProject,
-    onPress: async () => {
-      const { default: AIWindow } = await import("@/sub/AIWindow");
-      AIWindow.open();
-    },
-  },
-  {
-    id: "openAITools",
-    defaultKey: "",
-    icon: Wrench,
-    when: whenHasProject,
     onPress: () => {
-      AIToolsWindow.open();
+      window.dispatchEvent(new CustomEvent("flux-open-harness"));
     },
   },
   // ===================== Window 菜单 =====================

@@ -141,8 +141,8 @@ export const ProjectTabs = memo(function ProjectTabs({
               )}
               onMouseDown={(e) => {
                 if (e.button === 0) {
-                  SoundService.play.mouseClickButton();
                   handleTabClick(tab);
+                  SoundService.play.mouseClickButton();
                   const start = new Vector(e.clientX, e.clientY);
                   let dragged = false;
                   const onMouseUp = (event: MouseEvent) => {

@@ -28,8 +28,6 @@ vi.mock("@/core/service/dataManageService/aiEngine/AIObjectReferenceRegistry", (
   AIObjectReferenceError: mocks.ReferenceError,
   AIObjectReferenceRegistry: class AIObjectReferenceRegistry {},
 }));
-vi.mock("@toon-format/toon", () => ({ encode: (value: unknown) => JSON.stringify(value) }));
-vi.mock("ai", () => ({ tool: (definition: unknown) => definition }));
 vi.mock("./BuiltInToolExecutors", () => {
   mocks.executorModuleLoaded = true;
   return {
@@ -42,9 +40,7 @@ vi.mock("./BuiltInToolExecutors", () => {
   };
 });
 
-import { createBuiltInToolAgentTools } from "./BuiltInToolAgentAdapter";
 import { builtInToolCatalog, invokeBuiltInTool } from "./BuiltInToolRegistry";
-import { getBuiltInToolWindowEntries } from "./BuiltInToolWindowAdapter";
 
 mocks.executors = Object.fromEntries(
   builtInToolCatalog.map(({ name }, index) => [
@@ -90,21 +86,8 @@ describe("Built-in Tool consumer adapters", () => {
     mocks.loaderCalls.length = 0;
   });
 
-  it("projects the canonical catalog into the unchanged tool-window shape without loading executors", () => {
-    const windowEntries = getBuiltInToolWindowEntries();
-    expect(windowEntries).toHaveLength(46);
-    expect(windowEntries.map(({ name, description, parameters }) => ({ name, description, parameters }))).toEqual(
-      builtInToolCatalog.map(({ name, description, inputSchema }) => ({
-        name,
-        description,
-        parameters: inputSchema,
-      })),
-    );
-
-    const toolSet = createBuiltInToolAgentTools({} as never, {} as never) as Record<string, Record<string, unknown>>;
-    expect(Object.keys(toolSet)).toEqual(builtInToolCatalog.map(({ name }) => name));
-    expect(toolSet.get_all_nodes).not.toHaveProperty("toModelOutput");
-    expect(() => windowEntries.map(({ parameters }) => z.toJSONSchema(parameters))).not.toThrow();
+  it("exports the native schemas without loading executors", () => {
+    expect(() => builtInToolCatalog.map(({ inputSchema }) => z.toJSONSchema(inputSchema))).not.toThrow();
     expect(mocks.executorModuleLoaded).toBe(false);
   });
 
@@ -181,62 +164,12 @@ describe("Built-in Tool consumer adapters", () => {
     expect(mocks.executorCalls).toEqual([{ index: 0, input: {}, references: expect.any(Object), context: {} }]);
   });
 
-  it("does not provide undeclared Project Object Reference capability to an Agent executor", async () => {
-    const references = {};
-    const tools = createBuiltInToolAgentTools({} as never, references as never) as unknown as Record<
-      string,
-      { execute(input: unknown, context?: unknown): Promise<string> }
-    >;
-
-    await tools.delete_all_nodes.execute({}, { abortSignal: "undeclared-signal" });
-
-    expect(mocks.executorCalls).toEqual([{ index: 4, input: {}, references: undefined, context: {} }]);
-    expect(mocks.loaderCalls).toEqual(["delete_all_nodes"]);
-  });
-
-  it("loads and invokes only the selected executor when an AI SDK tool executes", async () => {
-    const tools = createBuiltInToolAgentTools({} as never, {} as never) as unknown as Record<
-      string,
-      { execute(input: unknown, context?: unknown): Promise<string> }
-    >;
-
-    const result = await tools.get_all_nodes.execute({}, { abortSignal: "signal" });
-
-    expect(JSON.parse(result)).toEqual(mocks.rawResult);
-    expect(mocks.loaderCalls).toEqual(["get_all_nodes"]);
-    expect(mocks.executorCalls).toEqual([{ index: 0, input: {}, references: expect.any(Object), context: {} }]);
-  });
-
-  it("passes an abort signal only to the executor that declares it", async () => {
-    const tools = createBuiltInToolAgentTools({} as never, {} as never) as unknown as Record<
-      string,
-      { execute(input: unknown, context?: unknown): Promise<string> }
-    >;
-
-    await tools.search_and_add_image_node.execute({ query: "diagram" }, { abortSignal: "signal" });
-
-    expect(mocks.loaderCalls).toEqual(["search_and_add_image_node"]);
-    expect(mocks.executorCalls).toEqual([
-      {
-        index: 27,
-        input: { query: "diagram" },
-        references: expect.any(Object),
-        context: { abortSignal: "signal" },
-      },
-    ]);
-  });
-
-  it("preserves Project Object Reference errors as normal encoded tool output", async () => {
-    const tools = createBuiltInToolAgentTools({} as never, {} as never) as unknown as Record<
-      string,
-      { execute(input: unknown): Promise<string> }
-    >;
-
-    const result = await tools.delete_node.execute({ ref: "n1" });
-
-    expect(JSON.parse(result)).toEqual({
-      success: false,
-      error: { code: "stale_ref", ref: "n1", message: "引用已失效" },
-    });
+  it("passes references and cancellation only to tools declaring them", async () => {
+    const { host } = createRuntimeHost();
+    const abortSignal = new AbortController().signal;
+    await invokeBuiltInTool("delete_all_nodes", {}, host as never, { abortSignal });
+    await invokeBuiltInTool("search_and_add_image_node", { query: "diagram" }, host as never, { abortSignal });
+    expect(mocks.executorCalls[0]).toMatchObject({ references: undefined, context: {} });
+    expect(mocks.executorCalls[1]).toMatchObject({ references: expect.any(Object), context: { abortSignal } });
   });
 });

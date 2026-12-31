@@ -2789,13 +2789,36 @@ export class StageTableService implements Service {
   }
 
   public updateRowCustomFields(uuid: string, patch: Record<string, TableCellValue>): boolean {
+    return this.updateRowsCustomFields([{ uuid, patch }]).length > 0;
+  }
+
+  public updateRowsCustomFields(updates: { uuid: string; patch: Record<string, TableCellValue> }[]): string[] {
+    const rows = new Set<string>();
+    const columns = new Set<string>();
+    for (const { uuid, patch } of updates) {
+      const touched = this.applyRowCustomFields(uuid, patch);
+      if (!touched.length) continue;
+      rows.add(uuid);
+      for (const id of touched) columns.add(id);
+    }
+    if (!rows.size) return [];
+    const updated = [...rows];
+    this.project.historyManager.recordStep();
+    this.syncFormulaCacheIncremental({
+      dirtyRowUuids: updated,
+      changedColumnIds: [...columns, "updatedAt"],
+    });
+    this.notifyChange({ emitSync: false });
+    return updated;
+  }
+
+  private applyRowCustomFields(uuid: string, patch: Record<string, TableCellValue>): string[] {
     const entity = this.project.stageManager.get(uuid);
     if (!entity || !isTableRowEntity(entity)) {
-      return false;
+      return [];
     }
     const nextFields = cloneTableFields(entity.tableFields);
     const touchedColIds: string[] = [];
-    let mutated = false;
     for (const [columnId, rawValue] of Object.entries(patch)) {
       const colSchema = this.getColumnSchema(columnId);
       if (colSchema?.type === "formula") {
@@ -2806,26 +2829,16 @@ export class StageTableService implements Service {
         if (columnId in nextFields) {
           delete nextFields[columnId];
           touchedColIds.push(columnId);
-          mutated = true;
         }
       } else {
         nextFields[columnId] = Array.isArray(value) ? [...value] : value;
         touchedColIds.push(columnId);
-        mutated = true;
       }
     }
-    if (!mutated) {
-      return false;
-    }
+    if (!touchedColIds.length) return [];
     entity.tableFields = nextFields;
     this.project.docCommandBus?.markCellsDirty(entity.uuid, touchedColIds, true);
-    this.project.historyManager.recordStep();
-    this.syncFormulaCacheIncremental({
-      dirtyRowUuids: [entity.uuid],
-      changedColumnIds: [...touchedColIds, "updatedAt"],
-    });
-    this.notifyChange({ emitSync: false });
-    return true;
+    return touchedColIds;
   }
 
   /**

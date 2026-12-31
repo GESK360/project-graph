@@ -51,7 +51,8 @@ export class NodeConnector {
     text: string = "",
     targetRectRate?: [number, number],
     sourceRectRate?: [number, number],
-  ): void {
+    deferReferences = false,
+  ): LineEdge | undefined {
     if (!this.isConnectable(fromNode, toNode)) {
       return;
     }
@@ -64,7 +65,8 @@ export class NodeConnector {
       arrowType: Settings.defaultEdgeArrowType,
     });
 
-    this.project.stageManager.add(newEdge);
+    this.project.stageManager.add(newEdge, deferReferences);
+    return newEdge;
   }
 
   connectEntityFast(fromNode: ConnectableEntity, toNode: ConnectableEntity, text: string = ""): void {

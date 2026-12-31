@@ -465,15 +465,7 @@ export const categories = {
     experimental: ["compatibilityMode", "isEnableEntityCollision"],
   },
   ai: {
-    api: [
-      "aiApiBaseUrl",
-      "aiApiKey",
-      "aiModel",
-      "aiCustomHeaders",
-      "aiContextWindow",
-      "aiShowTokenCount",
-      "aiAutoApproveMcpTools",
-    ],
+    api: ["aiHarnessFullAccess"],
   },
   stageTable: {
     basic: ["stageTableAutoFocusCanvasOnSelect"],

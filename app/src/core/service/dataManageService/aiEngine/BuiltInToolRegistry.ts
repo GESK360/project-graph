@@ -4,6 +4,7 @@ import z from "zod/v4";
 
 export type BuiltInToolExecutionContext = {
   abortSignal?: AbortSignal;
+  onSelection?: (ids: Set<string>) => void;
 };
 
 export type BuiltInToolExecutor = (
@@ -31,7 +32,6 @@ export type BuiltInToolCapability =
   | "image"
   | "settings"
   | "network"
-  | "model"
   | "abort-signal"
   | "table";
 
@@ -102,7 +102,6 @@ export type BuiltInToolDefinition = Readonly<{
   transaction: "none" | "atomic" | "rollback-on-error" | "partial-success" | "non-transactional";
   persistence: "none" | "project" | "project-references" | "project-and-references";
   loadExecutor: () => Promise<BuiltInToolExecutor>;
-  toModelOutput?: (output: any) => { type: "content"; value: any[] };
 }>;
 
 type DefinitionSource = Omit<BuiltInToolDefinition, "output" | "loadExecutor">;
@@ -142,12 +141,20 @@ function defineTool(source: DefinitionSource): BuiltInToolDefinition {
   };
 }
 
+const objectPage = z.object({
+  offset: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  styles: z.boolean().optional().describe("包含文字样式、边框、连线锚点和相邻关系"),
+});
+
 const definitions: BuiltInToolDefinition[] = [
   defineTool({
     name: "get_all_nodes",
     description:
       "获取舞台上所有文本/分组/图片/连线等对象及其项目级引用；默认省略海量 PenStroke 手写笔迹（仅返回数量与包围盒摘要）；传 clusterPenStrokes=true 可直接返回按空间和颜色聚类的笔迹簇包围盒与 refs",
     inputSchema: z.object({
+      offset: objectPage.shape.offset,
+      limit: objectPage.shape.limit,
       includePenStrokes: z.boolean().optional().describe("是否包含 PenStroke 手写笔迹对象（默认 false）"),
       clusterPenStrokes: z
         .boolean()
@@ -416,13 +423,13 @@ const definitions: BuiltInToolDefinition[] = [
     capabilities: ["project", "references", "selection", "history", "settings"],
     projectReferences: { reads: true, allocates: false },
     cancellation: "none",
-    transaction: "partial-success",
+    transaction: "atomic",
     persistence: "none",
   }),
   defineTool({
     name: "get_selected_nodes",
     description: "获取用户当前所有选中对象的详细信息和项目级引用",
-    inputSchema: z.object({}),
+    inputSchema: objectPage,
     capabilities: ["project", "references", "selection"],
     projectReferences: { reads: false, allocates: true },
     cancellation: "none",
@@ -431,8 +438,8 @@ const definitions: BuiltInToolDefinition[] = [
   }),
   defineTool({
     name: "get_nodes_in_viewport",
-    description: "获取当前视野范围中被完全覆盖住的节点",
-    inputSchema: z.object({}),
+    description: "获取当前视野范围中被完全覆盖住的节点，includePartial 可包含部分可见节点。",
+    inputSchema: objectPage.extend({ includePartial: z.boolean().optional() }),
     capabilities: ["project", "references", "viewport"],
     projectReferences: { reads: false, allocates: true },
     cancellation: "none",
@@ -451,7 +458,7 @@ const definitions: BuiltInToolDefinition[] = [
   }),
   defineTool({
     name: "breadth_expand_node",
-    description: "广度扩展一个节点，传入一个节点引用和字符串数组，自动添加一层子节点",
+    description: "按输入顺序在父节点右侧添加一列子节点，自动连线并垂直居中，无需再调用布局工具。",
     inputSchema: z.object({
       ref: nodeRefSchema.describe("源节点引用"),
       texts: z.array(z.string()).describe("要添加的子节点文本数组"),
@@ -538,14 +545,14 @@ const definitions: BuiltInToolDefinition[] = [
   defineTool({
     name: "recognize_image",
     description:
-      "识别指定节点中的图片内容并返回文字描述。传入ImageNode引用或包含图片的Section引用，并用prompt描述识别目标。",
+      "读取指定图片节点或分组中的图片并返回给当前模型。根据 prompt 和返回的图片回答，需当前模型支持图片输入。",
     inputSchema: z.object({
       ref: nodeRefSchema.describe("ImageNode引用，或包含图片的Section引用"),
       prompt: z
         .string()
         .describe('向图像识别模型提问的提示词，例如"这张图片里有哪些文字？"或"描述图片中的主要物体和场景"。'),
     }),
-    capabilities: ["project", "references", "attachments", "dom", "settings", "image", "network", "model"],
+    capabilities: ["project", "references", "attachments", "dom", "settings", "image"],
     projectReferences: { reads: true, allocates: false },
     cancellation: "none",
     transaction: "none",
@@ -722,12 +729,6 @@ const definitions: BuiltInToolDefinition[] = [
     cancellation: "none",
     transaction: "none",
     persistence: "none",
-    toModelOutput: (output) => ({
-      type: "content",
-      value: output?.base64
-        ? [{ type: "image", data: String(output.base64), mediaType: String(output.mimeType || "image/png") }]
-        : [{ type: "text", text: JSON.stringify(output ?? null) }],
-    }),
   }),
   defineTool({
     name: "table_get_schema",
@@ -946,7 +947,9 @@ export async function executePreparedBuiltInTool(
   if (!host.canProvideCapabilities(definition.capabilities)) {
     throw new BuiltInToolCapabilityUnavailableError(definition.capabilities);
   }
-  const executionContext = definition.capabilities.includes("abort-signal") ? context : {};
+  const executionContext: BuiltInToolExecutionContext = {};
+  if (definition.capabilities.includes("abort-signal")) executionContext.abortSignal = context.abortSignal;
+  if (definition.name === "select_objects") executionContext.onSelection = context.onSelection;
   const acquired = await host.acquireCapabilities(definition.capabilities, executionContext);
   for (const capability of Object.keys(acquired) as BuiltInToolCapability[]) {
     if (!definition.capabilities.includes(capability)) {

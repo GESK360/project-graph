@@ -46,7 +46,7 @@ import type { ShapeName } from "@/core/service/controlService/controller/InkTran
 import { HeaderTableNode } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { openWebLink } from "@/components/link-editor";
 import { watchSelection } from "@/core/stage/stageObject/entity/TextFormatting";
-import { activeResourceTabAtom } from "@/state";
+import { activeDockedTabAtom, activeResourceTabAtom } from "@/state";
 import { TextNode } from "@/core/stage/stageObject/entity/TextNode";
 import { Section } from "@/core/stage/stageObject/entity/Section";
 import { cn } from "@/utils/cn";
@@ -67,6 +67,9 @@ import {
   Ban,
   WrapText,
   Bot,
+  WandSparkles,
+  Network,
+  ScanText,
   Bold,
   ChevronDown,
   ChevronUp,
@@ -765,6 +768,8 @@ export default function TopRibbon({
 }) {
   const { t } = useTranslation("ribbon");
   const tab = useAtomValue(activeResourceTabAtom);
+  const docked = useAtomValue(activeDockedTabAtom);
+  const workspaceTable = Boolean(docked && "isWorkspaceTableTab" in docked);
   const project = tab instanceof Project && !tab.closing ? tab : undefined;
   const [viewerMode] = Settings.use("viewerMode");
   const [, setSelectionRevision] = useState(0);
@@ -883,10 +888,38 @@ export default function TopRibbon({
         );
       case "ai":
         return (
-          <div className="text-muted-foreground flex items-center gap-2 px-3 text-sm">
-            <Bot className="size-4" />
-            {t("aiPlaceholder")}
-          </div>
+          <>
+            {(
+              [
+                ["harness", Bot, false],
+                ["summarize", ScanText, !project || workspaceTable],
+                ["rewrite", WandSparkles, !project || workspaceTable || viewerMode],
+                ["expandTree", Network, !project || workspaceTable || viewerMode],
+                ["layout", Group, !project || workspaceTable || viewerMode],
+                ["cells", Table2, (!project && !workspaceTable) || viewerMode],
+                ["organize", FolderOpen, viewerMode],
+              ] as const
+            ).map(([id, Icon, disabled]) => (
+              <Button
+                key={id}
+                variant="ghost"
+                size="sm"
+                className="h-13 min-w-14 flex-col gap-1"
+                disabled={disabled}
+                title={id === "harness" ? "DeepSeek Harness" : t(`aiTools.prompts.${id}`)}
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent("flux-open-harness", {
+                      detail: id === "harness" ? "" : t(`aiTools.prompts.${id}`),
+                    }),
+                  )
+                }
+              >
+                <Icon data-icon="inline-start" />
+                <span className="text-xs">{t(`aiTools.${id}`)}</span>
+              </Button>
+            ))}
+          </>
         );
       case "legacy":
         return (

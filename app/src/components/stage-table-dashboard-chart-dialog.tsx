@@ -383,17 +383,33 @@ export const StageTableDashboardChartDialog: React.FC<StageTableDashboardChartDi
   const supportsMoreConfig =
     config.chartType !== "summary_table" && config.chartType !== "wordcloud" && config.chartType !== "text";
 
+  const dialog = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    dialog.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
   if (!open) return null;
 
   const modal = (
     <div
       data-dashboard-chart-dialog
+      role="dialog"
+      aria-modal="true"
+      ref={dialog}
+      tabIndex={-1}
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape") onCancel();
+        if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          onCancel();
+        }
       }}
     >
       <div className="bg-background border-border flex h-[min(86vh,740px)] w-[min(94vw,1060px)] overflow-hidden rounded-xl border shadow-2xl">

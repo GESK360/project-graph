@@ -217,6 +217,11 @@ export interface TableDataSource {
   getDefaultCreateDocId?(): string | null;
   setDefaultCreateDocId?(docId: string | null): void;
   refreshWorkspaceMetadata?(): Promise<void>;
+  commitViewChange?(apply: () => void, validate: () => void): Promise<void>;
+  createSharedField?(
+    input: { name: string; type: CustomColumnType; options?: string[] },
+    check: () => void,
+  ): Promise<TableColumnSchema>;
   getCachedRow?(rowUuid: string, docId?: string | null): StageTableRow | undefined;
 
   // ── 视图 CRUD & 配置 ──

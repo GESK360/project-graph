@@ -531,9 +531,9 @@ async function runAcceptance(): Promise<void> {
         if (value.source !== "openverse") throw new Error("Acceptance image adapter was not used");
       }
       if (invocation.name === "recognize_image") {
-        const value = JSON.parse(result.stdout) as { success?: boolean; description?: string };
-        if (!value.success || value.description !== "desktop acceptance image") {
-          throw new Error("Acceptance model adapter was not used");
+        const value = JSON.parse(result.stdout) as { success?: boolean; base64?: string; mimeType?: string };
+        if (!value.success || value.mimeType !== "image/png" || !value.base64) {
+          throw new Error("Image tool did not return an encoded PNG");
         }
       }
     }

@@ -21,7 +21,7 @@ use base64::Engine;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, Window};
 
 pub use backup::CheckpointSnapshotResult;
 pub use commands::{ApplyCommandsRequest, DocCommand};
@@ -141,7 +141,7 @@ pub(crate) enum DocOpenWithOwnershipError {
 #[tauri::command]
 pub(crate) async fn doc_open_with_ownership(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     runtime_bridge: State<'_, Arc<ProjectRuntimeBridgeManager>>,
     pool: State<'_, Arc<DocumentActorPool>>,
@@ -272,7 +272,7 @@ pub async fn doc_open_temp_draft(
 #[tauri::command]
 pub(crate) async fn doc_apply_commands(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     pool: State<'_, Arc<DocumentActorPool>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
@@ -352,7 +352,7 @@ pub(crate) async fn doc_apply_commands(
 #[tauri::command]
 pub(crate) async fn doc_undo(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     pool: State<'_, Arc<DocumentActorPool>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
@@ -392,7 +392,7 @@ pub(crate) async fn doc_undo(
 #[tauri::command]
 pub(crate) async fn doc_redo(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     pool: State<'_, Arc<DocumentActorPool>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
@@ -944,7 +944,7 @@ pub async fn ws_create_or_get_option(
 #[tauri::command]
 pub(crate) async fn ws_promote_column_to_shared(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     source_canonical_key: String,
@@ -968,7 +968,7 @@ pub(crate) async fn ws_promote_column_to_shared(
 #[tauri::command]
 pub(crate) async fn ws_merge_columns(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     source_canonical_keys: Vec<String>,
@@ -1162,7 +1162,7 @@ pub async fn ws_search_fts(
 #[tauri::command]
 pub(crate) async fn ws_update_row_text(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1184,7 +1184,7 @@ pub(crate) async fn ws_update_row_text(
 #[tauri::command]
 pub(crate) async fn ws_update_row_cells(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1215,7 +1215,7 @@ pub(crate) async fn ws_update_row_cells(
 #[tauri::command]
 pub(crate) async fn ws_answer_spaced_repetition(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1251,7 +1251,7 @@ pub(crate) async fn ws_answer_spaced_repetition(
 #[tauri::command]
 pub(crate) async fn ws_restore_spaced_repetition(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1279,7 +1279,7 @@ pub(crate) async fn ws_restore_spaced_repetition(
 #[tauri::command]
 pub(crate) async fn ws_add_row_image(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     request: tauri::ipc::Request<'_>,
@@ -1309,7 +1309,7 @@ pub(crate) async fn ws_add_row_image(
 #[tauri::command]
 pub(crate) async fn ws_remove_row_image(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1331,7 +1331,7 @@ pub(crate) async fn ws_remove_row_image(
 #[tauri::command]
 pub(crate) async fn ws_set_row_relations(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1354,7 +1354,7 @@ pub(crate) async fn ws_set_row_relations(
 #[tauri::command]
 pub(crate) async fn ws_create_row(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     doc_id: String,
@@ -1378,7 +1378,7 @@ pub(crate) async fn ws_create_row(
 #[tauri::command]
 pub(crate) async fn ws_notify_path_renamed(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     ws_engine: State<'_, Arc<WorkspaceEngine>>,
     old_path: String,

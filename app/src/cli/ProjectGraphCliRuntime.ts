@@ -243,6 +243,44 @@ function waitForOwnerRetry(abortSignal?: AbortSignal): Promise<void> {
   });
 }
 
+export async function runDesktopTool(
+  request: { action: "tools" | "describe" | "invoke"; name?: string; input: unknown; tabId?: string },
+  projectPath?: string,
+  signal?: AbortSignal,
+): Promise<RuntimeResult> {
+  if (signal?.aborted) return cancelledResult();
+  const path = projectPath && canonicalizeProjectPath(projectPath);
+  if (path && !path.ok) return path;
+  let endpoint: string;
+  let token: string;
+  try {
+    const record = JSON.parse(readFileSync(resolveProjectGraphAppControlPath(), "utf8"));
+    if (
+      typeof record.nativeToken !== "string" ||
+      !record.nativeToken ||
+      typeof record.endpoint !== "string" ||
+      new URL(record.endpoint).hostname !== "127.0.0.1"
+    )
+      throw new Error("No native bridge");
+    endpoint = record.endpoint;
+    token = record.nativeToken;
+  } catch {
+    return {
+      ok: false,
+      error: { code: "APP_NOT_RUNNING", message: "Start a Flux Graph desktop build with native tool support." },
+    };
+  }
+  return invokeOpenProjectTool(
+    endpoint,
+    {
+      toolName: "__flux_native__",
+      projectPath: path ? path.canonicalPath : "",
+      input: { token, request },
+    },
+    signal,
+  );
+}
+
 function invokeOpenProjectTool(
   endpoint: string,
   request: { projectPath: string; toolName: string; input: unknown },
@@ -281,6 +319,12 @@ function invokeOpenProjectTool(
         error: { code: "RUNTIME_HOST_UNAVAILABLE", message: "Open Project Runtime Host is unavailable." },
       });
     const socket = createConnection({ host: address.hostname, port: Number(address.port) });
+    if (request.toolName === "__flux_native__")
+      socket.setTimeout(120000, () => {
+        sendCancellation();
+        socket.end();
+        unavailable();
+      });
     socket.setEncoding("utf8");
     socket.once("connect", () => {
       connected = true;

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, Manager, Runtime, State, WebviewWindow,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, Window,
 };
 use tokio::sync::oneshot;
 
@@ -328,19 +328,20 @@ impl WindowManagerState {
     pub fn resolve_target_window<R: Runtime>(
         &self,
         app: &AppHandle<R>,
-    ) -> Option<WebviewWindow<R>> {
+    ) -> Option<Window<R>> {
+        // A window hosting Harness has multiple webviews and is no longer a WebviewWindow.
         let preferred = self.last_focused_label();
         if !self.is_standby(&preferred) {
-            if let Some(win) = app.get_webview_window(&preferred) {
+            if let Some(win) = app.get_window(&preferred) {
                 return Some(win);
             }
         }
         if !self.is_standby("main") {
-            if let Some(main) = app.get_webview_window("main") {
+            if let Some(main) = app.get_window("main") {
                 return Some(main);
             }
         }
-        app.webview_windows()
+        app.windows()
             .into_iter()
             .find_map(|(label, win)| (!self.is_standby(&label)).then_some(win))
     }
@@ -367,7 +368,7 @@ impl WindowManagerState {
         }
 
         let remaining_labels: Vec<String> = app
-            .webview_windows()
+            .windows()
             .keys()
             .filter(|candidate| candidate.as_str() != label && !self.is_standby(candidate))
             .cloned()
@@ -427,7 +428,7 @@ impl WindowManagerState {
     }
 }
 
-pub fn focus_window<R: Runtime>(window: &WebviewWindow<R>) {
+pub fn focus_window<R: Runtime>(window: &Window<R>) {
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -527,7 +528,7 @@ fn spawn_standby_window_inner(app: &AppHandle, state: &Arc<WindowManagerState>) 
     }
     // 无活跃可见窗口时不要继续补充后台预热窗口
     let has_visible_window = app
-        .webview_windows()
+        .windows()
         .keys()
         .any(|label| !state.is_standby(label));
     if !has_visible_window {
@@ -702,7 +703,7 @@ pub async fn ensure_standby_window(
 
 #[tauri::command]
 pub fn mark_standby_window_ready(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
 ) -> bool {
     state.mark_standby_ready(window.label())
@@ -728,7 +729,7 @@ pub async fn create_new_window(
 
 #[tauri::command]
 pub fn take_window_init_payload(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
 ) -> Option<WindowInitPayload> {
     state.take_init_payload(window.label())
@@ -736,7 +737,7 @@ pub fn take_window_init_payload(
 
 #[tauri::command]
 pub fn activate_window_routing(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
 ) -> Result<PendingWindowEvents, String> {
     state.activate_window_routing(window.label())
@@ -744,7 +745,7 @@ pub fn activate_window_routing(
 
 #[tauri::command]
 pub fn get_window_role(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
 ) -> WindowRoleInfo {
     let label = window.label().to_owned();
@@ -767,7 +768,7 @@ pub fn focus_last_active_window(
 
 #[tauri::command]
 pub fn focus_window_by_label(app: AppHandle, label: String) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(&label) {
+    if let Some(win) = app.get_window(&label) {
         focus_window(&win);
     }
     Ok(())
@@ -778,7 +779,7 @@ pub fn list_open_windows(
     app: AppHandle,
     state: State<'_, Arc<WindowManagerState>>,
 ) -> Vec<String> {
-    app.webview_windows()
+    app.windows()
         .keys()
         .filter(|label| !state.is_standby(label))
         .cloned()
@@ -788,7 +789,7 @@ pub fn list_open_windows(
 #[tauri::command]
 pub fn broadcast_document_patch(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     state: State<'_, Arc<WindowManagerState>>,
     canonical_path: String,
@@ -812,7 +813,7 @@ pub fn broadcast_document_patch(
 #[tauri::command]
 pub fn broadcast_document_saved(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     ownership: State<'_, Arc<DesktopProjectOwnershipManager>>,
     state: State<'_, Arc<WindowManagerState>>,
     canonical_path: String,
@@ -836,12 +837,12 @@ pub fn broadcast_document_saved(
 #[tauri::command]
 pub async fn request_peer_document_snapshot(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
     canonical_path: String,
     peer_window_label: String,
 ) -> Result<Option<Value>, String> {
-    if app.get_webview_window(&peer_window_label).is_none() {
+    if app.get_window(&peer_window_label).is_none() {
         return Ok(None);
     }
     let request_id = state.allocate_request_id("snap");
@@ -896,7 +897,7 @@ pub fn respond_peer_document_snapshot(
 #[tauri::command]
 pub async fn coordinate_workspace_action(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
     action: String,
     source_path: String,
@@ -904,7 +905,7 @@ pub async fn coordinate_workspace_action(
 ) -> Result<(), String> {
     let source_window = window.label().to_owned();
     let peers: Vec<String> = app
-        .webview_windows()
+        .windows()
         .keys()
         .filter(|label| label.as_str() != source_window.as_str() && !state.is_standby(label))
         .cloned()
@@ -982,7 +983,7 @@ pub fn respond_workspace_action(
 #[tauri::command]
 pub fn broadcast_workspace_event(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, Arc<WindowManagerState>>,
     payload: Value,
 ) -> Result<(), String> {
@@ -991,7 +992,7 @@ pub fn broadcast_workspace_event(
         source_window: source_window.clone(),
         payload,
     };
-    for label in app.webview_windows().keys() {
+    for label in app.windows().keys() {
         if label.as_str() != source_window.as_str() && !state.is_standby(label) {
             let _ = app.emit_to(label, "pg-workspace-sync", event.clone());
         }

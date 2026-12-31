@@ -46,7 +46,7 @@ import type { StageExport } from "@/core/service/dataGenerateService/stageExport
 import type { StageExportPng } from "@/core/service/dataGenerateService/stageExportEngine/StageExportPng";
 import type { StageExportSvg } from "@/core/service/dataGenerateService/stageExportEngine/StageExportSvg";
 import type { StageImport } from "@/core/service/dataGenerateService/stageImportEngine/stageImportEngine";
-import type { AIEngine } from "@/core/service/dataManageService/aiEngine/AIEngine";
+import type { ProjectToolReferences } from "@/core/service/dataManageService/aiEngine/ProjectToolReferences";
 import type { ComplexityDetector } from "@/core/service/dataManageService/ComplexityDetector";
 import type { ContentSearch } from "@/core/service/dataManageService/contentSearchEngine/contentSearchEngine";
 import type { CopyEngine } from "@/core/service/dataManageService/copyEngine/copyEngine";
@@ -661,7 +661,7 @@ export class Project extends Tab {
         this.v3Revision = opened.revision;
         this.v3AttachmentMetas = new Map(opened.attachments.map((meta) => [meta.id, meta]));
         this.attachments.clear();
-        this.docCommandBus?.resetBaseline();
+        this.docCommandBus?.resetBaseline({ newDocument: true });
         this.attachV3AutoPersist();
         this.docIdNeedsSave = false;
         this.projectState = ProjectState.Saved;
@@ -709,7 +709,7 @@ export class Project extends Tab {
         this.v3Revision = opened.revision;
         this.v3AttachmentMetas = new Map(opened.attachments.map((meta) => [meta.id, meta]));
         this.attachments.clear();
-        this.docCommandBus?.resetBaseline();
+        this.docCommandBus?.resetBaseline({ newDocument: true });
         this.attachV3AutoPersist();
         this.docIdNeedsSave = false;
         this.projectState = ProjectState.Saved;
@@ -896,7 +896,11 @@ export class Project extends Tab {
       render() {
         return (
           <div className="absolute inset-0 overflow-hidden">
-            <div className="absolute inset-0 overflow-hidden" ref={this.containerRef}></div>
+            <div
+              className="absolute inset-0 overflow-hidden"
+              style={{ insetInline: "var(--pg-drag-canvas-inset, 0px)" }}
+              ref={this.containerRef}
+            ></div>
             <RightToolbar project={self} showQuickSettingsToolbar={this.state.showQuickSettingsToolbar} />
             <Minimap project={self} />
           </div>
@@ -909,7 +913,11 @@ export class Project extends Tab {
   render(): React.ReactNode {
     return (
       <div className="absolute inset-0 overflow-hidden">
-        <div className="absolute inset-0 overflow-hidden" ref={this.containerRef}></div>
+        <div
+          className="absolute inset-0 overflow-hidden"
+          style={{ insetInline: "var(--pg-drag-canvas-inset, 0px)" }}
+          ref={this.containerRef}
+        ></div>
         <RightToolbar project={this} showQuickSettingsToolbar={Settings.showQuickSettingsToolbar} />
         <Minimap project={this} />
       </div>
@@ -989,7 +997,7 @@ declare module "./Project" {
     rectangleSelect: RectangleSelect;
     stageNodeRotate: StageNodeRotate;
     complexityDetector: ComplexityDetector;
-    aiEngine: AIEngine;
+    toolReferences: ProjectToolReferences;
     copyEngine: CopyEngine;
     autoLayout: AutoLayout;
     autoLayoutFastTree: AutoLayoutFastTree;

@@ -4,4 +4,15 @@ export default function unavailableDesktopUI(): never {
 }
 
 export const Dialog = { buttons: unavailableDesktopUI };
+export {
+  unavailableDesktopUI as DialogClose,
+  unavailableDesktopUI as DialogContent,
+  unavailableDesktopUI as DialogDescription,
+  unavailableDesktopUI as DialogFooter,
+  unavailableDesktopUI as DialogHeader,
+  unavailableDesktopUI as DialogTitle,
+  unavailableDesktopUI as DialogTrigger,
+  unavailableDesktopUI as DialogPortal,
+  unavailableDesktopUI as DialogOverlay,
+};
 export const Telemetry = { event: unavailableDesktopUI };

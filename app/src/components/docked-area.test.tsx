@@ -36,8 +36,13 @@ const MockProjectClass = vi.hoisted(
     },
 );
 
+const native = vi.hoisted(() => ({ invoke: vi.fn().mockResolvedValue(false), isTauri: () => true }));
+vi.mock("@tauri-apps/api/core", () => native);
 vi.mock("@/core/Project", () => ({ Project: MockProjectClass, ProjectState: { Saved: 0, Stashed: 1, Unsaved: 2 } }));
 vi.mock("./stage-table-panel", () => ({ default: () => <div data-mock-stage-table-panel="" /> }));
+vi.mock("./harness-panel", () => ({
+  default: ({ request }: { request: { draft?: string } }) => <div>{request.draft}</div>,
+}));
 vi.mock("./workspace/WorkspaceOutlineRail", () => ({ default: () => null }));
 vi.mock("@/core/Tab", () => ({ isResourceTab: (tab: unknown) => tab instanceof MockProjectClass }));
 vi.mock("@/core/TabWorkspace", () => ({ TabWorkspace: {} }));
@@ -246,6 +251,106 @@ it("keeps the workspace sidebar pinned at its width and renders WelcomeWindow wi
   expect(container.querySelector<HTMLElement>(`[data-pg-tab-group-id="${id}"]`)).toBe(workspaceBefore);
 });
 
+it("keeps Harness mounted across sidebar switches and accepts ribbon drafts", async () => {
+  const project = new MockProjectClass();
+  store.set(tabsAtom, [project as never]);
+  store.set(activeTabAtom, project as never);
+  store.set(tabGroupRootAtom, createTabGroup([project.id], "main"));
+  store.set(stageTableOpenAtom, true);
+  await render();
+  const toggle = container.querySelector<HTMLButtonElement>("[data-harness-toggle]")!;
+  await React.act(async () => toggle.click());
+  const pane = container.querySelector<HTMLElement>("[data-harness-pane]")!;
+  expect(pane.hidden).toBe(false);
+  expect(container.querySelector("[data-stage-table-docked-pane]")).toBeNull();
+  await React.act(async () => toggle.click());
+  expect(pane.hidden).toBe(true);
+  expect(container.querySelector("[data-stage-table-docked-pane]")).not.toBeNull();
+  await React.act(async () => {
+    window.dispatchEvent(new CustomEvent("flux-open-harness", { detail: "draft" }));
+  });
+  expect(pane.hidden).toBe(false);
+  expect(pane.textContent).toBe("draft");
+});
+
+it("resizes the AI pane once per frame and shares the final width with the table", async () => {
+  const a = new MockProjectClass("a");
+  const b = new MockProjectClass("b");
+  store.set(tabsAtom, [a, b] as never);
+  store.set(activeTabAtom, a as never);
+  store.set(tabGroupRootAtom, { ...createTabGroup(["a", "b"], "main"), activeTabId: "a" });
+  await render();
+  const host = container.firstElementChild as HTMLElement;
+  Object.defineProperty(host, "clientWidth", { configurable: true, get: () => 1000 });
+  await React.act(async () => container.querySelector<HTMLButtonElement>("[data-harness-toggle]")!.click());
+  const pane = container.querySelector<HTMLElement>("[data-harness-pane]")!;
+  const separator = container.querySelector<HTMLElement>('[aria-label="DeepSeek Harness"][role="separator"]')!;
+  const canvas = container.querySelector('[data-mock-canvas="a"]');
+  expect(canvas).not.toBeNull();
+  expect(pane.style.flex).toContain("var(--pg-pane-width)");
+  separator.setPointerCapture = vi.fn();
+  const raf = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(77);
+  const drag = (type: string, x: number) =>
+    separator.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x }));
+  await React.act(async () => {
+    drag("pointerdown", 520);
+    drag("pointermove", 470);
+    drag("pointermove", 430);
+    drag("pointermove", 380);
+  });
+  expect(raf).toHaveBeenCalledTimes(1);
+  await React.act(async () => raf.mock.calls[0][0](0));
+  expect(pane.hasAttribute("data-live-resize")).toBe(true);
+  expect(host.style.getPropertyValue("--pg-drag-canvas-inset")).toContain("--pg-pane-width");
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("620px");
+  expect(container.querySelector('[data-mock-canvas="a"]')).toBe(canvas);
+  await React.act(async () => {
+    drag("pointermove", 610);
+    raf.mock.calls[1][0](16);
+  });
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("390px");
+  expect(localStorage.getItem("stage-table:sidebar-width")).toBe("480");
+  await React.act(async () => {
+    drag("pointermove", 0);
+    drag("pointerup", 0);
+    store.set(tabGroupRootAtom, { ...createTabGroup(["a", "b"], "main"), activeTabId: "b" });
+    store.set(activeTabAtom, b as never);
+  });
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("996px");
+  expect(pane.hasAttribute("data-live-resize")).toBe(false);
+  expect(host.style.getPropertyValue("--pg-drag-canvas-inset")).toBe("");
+  expect(container.querySelector('[data-mock-canvas="b"]')).not.toBeNull();
+  expect(container.querySelector("[data-harness-pane]")).toBe(pane);
+  await React.act(async () => container.querySelector<HTMLButtonElement>("[data-stage-table-toggle]")!.click());
+  expect(container.querySelector("[data-stage-table-docked-pane]")).not.toBeNull();
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("996px");
+  await React.act(async () => {
+    drag("pointerdown", 0);
+    drag("pointermove", 316);
+    raf.mock.calls.at(-1)![0](32);
+    expect(host.style.getPropertyValue("--pg-pane-width")).toBe("680px");
+    drag("pointerup", 316);
+  });
+  const table = container.querySelector("[data-mock-stage-table-panel]");
+  expect(table).not.toBeNull();
+  await React.act(async () => container.querySelector<HTMLButtonElement>("[data-harness-toggle]")!.click());
+  expect(pane.hidden).toBe(false);
+  expect(container.querySelector("[data-mock-stage-table-panel]")).toBe(table);
+  expect(table?.closest("aside")?.hidden).toBe(true);
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("680px");
+  expect(localStorage.getItem("stage-table:sidebar-width")).toBe("680");
+  await React.act(async () => {
+    drag("pointerdown", 300);
+    drag("pointermove", 420);
+    raf.mock.calls.at(-1)![0](48);
+    window.dispatchEvent(new Event("blur"));
+    drag("lostpointercapture", 420);
+  });
+  expect(pane.hasAttribute("data-live-resize")).toBe(false);
+  expect(host.style.getPropertyValue("--pg-drag-canvas-inset")).toBe("");
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("680px");
+});
+
 it("confines docked stage table expansion below the titlebar without affecting top tabs or workspace sidebar", async () => {
   const id = FIXED_SIDE_GROUP_IDS.workspace;
   const project = new MockProjectClass("proj-a");
@@ -271,7 +376,9 @@ it("confines docked stage table expansion below the titlebar without affecting t
 
   const bar = () => container.querySelector<HTMLElement>('[data-pg-tab-group-id="main"] [data-pg-window-top-tabs]')!;
   expect(bar().style.marginLeft).toContain("-260px");
-  expect(bar().style.marginRight).toContain("-480px");
+  const host = container.firstElementChild as HTMLElement;
+  expect(bar().style.marginRight).toContain("var(--pg-pane-width)");
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("480px");
 
   stageTableSep.setPointerCapture = vi.fn();
   const drag = (type: string, x: number) =>
@@ -281,8 +388,9 @@ it("confines docked stage table expansion below the titlebar without affecting t
     drag("pointermove", 460);
     drag("lostpointercapture", 460);
   });
-  expect(dockedPane.style.flex).toBe("0 0 540px");
-  expect(bar().style.marginRight).toContain("-540px");
+  expect(dockedPane.style.flex).toContain("var(--pg-pane-width)");
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("540px");
+  expect(bar().style.marginRight).toContain("var(--pg-pane-width)");
 
   await React.act(async () => store.set(stageTableOpenAtom, false));
   expect(container.querySelector("[data-stage-table-docked-pane]")).toBeNull();
@@ -322,7 +430,8 @@ it("allows dragging docked stage table past 960px to cover the entire canvas are
     drag("pointermove", 0);
     drag("lostpointercapture", 0);
   });
-  expect(dockedPane().style.flex).toBe("0 0 1132px");
+  expect(dockedPane().style.flex).toContain("var(--pg-pane-width)");
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("1132px");
 
   // 关闭文件树后，可继续拖到覆盖整个窗口画布（1400 - 4 = 1396），且折叠按钮切换至 left-0 保持可见
   await React.act(async () => store.set(tabGroupRootAtom, createTabGroup(["proj-a"], "main")));
@@ -332,7 +441,7 @@ it("allows dragging docked stage table past 960px to cover the entire canvas are
     drag("pointermove", -100);
     drag("lostpointercapture", -100);
   });
-  expect(dockedPane().style.flex).toBe("0 0 1396px");
+  expect(host.style.getPropertyValue("--pg-pane-width")).toBe("1396px");
   const toggleBtn = container.querySelector<HTMLButtonElement>("[data-stage-table-toggle]")!;
   expect(toggleBtn.className).toContain("left-0");
 });

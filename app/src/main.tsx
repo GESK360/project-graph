@@ -387,6 +387,7 @@ async function ensureStartupDraftAndWelcome(isMainWindow: boolean) {
 async function bootstrap() {
   const isCliDesktopAcceptance =
     import.meta.env.DEV && new URLSearchParams(window.location.search).has("cli-desktop-acceptance");
+  if (isCliDesktopAcceptance && isStandbyBoot) return;
   try {
     if (isCliDesktopAcceptance) {
       await invoke("write_cli_desktop_acceptance_state", {

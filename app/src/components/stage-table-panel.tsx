@@ -55,6 +55,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { Project } from "@/core/Project";
 import { registerMidnightVolatileWatcher } from "@/core/service/dataManageService/stageTableService/FormulaDagEngine";
 import type { StageTableRow } from "@/core/service/dataManageService/stageTableService/StageTableService";
+import { readDashboardRows } from "@/core/service/dataManageService/stageTableService/dashboardEngine";
 import {
   createSingleFileTableSource,
   type ColumnGroupReorderTarget,
@@ -106,6 +107,7 @@ import {
   Calendar as CalendarIcon,
   Check,
   ChevronDown,
+  Bot,
   ChevronRight,
   ChevronUp,
   CircleDot,
@@ -141,6 +143,8 @@ import {
   X,
 } from "lucide-react";
 import { stageTableDockFolderPathAtom, stageTableDockScopeAtom } from "@/state";
+import { registerTablePanel } from "@/core/service/dataManageService/stageTableService/TablePanelContext";
+import { insertReference } from "@/core/service/dataManageService/aiEngine/HarnessReferences";
 import { useAtom, useAtomValue } from "jotai";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -640,17 +644,20 @@ function SelectAllHeaderCell({
 }
 
 function SelectionSummaryBadge({
+  send,
   selectionStore,
   totalRowCount,
   onClear,
   t,
 }: {
+  send?: (summary: string) => void;
   selectionStore: StageTableSelectionStore;
   totalRowCount: number;
   onClear: (clearCanvas: boolean) => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const { mode, count } = useTableSelectionBadgeInfo(selectionStore);
+  const { t: ai } = useTranslation("ribbon");
   const summaryText =
     mode === "all"
       ? t("selection.allSelected", { count: totalRowCount })
@@ -670,6 +677,10 @@ function SelectionSummaryBadge({
       className="bg-primary/12 text-primary ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium select-none"
     >
       <span>{summaryText}</span>
+      {send && <button type="button" title={ai("aiTools.send")} aria-label={ai("aiTools.send")}
+        className="hover:bg-primary/20 rounded p-0.5" onClick={() => send(summaryText)}>
+        <Bot className="size-3.5" />
+      </button>}
       <button
         type="button"
         aria-label={t("dateCell.clear")}
@@ -1106,6 +1117,7 @@ export default function StageTablePanel({
 
   return (
     <StageTablePanelInner
+      owner={externalDataSource ?? project}
       project={effectiveProject}
       isDockedMode={isDockedMode}
       workspaceRoot={workspaceRoot}
@@ -1117,6 +1129,7 @@ export default function StageTablePanel({
 }
 
 const StageTablePanelInner = React.memo(function StageTablePanelInner({
+  owner,
   project,
   isDockedMode,
   workspaceRoot,
@@ -1124,6 +1137,7 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
   dockWorkspaceSourceRef,
   dataSource: externalDataSource,
 }: {
+  owner?: Project | TableDataSource | null;
   project?: Project | null;
   isDockedMode: boolean;
   workspaceRoot: string | null;
@@ -1132,6 +1146,7 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
   dataSource?: TableDataSource;
 }) {
   const { t } = useTranslation("stageTable");
+  const { t: ai } = useTranslation("ribbon");
   const [revision, setRevision] = useState(0);
   const [propertySearch, setPropertySearch] = useState("");
   const [collapsedPropertyGroups, setCollapsedPropertyGroups] = useState<Set<"system" | "custom">>(() => new Set());
@@ -1158,7 +1173,7 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
 
   const { currentRelFolder } = useMemo(
     () => resolveProjectRelFolder(project ?? activeProjectRef.current, workspaceRoot),
-    [project, activeProjectRef, workspaceRoot],
+    [owner, project, activeProjectRef, workspaceRoot],
   );
 
   const effectiveDockFolderPath = dockFolderPath ?? currentRelFolder;
@@ -1213,7 +1228,19 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
   );
 
   // 原子化外部选中态 Store（彻底避免顶层 selection state 引发全表重渲染）
-  const selectionStore = useMemo(() => new StageTableSelectionStore(), []);
+  const selectionStore = useMemo(() => new StageTableSelectionStore(), [dataSource]);
+  const panelMode = externalDataSource ? "fullscreen" : dockScopeMode;
+  const panelSource = externalDataSource ?? (panelMode === "current_doc" ? singleDocSource : dockWorkspaceSource);
+  const panelRoot = panelMode === "current_doc" ? null : workspaceRoot;
+  React.useLayoutEffect(() => {
+    if (!owner) return;
+    return registerTablePanel(owner, {
+      mode: panelMode,
+      source: panelSource,
+      selection: selectionStore,
+      root: panelRoot,
+    });
+  }, [owner, panelMode, panelSource, selectionStore, panelRoot]);
   const wasSoleActiveOnDownRef = useRef(false);
   const suppressCellClickRef = useRef(false);
   const lastCanvasSelectedRef = useRef<string[]>([]);
@@ -1382,6 +1409,20 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
     !isWorkspaceMode &&
     (!useSqliteTablePaging || Boolean(formulaEditorState) || Boolean(recordDialogRowUuid));
 
+  const [workspaceDashboard,setWorkspaceDashboard]=useState<{key:string;source:TableDataSource;rows:StageTableRow[]}>();
+  useEffect(()=>{
+    if(!dataSource||!isWorkspaceMode||activeViewType!=="dashboard"){
+      setWorkspaceDashboard(undefined);
+      return;
+    }
+    let live=true;
+    void readDashboardRows(dataSource,()=>live).then(rows=>{
+      if(live)setWorkspaceDashboard({key:queryFingerprint,source:dataSource,rows});
+    }).catch(error=>{
+      if(live)window.reportError(error);
+    });
+    return ()=>{live=false;};
+  },[dataSource,isWorkspaceMode,activeViewType,queryFingerprint]);
   const syncData = useMemo(() => {
     if (!needAllRowsInMemory || !dataSource) {
       return { allRows: [] as StageTableRow[], rows: [] as StageTableRow[], unfilteredTotalCount: 0 };
@@ -1561,6 +1602,9 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
 
     // 画布选中变化 -> 直接写入外部原子 SelectionStore，不触发顶层 StageTablePanel 重渲染！
     const applyCanvasSelection = (selectedUUIDs: string[], shouldScroll: boolean) => {
+      // selectRows can synchronously echo the panel's own selection. Keep the more precise cell range.
+      if (selectedUUIDs.length === lastCanvasSelectedRef.current.length &&
+        selectedUUIDs.every((id, i) => id === lastCanvasSelectedRef.current[i])) return;
       const prevSet = new Set(lastCanvasSelectedRef.current);
       lastCanvasSelectedRef.current = selectedUUIDs;
       if (selectedUUIDs.length === 0) {
@@ -1584,6 +1628,7 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
     };
 
     const initialSelected = dataSource.getSelectedRowUUIDs();
+    lastCanvasSelectedRef.current = [];
     if (initialSelected.length > 0) {
       applyCanvasSelection(initialSelected, true);
     } else {
@@ -3839,7 +3884,9 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
           dataRevision={revision}
           selectionStore={selectionStore}
           activeView={activeView}
-          allRows={syncData.allRows}
+          allRows={isWorkspaceMode && activeViewType==="dashboard"
+            ? workspaceDashboard?.key===queryFingerprint && workspaceDashboard.source===dataSource ? workspaceDashboard.rows : []
+            : syncData.allRows}
           rows={syncData.rows}
           allColumnIds={allPropertyIds}
           filterableColumnIds={filterableColumnIds}
@@ -4192,6 +4239,21 @@ const StageTablePanelInner = React.memo(function StageTablePanelInner({
             </Popover>
 
             <SelectionSummaryBadge
+              send={owner && panelSource && activeView ? (summary) => {
+                const target = new WeakRef(owner);
+                const selection = new WeakRef(selectionStore);
+                const source = new WeakRef(panelSource);
+                const state = selectionStore.getState();
+                const viewId = activeView.id;
+                insertReference({
+                  kind: "table",
+                  label: summary,
+                  data: { scope: panelMode, viewId, selection: summary, selectedOnly: true },
+                  valid: (current, _, panel) => !!current && current === target.deref() &&
+                    !!panel?.source && panel.source === source.deref() && panel.selection === state &&
+                    selection.deref()?.getState() === state && source.deref()?.getActiveView().id === viewId,
+                }, ai("aiTools.readCells"));
+              } : undefined}
               selectionStore={selectionStore}
               totalRowCount={effectiveTotalRowCount}
               onClear={clearSelection}

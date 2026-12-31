@@ -183,16 +183,27 @@ function utf8ToBase64(text: string): string {
   return btoa(binary);
 }
 
+let opening: { root: string; result: Promise<WorkspaceOpenResult> } | undefined;
+
 export const WorkspaceClient = {
   isAvailable(): boolean {
     return isTauri() && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   },
 
   async openWorkspace(root: string): Promise<WorkspaceOpenResult> {
-    return await invoke<WorkspaceOpenResult>("ws_open", { root });
+    // The file tree and table can both request the first WAL connection in the same frame.
+    if (opening?.root === root) return opening.result;
+    const request = { root, result: invoke<WorkspaceOpenResult>("ws_open", { root }) };
+    opening = request;
+    try {
+      return await request.result;
+    } finally {
+      if (opening === request) opening = undefined;
+    }
   },
 
   async closeWorkspace(): Promise<void> {
+    opening = undefined;
     if (!WorkspaceClient.isAvailable()) return;
     await invoke<void>("ws_close");
   },

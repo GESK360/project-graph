@@ -170,13 +170,7 @@ export const settingsSchema = z.object({
   persistentDragToConnectMindMapAligned: z.boolean().default(false),
   enableTextSelectionContextMenu: z.boolean().default(true),
   enableCtrlWheelRotateStructure: z.boolean().default(false),
-  aiApiBaseUrl: projectToolSettingSchemas.aiApiBaseUrl,
-  aiApiKey: projectToolSettingSchemas.aiApiKey,
-  aiModel: projectToolSettingSchemas.aiModel,
-  aiCustomHeaders: projectToolSettingSchemas.aiCustomHeaders,
-  aiContextWindow: z.number().int().nonnegative().default(0),
-  aiShowTokenCount: z.boolean().default(false),
-  aiAutoApproveMcpTools: z.boolean().default(false),
+  aiHarnessFullAccess: z.boolean().default(true),
   mouseRightDragBackground: z.union([z.literal("cut"), z.literal("moveCamera")]).default("cut"),
   enableSpaceKeyMouseLeftDrag: z.boolean().default(true),
   enableDragAutoAlign: z.boolean().default(false),
@@ -881,7 +875,6 @@ export const settingsSchema = z.object({
         icon: "Bot",
         children: [
           { type: "item", id: "openAIPanel", icon: "ExternalLink" },
-          { type: "item", id: "openAITools", icon: "Wrench" },
         ],
       },
       {
@@ -1104,7 +1097,7 @@ function hasMenuId(nodes: GlobalMenuNode[], id: string): boolean {
   return false;
 }
 
-const removedLegacyMenuIds = new Set(["changeTagBySelected", "clickTagPanelButton", "editUrlNodeLink"]);
+const removedLegacyMenuIds = new Set(["changeTagBySelected", "clickTagPanelButton", "editUrlNodeLink", "openAITools"]);
 
 function stripRemovedLegacyMenuItems(nodes: GlobalMenuNode[]): GlobalMenuNode[] {
   return nodes

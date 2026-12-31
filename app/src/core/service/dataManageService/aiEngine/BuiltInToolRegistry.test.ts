@@ -200,7 +200,7 @@ describe("Built-in Tool Registry catalog", () => {
     );
   });
 
-  it("declares the closed external dependencies on recognize_image", () => {
+  it("returns an image to the caller without a second model or network service", () => {
     const definition = builtInToolCatalog.find(({ name }) => name === "recognize_image");
 
     expect(definition).toMatchObject({
@@ -211,9 +211,9 @@ describe("Built-in Tool Registry catalog", () => {
         "dom",
         "image",
         "settings",
-        "network",
-        "model",
       ]),
     });
+    expect(definition?.capabilities).not.toContain("model");
+    expect(definition?.capabilities).not.toContain("network");
   });
 });

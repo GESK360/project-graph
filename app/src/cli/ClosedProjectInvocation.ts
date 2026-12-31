@@ -173,7 +173,7 @@ const closedProjectCapabilityServices: Partial<
     closedProjectServices.fastTreeLayout,
     closedProjectServices.stageImport,
   ],
-  "node-connect": [closedProjectServices.nodeConnector],
+  "node-connect": [closedProjectServices.nodeConnector, closedProjectServices.section, closedProjectServices.sectionInOut],
   table: [
     closedProjectServices.history,
     closedProjectServices.section,

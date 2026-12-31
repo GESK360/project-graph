@@ -534,7 +534,7 @@ impl DesktopProjectOwnershipManager {
 #[tauri::command]
 pub(crate) async fn acquire_desktop_project_ownership(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     manager: tauri::State<'_, Arc<DesktopProjectOwnershipManager>>,
     runtime_bridge: tauri::State<'_, Arc<ProjectRuntimeBridgeManager>>,
     project_path: String,
@@ -560,7 +560,7 @@ pub(crate) async fn acquire_desktop_project_ownership(
 
 #[tauri::command]
 pub(crate) async fn acquire_desktop_project_ownership_for_save(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     manager: tauri::State<'_, Arc<DesktopProjectOwnershipManager>>,
     project_path: String,
 ) -> Result<DesktopOwnershipAcquisition, DesktopProjectOwnershipError> {
@@ -588,7 +588,7 @@ pub(crate) fn make_desktop_project_ownership_connectable(
 #[tauri::command]
 pub(crate) fn release_desktop_project_ownership(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     manager: tauri::State<'_, Arc<DesktopProjectOwnershipManager>>,
     ownership_id: String,
 ) -> Result<(), DesktopProjectOwnershipError> {

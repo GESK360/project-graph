@@ -147,6 +147,7 @@ export class DocCommandBus {
   private localHistoryIndex = -1;
   private localRevision = 0;
 
+  private lastAppend?: { before: number; after: number };
   private remoteHistoryState: HistoryStateInfo = {
     canUndo: false,
     canRedo: false,
@@ -335,7 +336,12 @@ export class DocCommandBus {
   /**
    * 重置本地增量基线与历史游标（在打开文档或显式 `clearHistory()` 时调用）。
    */
-  public resetBaseline(options: { clearRemoteHistory?: boolean } = {}): void {
+  public resetBaseline(options: { clearRemoteHistory?: boolean; newDocument?: boolean } = {}): void {
+    this.lastAppend = undefined;
+    // A freshly serialized database does not inherit the previous document's undo cursor.
+    if (options.newDocument) {
+      this.remoteHistoryState = { canUndo: false, canRedo: false, undoCursor: 0, totalEntries: 0 };
+    }
     this.clearDirtySets();
     this.localHistory = [];
     this.localHistoryIndex = -1;
@@ -907,6 +913,13 @@ export class DocCommandBus {
         maxHistorySize: Math.max(50, Settings.historySize || DEFAULT_LOCAL_HISTORY_LIMIT),
       });
       this.project.v3Revision = Math.max(this.project.v3Revision, cs.revision);
+      // SQLite AUTOINCREMENT leaves gaps when a new edit replaces a redo branch.
+      if (this.remoteHistoryState.undoCursor !== cs.undoCursor)
+        this.lastAppend =
+          opts.recordHistory &&
+          (this.remoteHistoryState.canRedo || cs.undoCursor === this.remoteHistoryState.undoCursor + 1)
+            ? { before: this.remoteHistoryState.undoCursor, after: cs.undoCursor }
+            : undefined;
       this.remoteHistoryState = {
         canUndo: cs.canUndo,
         canRedo: cs.canRedo,
@@ -1359,6 +1372,7 @@ export class DocCommandBus {
         if (this.disposed || !this.usesSqliteBackend || this.project.v3DocId !== docId) return;
         const cs = await DocClient.undo(docId);
         if (!cs) return;
+        this.lastAppend = undefined;
         applyDocChangeSet(this.project, cs, { preserveEditingNode: false });
         this.remoteHistoryState = {
           canUndo: cs.canUndo,
@@ -1388,6 +1402,7 @@ export class DocCommandBus {
         if (this.disposed || !this.usesSqliteBackend || this.project.v3DocId !== docId) return;
         const cs = await DocClient.redo(docId);
         if (!cs) return;
+        this.lastAppend = undefined;
         applyDocChangeSet(this.project, cs, { preserveEditingNode: false });
         this.remoteHistoryState = {
           canUndo: cs.canUndo,
@@ -1408,6 +1423,12 @@ export class DocCommandBus {
     applyDocChangeSet(this.project, step.redoChangeSet, { preserveEditingNode: false });
     this.syncLocalBaselineFromChangeSet(step.redoChangeSet);
     this.project.emit("stage-commit");
+  }
+
+  public isSingleHistoryAppend(before: number, after: number): boolean {
+    return this.usesSqliteBackend
+      ? this.lastAppend?.before === before && this.lastAppend.after === after && after > before
+      : after === before + 1;
   }
 
   public getHistoryState(): HistoryStateInfo {

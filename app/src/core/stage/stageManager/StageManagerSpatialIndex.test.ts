@@ -11,6 +11,7 @@ vi.mock("@/core/Project", () => ({
     return target;
   },
 }));
+vi.mock("@/core/stage/stageObject/tools/entityDetailsManager", () => ({ DetailsManager: class {} }));
 vi.mock("@/core/render/canvas2d/renderer", () => ({
   Renderer: { FONT_SIZE: 24, NODE_PADDING: 10, NODE_ROUNDED_RADIUS: 8 },
 }));
@@ -35,6 +36,9 @@ vi.mock("@/core/service/feedbackService/SoundService", () => ({
 }));
 
 import { StageManager } from "./StageManager";
+import { DeleteManager } from "./concreteMethods/StageDeleteManager";
+import { NodeConnector } from "./concreteMethods/StageNodeConnector";
+import { expandBranch } from "@/core/service/dataManageService/aiEngine/BranchLayout";
 import { GraphMethods } from "./basicMethods/GraphMethods";
 import { SectionMethods } from "./basicMethods/SectionMethods";
 import { LineEdge } from "@/core/stage/stageObject/association/LineEdge";
@@ -73,10 +77,153 @@ function createGraph(size: number) {
     project.stage.push(edge);
     return edge;
   };
-  return { nodes, connect, graph: project.graphMethods as GraphMethods, stage: project.stageManager as StageManager };
+  return {
+    project,
+    nodes,
+    connect,
+    graph: project.graphMethods as GraphMethods,
+    stage: project.stageManager as StageManager,
+  };
 }
 
 describe("indexed graph traversal", () => {
+  it("separates eight subtrees with unequal widths when 23 leaves arrive over nine tool calls", () => {
+    const { project, nodes, stage } = createGraph(1);
+    project.nodeConnector = new NodeConnector(project);
+    project.historyManager = { recordStep: vi.fn() };
+    stage.updateReferences();
+    const root = nodes[0];
+    const before = root.collisionBox.getRectangle().clone();
+    const sizes = [2, 3, 3, 3, 4, 3, 2, 3];
+    expandBranch(project, { parent: "N0", texts: sizes.map((_, i) => "branch" + i) });
+    const parents = stage.getEdges().map((e) => e.target as TextNode);
+    for (const [i, p] of parents.entries()) p.collisionBox.getRectangle().size.x = i === 4 ? 940 : 150 + 30 * i;
+    for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) {
+      expandBranch(project, { parent: "branch" + i, texts: Array.from({ length: sizes[i] }, (_, k) => i + "." + k) });
+    }
+    const validate = () => {
+      const edges = stage.getEdges();
+      expect(edges).toHaveLength(31);
+      expect(edges.every((e) => e.isLeftToRight())).toBe(true);
+      expect(root.collisionBox.getRectangle()).toEqual(before);
+      const leafBoxes = edges.filter((e) => e.source !== root).map((e) => e.target.collisionBox.getRectangle());
+      expect((Math.min(...leafBoxes.map((b) => b.top)) + Math.max(...leafBoxes.map((b) => b.bottom))) / 2).toBeCloseTo(
+        before.center.y,
+      );
+      const lefts = new Set<number>();
+      let bottom = -Infinity;
+      for (const [i, parent] of parents.entries()) {
+        const leaves = edges.filter((e) => e.source === parent).map((e) => e.target.collisionBox.getRectangle());
+        const r = parent.collisionBox.getRectangle();
+        expect(leaves).toHaveLength(sizes[i]);
+        expect(leaves[0].top).toBeGreaterThan(bottom);
+        expect((leaves[0].top + leaves.at(-1)!.bottom) / 2).toBeCloseTo(r.center.y);
+        for (const leaf of leaves) {
+          expect(leaf.left).toBeGreaterThan(r.right);
+          expect(leaf.top).toBeGreaterThan(bottom);
+          lefts.add(leaf.left);
+          bottom = leaf.bottom;
+        }
+      }
+      expect(lefts.size).toBe(1);
+    };
+    validate();
+    expect(project.historyManager.recordStep).toHaveBeenCalledTimes(9);
+    // Existing diagrams can be repaired without replacing their nodes or links.
+    const ids = stage.getEdges().map((e) => e.uuid);
+    for (const edge of stage.getEdges()) if (edge.source !== root) edge.target.moveTo(new Vector(900, 0));
+    root.isSelected = true;
+    expect(expandBranch(project, { reflow: true })).toMatchObject({ created: 0, arranged: 31 });
+    validate();
+    expect(stage.getEdges().map((e) => e.uuid)).toEqual(ids);
+    expect(project.historyManager.recordStep).toHaveBeenCalledTimes(10);
+  });
+
+  it("matches file links only on their bound file and relative links by persistent identity", () => {
+    const { project, stage } = createGraph(1);
+    project.nodeConnector = new NodeConnector(project);
+    project.historyManager = { recordStep: vi.fn() };
+    project.uri = { scheme: "file", fsPath: "D:/Folder A/map.prg" };
+    project.v3DocId = "runtime";
+    project.metadata = { docId: "persistent" };
+    stage.updateReferences();
+    const run = (path: string) =>
+      expandBranch(project, { parent: "prg://open?path=" + path + "&target=n0", texts: ["child"] });
+    expect(() => run("D:/other/map.prg")).toThrow("链接");
+    expect(() => run("D:/Folder%20A/map.prg&doc=wrong")).toThrow("链接");
+    expect(run("d:\\Folder%20A\\map.prg").created).toBe(1);
+    expect(run("./map.prg&doc=persistent").created).toBe(1);
+  });
+
+  it("creates ten ranked children in order around the parent with side ports and one undo", () => {
+    const { project, nodes, stage } = createGraph(1);
+    project.nodeConnector = new NodeConnector(project);
+    project.historyManager = { recordStep: vi.fn() };
+    nodes[0].moveTo(new Vector(140, 330));
+    stage.updateReferences();
+    const refresh = vi.spyOn(stage, "updateReferences");
+    const root = nodes[0].collisionBox.getRectangle().clone();
+    const texts = Array.from({ length: 10 }, (_, i) => i + 1 + ". item");
+    expect(expandBranch(project, { parent: "N0", texts })).toMatchObject({ created: 10, arranged: 10 });
+    const edges = stage.getEdges();
+    expect(edges.map((edge) => (edge.target as TextNode).text)).toEqual(texts);
+    expect(edges.every((edge) => edge.source === nodes[0] && edge.isLeftToRight())).toBe(true);
+    const boxes = edges.map((edge) => edge.target.collisionBox.getRectangle());
+    expect((boxes[0].top + boxes[9].bottom) / 2).toBe(root.center.y);
+    expect(nodes[0].collisionBox.getRectangle()).toEqual(root);
+    boxes.forEach((r, i) => {
+      expect(r.left).toBe(root.right + 150);
+      if (i) expect(r.top - boxes[i - 1].bottom).toBe(20);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(project.historyManager.recordStep).toHaveBeenCalledTimes(1);
+  });
+
+  it("repairs old center ports, respects unequal heights and does not move unrelated nodes", () => {
+    const { project, nodes, connect, stage } = createGraph(4);
+    project.historyManager = { recordStep: vi.fn() };
+    const first = connect(0, 1);
+    const second = connect(0, 2);
+    nodes[1].moveTo(new Vector(100, 100));
+    nodes[2].moveTo(new Vector(100, 170));
+    nodes[2].collisionBox.getRectangle().size.y = 140;
+    nodes[3].moveTo(new Vector(260, 0));
+    stage.updateReferences();
+    const other = nodes[3].collisionBox.getRectangle().clone();
+    expect(expandBranch(project, { parent: "N0" })).toMatchObject({ created: 0, arranged: 2 });
+    const a = nodes[1].collisionBox.getRectangle();
+    const b = nodes[2].collisionBox.getRectangle();
+    expect(a.left).toBe(b.left);
+    expect(a.left).toBeGreaterThan(other.right);
+    expect(b.top - a.bottom).toBe(20);
+    expect((a.top + b.bottom) / 2).toBe(nodes[0].collisionBox.getRectangle().center.y);
+    expect(first.isLeftToRight() && second.isLeftToRight()).toBe(true);
+    expect(nodes[3].collisionBox.getRectangle()).toEqual(other);
+  });
+
+  it("rolls back a failed batch without orphan nodes or edges", () => {
+    const { project, stage } = createGraph(1);
+    stage.updateReferences();
+    project.nodeConnector = new NodeConnector(project);
+    const connect = project.nodeConnector.connectConnectableEntity.bind(project.nodeConnector);
+    project.nodeConnector.connectConnectableEntity = vi.fn().mockImplementationOnce(connect).mockReturnValue(undefined);
+    expect(() => expandBranch(project, { parent: "N0", texts: ["a", "b"] })).toThrow("连线");
+    expect(stage.getEdges()).toHaveLength(0);
+    expect(stage.getEntities()).toHaveLength(1);
+  });
+
+  it("removes 20 edges with one reference rebuild, keeping protected edges and nodes", () => {
+    const { project, connect, stage } = createGraph(22);
+    const edges = Array.from({ length: 21 }, (_, i) => connect(i, i + 1));
+    stage.updateReferences();
+    const refresh = vi.spyOn(stage, "updateReferences");
+    project.sectionMethods.isObjectBeLockedBySection = (obj: unknown) => obj === edges[20];
+    expect(new DeleteManager(project).deleteEdges([...edges, edges[0]])).toBe(20);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(stage.getEdges()).toEqual([edges[20]]);
+    expect(stage.getEntities()).toHaveLength(22);
+  });
+
   it("keeps DFS order, omits the root on request and follows updated endpoints", () => {
     const { nodes, connect, graph, stage } = createGraph(5);
     connect(0, 1);

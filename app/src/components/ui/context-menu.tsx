@@ -4,8 +4,36 @@ import * as React from "react";
 
 import { cn } from "@/utils/cn";
 
-function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
+// The native sidebar is a separate WebView above the HTML canvas. Keep both
+// levels of the canvas menu on the canvas side of that boundary.
+const CanvasInset = React.createContext<number | undefined>(undefined);
+
+function ContextMenu({
+  canvas,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof ContextMenuPrimitive.Root> & { canvas?: boolean }) {
+  const [right, setRight] = React.useState(0);
+  return (
+    <CanvasInset.Provider value={canvas ? right : undefined}>
+      <ContextMenuPrimitive.Root
+        data-slot="context-menu"
+        {...props}
+        onOpenChange={(open) => {
+          if (canvas && open) {
+            const pane = document.querySelector("[data-harness-pane]:not([hidden])")?.getBoundingClientRect();
+            setRight(pane?.width ? Math.max(0, window.innerWidth - pane.left + 4) : 0);
+          }
+          onOpenChange?.(open);
+        }}
+      />
+    </CanvasInset.Provider>
+  );
+}
+
+function useCanvasMenuBounds() {
+  const right = React.useContext(CanvasInset);
+  return right === undefined ? {} : { "data-canvas-menu": "", collisionPadding: { right } };
 }
 
 function ContextMenuTrigger({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>) {
@@ -56,6 +84,7 @@ function ContextMenuSubContent({ className, ...props }: React.ComponentProps<typ
   return (
     <ContextMenuPortal>
       <ContextMenuPrimitive.SubContent
+        {...useCanvasMenuBounds()}
         data-slot="context-menu-sub-content"
         className={cn(
           "bg-popover text-popover-foreground z-50 min-w-[8rem] overflow-hidden rounded-xl border p-1 shadow-lg [corner-shape:round]",
@@ -71,6 +100,7 @@ function ContextMenuContent({ className, ...props }: React.ComponentProps<typeof
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
+        {...useCanvasMenuBounds()}
         data-slot="context-menu-content"
         className={cn(
           "bg-popover text-popover-foreground z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] overflow-x-hidden overflow-y-auto rounded-xl border p-1 shadow-md [corner-shape:round]",

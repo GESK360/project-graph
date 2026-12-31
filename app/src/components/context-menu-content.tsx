@@ -8,6 +8,7 @@ import {
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
 import { Project } from "@/core/Project";
+import { insertReference } from "@/core/service/dataManageService/aiEngine/HarnessReferences";
 import type { TableMenuTarget } from "@/core/service/controlService/controller/TableInteraction";
 import type { TableAxis } from "@/core/stage/stageObject/entity/HeaderTableNode";
 import { DashboardNode, openDashboardNodeEditor } from "@/core/stage/stageObject/entity/DashboardNode";
@@ -99,6 +100,7 @@ export default function MyContextMenuContent({ tableMenu }: { tableMenu?: TableM
   const [tab] = useAtom(activeResourceTabAtom);
   const p = tab instanceof Project ? tab : undefined;
   const { t } = useTranslation("contextMenu");
+  const { t: ai } = useTranslation("ribbon");
   const { t: tKeyBind } = useTranslation("keyBinds");
   const [config] = Settings.use("contextMenuConfig");
 
@@ -472,9 +474,35 @@ export default function MyContextMenuContent({ tableMenu }: { tableMenu?: TableM
   const selectedDashboardNodes = p.stageManager
     .getSelectedEntities()
     .filter((entity): entity is DashboardNode => entity instanceof DashboardNode);
+  const ids = p.stageManager.getSelectedStageObjects().map((item) => item.uuid);
 
   return (
     <Content>
+      {ids.length > 0 && (
+        <Sub>
+          <SubTrigger><LucideIcons.Bot />{ai("aiTools.sendSelection", { count: ids.length })}</SubTrigger>
+          <SubContent>
+            {(["summarize", "rewrite", "expandTree", "layout"] as const).map((action) => (
+              <Item key={action} disabled={Settings.viewerMode && action !== "summarize"} onSelect={() => {
+                const source = new WeakRef(p);
+                insertReference({
+                  kind: "selection",
+                  label: p.title,
+                  data: { canvas: p.title, selectedOnly: true, count: ids.length, ids: ids.length <= 20 ? ids : undefined },
+                  valid: (owner) => {
+                    const project = source.deref();
+                    const current = project?.stageManager.getSelectedStageObjects();
+                    return owner === project && current?.length === ids.length &&
+                      current.every((item, index) => item.uuid === ids[index]);
+                  },
+                }, ai(`aiTools.prompts.${action}`));
+              }}>
+                {ai(`aiTools.${action}`)}
+              </Item>
+            ))}
+          </SubContent>
+        </Sub>
+      )}
       {selectedDashboardNodes.length === 1 && !Settings.viewerMode && (
         <>
           <Item onSelect={() => openDashboardNodeEditor(p, selectedDashboardNodes[0])}>

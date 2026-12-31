@@ -4,9 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/core/service/Settings", () => ({
   Settings: {
-    aiApiBaseUrl: "",
-    aiApiKey: "",
-    aiModel: "",
     isEnableEntityCollision: false,
     isEnableSectionCollision: false,
     maxPastedImageSize: 0,
@@ -32,8 +29,7 @@ vi.mock("./OpenverseImageSearch", () => ({ findDownloadableOpenverseImage: async
 
 // 在测试模块初始化时加载真实执行器，避免首个布局用例独自承担整套工具的冷启动。
 import "./BuiltInToolExecutors";
-import { createBuiltInToolAgentTools } from "./BuiltInToolAgentAdapter";
-import { getBuiltInToolWindowEntries } from "./BuiltInToolWindowAdapter";
+import { builtInToolCatalog, classifyBuiltInToolException, createLiveProjectBuiltInToolRuntimeHost, invokeBuiltInTool } from "./BuiltInToolRegistry";
 import { AIObjectReferenceRegistry } from "./AIObjectReferenceRegistry";
 import { ConnectableEntity } from "@/core/stage/stageObject/abstract/ConnectableEntity";
 import { Edge } from "@/core/stage/stageObject/association/Edge";
@@ -41,10 +37,25 @@ import { CollisionBox } from "@/core/stage/stageObject/collisionBox/collisionBox
 import { Vector } from "@graphif/data-structures";
 import { Rectangle } from "@graphif/shapes";
 
+function nativeTools(project: never, references: AIObjectReferenceRegistry) {
+  const host = createLiveProjectBuiltInToolRuntimeHost(project, references);
+  return Object.fromEntries(builtInToolCatalog.map(({ name }) => [name, {
+    execute: async (input: unknown) => {
+      try {
+        return JSON.stringify(await invokeBuiltInTool(name, input, host));
+      } catch (error) {
+        const classified = classifyBuiltInToolException(error);
+        if (!classified) throw error;
+        return JSON.stringify(classified);
+      }
+    },
+  }]));
+}
+
 function getTool(name: string) {
-  const tool = getBuiltInToolWindowEntries().find((candidate) => candidate.name === name);
+  const tool = builtInToolCatalog.find((candidate) => candidate.name === name);
   if (!tool) throw new Error(`Missing tool: ${name}`);
-  return tool;
+  return { parameters: tool.inputSchema };
 }
 
 function getFields(value: unknown): string[] {
@@ -97,7 +108,7 @@ describe("AI layout tool schemas", () => {
 
     expect(tool.parameters.safeParse({ refs: ["n1", "n2"] }).success).toBe(true);
     expect(getFields(tool.parameters)).toEqual(["refs"]);
-    expect(getBuiltInToolWindowEntries().some((candidate) => candidate.name.includes("placement"))).toBe(false);
+    expect(builtInToolCatalog.some((candidate) => candidate.name.includes("placement"))).toBe(false);
   });
 
   it("does not expose coordinates on text or image creation and editing tools", () => {
@@ -134,7 +145,7 @@ describe("AI layout tool schemas", () => {
       autoLayout: { autoLayoutDAG },
     };
     const references = new AIObjectReferenceRegistry(project as never);
-    const tools = createBuiltInToolAgentTools(project as never, references) as unknown as Record<
+    const tools = nativeTools(project as never, references) as unknown as Record<
       string,
       { execute: (data: unknown) => Promise<string> }
     >;
@@ -165,7 +176,7 @@ describe("AI layout tool schemas", () => {
       autoLayout: { autoLayoutDAG },
     };
     const references = new AIObjectReferenceRegistry(project as never);
-    const tools = createBuiltInToolAgentTools(project as never, references) as unknown as Record<
+    const tools = nativeTools(project as never, references) as unknown as Record<
       string,
       { execute: (data: unknown) => Promise<string> }
     >;
@@ -177,6 +188,27 @@ describe("AI layout tool schemas", () => {
     expect(autoLayoutDAG).toHaveBeenCalledWith([first, second]);
     expect(result).toContain("movedCount");
   });
+});
+
+it("batches a legacy multi-row cell write using resolved column IDs", async () => {
+  const updates = Array.from({ length: 100 }, (_, i) => ({ uuid: "row-" + i, cells: { Count: i } }));
+  const updateRowsCustomFields = vi.fn(() => updates.map((item) => item.uuid));
+  const project = {
+    stageTable: {
+      getColumns: () => [{ id: "count", name: "Count", type: "number" }],
+      updateRowsCustomFields,
+    },
+  };
+  const references = new AIObjectReferenceRegistry(project as never);
+  const tools = nativeTools(project as never, references) as unknown as Record<
+    string,
+    { execute: (data: unknown) => Promise<unknown> }
+  >;
+  await tools.table_update_cells.execute({ updates });
+  expect(updateRowsCustomFields).toHaveBeenCalledTimes(1);
+  expect(updateRowsCustomFields).toHaveBeenCalledWith(
+    updates.map(({ uuid, cells }) => ({ uuid, patch: { count: cells.Count } })),
+  );
 });
 
 describe("AI node deletion tools", () => {
@@ -196,7 +228,7 @@ describe("AI node deletion tools", () => {
     const association = { uuid: "edge", associationList: [deleted, remaining] };
     const fixture = createDeletionProject([deleted, remaining], [association]);
     const references = new AIObjectReferenceRegistry(fixture.project as never);
-    const tools = createBuiltInToolAgentTools(fixture.project as never, references) as unknown as Record<
+    const tools = nativeTools(fixture.project as never, references) as unknown as Record<
       string,
       { execute: (data: unknown) => Promise<string> }
     >;
@@ -207,8 +239,7 @@ describe("AI node deletion tools", () => {
     expect(fixture.deleteEntities).toHaveBeenCalledWith([deleted]);
     expect(fixture.getEntities()).toEqual([remaining]);
     expect(fixture.getAssociations()).toEqual([]);
-    expect(result).toContain("deletedNodeCount: 1");
-    expect(result).toContain("deletedAssociationCount: 1");
+    expect(JSON.parse(result)).toMatchObject({ deletedNodeCount: 1, deletedAssociationCount: 1 });
   });
 
   it("resolves an entire batch before deleting anything", async () => {
@@ -219,7 +250,7 @@ describe("AI node deletion tools", () => {
     const firstRef = references.getOrCreateRef(first);
     const staleRef = references.getOrCreateRef(stale);
     fixture.removeEntityFromStage(stale);
-    const tools = createBuiltInToolAgentTools(fixture.project as never, references) as unknown as Record<
+    const tools = nativeTools(fixture.project as never, references) as unknown as Record<
       string,
       { execute: (data: unknown) => Promise<string> }
     >;
@@ -238,7 +269,7 @@ describe("AI node deletion tools", () => {
     const references = new AIObjectReferenceRegistry(fixture.project as never);
     const firstRef = references.getOrCreateRef(first);
     const secondRef = references.getOrCreateRef(second);
-    const tools = createBuiltInToolAgentTools(fixture.project as never, references) as unknown as Record<
+    const tools = nativeTools(fixture.project as never, references) as unknown as Record<
       string,
       { execute: (data: unknown) => Promise<string> }
     >;
@@ -247,7 +278,7 @@ describe("AI node deletion tools", () => {
 
     expect(fixture.deleteEntities).toHaveBeenCalledOnce();
     expect(fixture.deleteEntities).toHaveBeenCalledWith([first, second]);
-    expect(result).toContain("deletedNodeCount: 2");
+    expect(JSON.parse(result)).toMatchObject({ deletedNodeCount: 2 });
   });
 
   it("deletes all selected nodes through one shared transaction", async () => {
@@ -257,7 +288,7 @@ describe("AI node deletion tools", () => {
     remaining.isSelected = false;
     const fixture = createDeletionProject([selected, remaining]);
     const references = new AIObjectReferenceRegistry(fixture.project as never);
-    const tools = createBuiltInToolAgentTools(fixture.project as never, references) as unknown as Record<
+    const tools = nativeTools(fixture.project as never, references) as unknown as Record<
       string,
       { execute: (data: unknown) => Promise<string> }
     >;
@@ -267,6 +298,6 @@ describe("AI node deletion tools", () => {
     expect(fixture.deleteEntities).toHaveBeenCalledOnce();
     expect(fixture.deleteEntities).toHaveBeenCalledWith([selected]);
     expect(fixture.getEntities()).toEqual([remaining]);
-    expect(result).toContain("deletedNodeCount: 1");
+    expect(JSON.parse(result)).toMatchObject({ deletedNodeCount: 1 });
   });
 });

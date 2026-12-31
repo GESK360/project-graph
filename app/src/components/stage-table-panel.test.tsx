@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { createTabGroup } from "@/core/TabGroup";
+import { captureTablePanel } from "@/core/service/dataManageService/stageTableService/TablePanelContext";
 import {
   alignGroupColumnsContiguously,
   computeColumnVisibleWithGroups,
@@ -1393,6 +1394,8 @@ describe("Docked StageTablePanel split & sliders", () => {
     });
     expect(cell00.dataset.cellSelected).toBe("true");
     expect(cell00.dataset.cellActive).toBe("true");
+    await React.act(async () => projectA.emitCanvasSelection(["proj-sel-row-0"]));
+    expect(captureTablePanel(projectA).selection?.mode).toBe("cells");
     expect(container.querySelectorAll('[data-cell-selected="true"]')).toHaveLength(1);
     expect(projectA.stageTable.selectRowsOnCanvas).toHaveBeenLastCalledWith(["proj-sel-row-0"]);
 
@@ -2956,6 +2959,7 @@ describe("Docked StageTablePanel split & sliders", () => {
     expect(btnWorkspace.getAttribute("aria-pressed")).toBe("true");
     expect(workspaceState.sources).toHaveLength(1);
     const wsSource = workspaceState.sources[0];
+    expect(captureTablePanel(projectA).source).toBe(wsSource);
     expect(wsSource.getOverrideScope()).toEqual({ kind: "all", paths: [] });
 
     wsSource.jumpToNode("doc-b", "row-b");
@@ -2985,6 +2989,10 @@ describe("Docked StageTablePanel split & sliders", () => {
     expect(store.get(stageTableDockScopeAtom)).toBe("current_folder");
     expect(store.get(stageTableDockFolderPathAtom)).toBe("folderB");
     expect(wsSource.getOverrideScope()).toEqual({ kind: "folders", paths: ["folderB"] });
+    const folder = captureTablePanel(projectB);
+    expect(folder.mode).toBe("current_folder");
+    expect(folder.source).toBe(wsSource);
+    expect(folder.valid("D:/ws")).toBe(true);
 
     wsSource.jumpToNode("doc-a", "row-a");
     await React.act(async () => {
@@ -3002,5 +3010,7 @@ describe("Docked StageTablePanel split & sliders", () => {
     expect(wsSource.getOverrideScope()).toEqual({ kind: "folders", paths: ["folderB"] });
     expect(workspaceState.sources).toHaveLength(1);
     expect(wsSource.disposed).toBe(false);
+    expect(captureTablePanel(projectA).source).toBe(wsSource);
+    expect(captureTablePanel(projectB).source).toBeUndefined();
   });
 });

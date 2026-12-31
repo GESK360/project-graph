@@ -9,9 +9,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
 import { createServer, type Socket } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Encoder } from "@msgpack/msgpack";
@@ -1025,7 +1024,7 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
     expect(readFileSync(projectPath)).toEqual(before);
   }, 15_000);
 
-  it("uses the saved model credentials and attachment for recognize_image", async () => {
+  it("returns the image attachment to the active client without stored model credentials", async () => {
     const attachmentId = "66666666-6666-4666-8666-666666666666";
     const projectPath = await createProjectFixture(
       "2.8.0",
@@ -1056,103 +1055,26 @@ process.stdout.write(JSON.stringify({ status: "error", code: "PROJECT_LOAD_FAILE
         ),
       },
     );
-    let requestBody = "";
-    const modelServer = createHttpServer((request, response) => {
-      request.setEncoding("utf8");
-      request.on("data", (chunk) => {
-        requestBody += chunk;
-      });
-      request.on("end", () => {
-        response.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
-        response.end(
-          JSON.stringify({
-            id: "chatcmpl-fixture",
-            object: "chat.completion",
-            created: 0,
-            model: "fixture-model",
-            choices: [
-              {
-                index: 0,
-                message: { role: "assistant", content: "fixture image description" },
-                finish_reason: "stop",
-              },
-            ],
-            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-          }),
-        );
-      });
+    expect(runCli("tool", "invoke", "get_all_nodes", "--project", projectPath, "--input", "{}")).toMatchObject({
+      status: 0, stderr: "",
     });
-    await new Promise<void>((resolve, reject) => {
-      modelServer.once("error", reject);
-      modelServer.listen(0, "127.0.0.1", () => {
-        modelServer.off("error", reject);
-        resolve();
-      });
-    });
-    const address = modelServer.address();
-    if (!address || typeof address === "string") throw new Error("Expected a model fixture address");
-
-    const settingsHome = mkdtempSync(join(tmpdir(), "project-graph-cli-settings-"));
-    temporaryDirectories.push(settingsHome);
-    const settingsDirectory = join(settingsHome, "Library", "Application Support", "liren.project-graph");
-    mkdirSync(settingsDirectory, { recursive: true });
-    writeFileSync(
-      join(settingsDirectory, "settings.json"),
-      JSON.stringify({
-        aiApiBaseUrl: `http://127.0.0.1:${address.port}/v1`,
-        aiApiKey: "fixture-api-key",
-        aiModel: "fixture-model",
-      }),
+    const result = await runCliAsync(
+      "tool", "invoke", "recognize_image", "--project", projectPath, "--input",
+      '{"ref":"n1","prompt":"Describe this image"}',
     );
-
-    try {
-      expect(runCli("tool", "invoke", "get_all_nodes", "--project", projectPath, "--input", "{}")).toMatchObject({
-        status: 0,
-        stderr: "",
-      });
-      const result = await runCliAsyncWithEnvironment(
-        {
-          HOME: settingsHome,
-          USERPROFILE: settingsHome,
-          APPDATA: settingsHome,
-          XDG_DATA_HOME: settingsHome,
-          COREPACK_HOME: process.env.COREPACK_HOME ?? join(homedir(), ".cache/node/corepack"),
-        },
-        "tool",
-        "invoke",
-        "recognize_image",
-        "--project",
-        projectPath,
-        "--input",
-        '{"ref":"n1","prompt":"Describe this image"}',
-      );
-
-      expect(result).toMatchObject({ status: 0, stderr: "" });
-      expect(JSON.parse(result.stdout)).toEqual({ success: true, description: "fixture image description" });
-      expect(requestBody).toContain("Describe this image");
-      const encodedImage = requestBody.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)?.[1];
-      expect(encodedImage).toBeDefined();
-      const metadata = await sharp(Buffer.from(encodedImage!, "base64")).metadata();
-      expect(metadata).toMatchObject({ format: "png", width: 1920, height: 960 });
-
-      const mutation = runCli(
-        "tool",
-        "invoke",
-        "batch_change_color",
-        "--project",
-        projectPath,
-        "--input",
-        '{"refs":["n1"],"color":[1,2,3,1]}',
-      );
-      expect(mutation).toMatchObject({ status: 0, stderr: "" });
-      const reopened = runCli("tool", "invoke", "get_all_nodes", "--project", projectPath, "--input", "{}");
-      expect(reopened).toMatchObject({ status: 0, stderr: "" });
-      expect(JSON.parse(reopened.stdout)).toMatchObject({
-        objects: [{ ref: "n1", size: { width: 100, height: 50 } }],
-      });
-    } finally {
-      await new Promise<void>((resolve, reject) => modelServer.close((error) => (error ? reject(error) : resolve())));
-    }
+    expect(result).toMatchObject({ status: 0, stderr: "" });
+    const image = JSON.parse(result.stdout);
+    expect(image).toMatchObject({ success: true, mimeType: "image/png", prompt: "Describe this image" });
+    const metadata = await sharp(Buffer.from(image.base64, "base64")).metadata();
+    expect(metadata).toMatchObject({ format: "png", width: 1920, height: 960 });
+    const mutation = runCli("tool", "invoke", "batch_change_color", "--project", projectPath, "--input",
+      '{"refs":["n1"],"color":[1,2,3,1]}');
+    expect(mutation).toMatchObject({ status: 0, stderr: "" });
+    const reopened = runCli("tool", "invoke", "get_all_nodes", "--project", projectPath, "--input", "{}");
+    expect(reopened).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(reopened.stdout)).toMatchObject({
+      objects: [{ ref: "n1", size: { width: 100, height: 50 } }],
+    });
   }, 45_000);
 
   it("rejects newer and implicit legacy formats without rewriting the Project", async () => {

@@ -8,6 +8,11 @@ import {
 } from "@/core/sqlite/WorkspaceClient";
 import type { TablePageResult, V3TableRowRecord } from "@/core/sqlite/DocClient";
 import { WorkspaceTableSource } from "./WorkspaceTableSource";
+import "@/core/service/workspace/WorkspaceManager";
+import { manageViews } from "../aiEngine/TableViews";
+import { readDashboardRows } from "./dashboardEngine";
+
+vi.mock("@/core/service/Settings", () => ({ Settings: { viewerMode: false } }));
 
 vi.mock("@/core/service/workspace/WorkspaceManager", () => ({ WorkspaceManager: { root: null } }));
 
@@ -100,7 +105,8 @@ function setupMockWorkspaceClient(options?: {
     },
   ];
 
-  vi.spyOn(WorkspaceClient, "isAvailable").mockReturnValue(true);
+  // Each case explicitly awaits initialize(). Avoid racing it with a second initialization in the constructor.
+  vi.spyOn(WorkspaceClient, "isAvailable").mockReturnValueOnce(false).mockReturnValue(true);
   vi.spyOn(WorkspaceClient, "listDocs").mockResolvedValue(docs);
   vi.spyOn(WorkspaceClient, "listColumns").mockResolvedValue(columns);
   vi.spyOn(WorkspaceClient, "ensureSrColumns").mockResolvedValue(columns);
@@ -168,6 +174,126 @@ afterEach(() => {
 });
 
 describe("WorkspaceTableSource", () => {
+  it("saves a complete folder view once, pages the dashboard, and leaves the fullscreen scope alone", async () => {
+    const mocks = setupMockWorkspaceClient();
+    const scope = { kind: "folders" as const, paths: ["alpha"] };
+    const source = new WorkspaceTableSource({ overrideScope: scope });
+    await source.initialize();
+    const query = vi
+      .spyOn(WorkspaceClient, "queryTablePage")
+      .mockImplementation(async ({ offset = 0, limit = 500 }) => ({
+        totalCount: 501,
+        unfilteredTotalCount: 501,
+        offset,
+        limit,
+        rows: Array.from({ length: Math.min(limit, 501 - offset) }, (_, i) =>
+          makeV3Row({ docId: "doc-1", uuid: String(i + offset), primaryText: i + offset < 2 ? "exclude" : "match" }),
+        ),
+      }));
+    const run = (args: unknown, review = async () => true) =>
+      manageViews(
+        source,
+        source,
+        args,
+        review,
+        () => {},
+        () => {},
+      );
+    const ticket = async () => (await run({})).ticket;
+    await expect(run({ ticket: await ticket(), rename: "全局" })).rejects.toThrow("范围");
+    await expect(
+      run({
+        ticket: await ticket(),
+        create: { name: "无效", type: "calendar" },
+        conditions: [{ columnId: "createdAt", operator: "eq", value: "bad" }],
+      }),
+    ).rejects.toThrow("筛选");
+    const input = {
+      ticket: await ticket(),
+      create: { name: "文件夹", type: "table" },
+      conditions: [{ columnId: "name", operator: "eq", value: "match" }],
+    };
+    await expect(run(input, async () => false)).rejects.toThrow("Cancelled");
+    expect(mocks.upsertView).not.toHaveBeenCalled();
+    const filtered = await run(input);
+    expect(mocks.upsertView).toHaveBeenCalledTimes(1);
+    expect(mocks.upsertView).toHaveBeenCalledWith(
+      expect.objectContaining({ scope, configJson: expect.stringContaining("match") }),
+    );
+    const board = await run({
+      ticket: await ticket(),
+      create: { name: "统计", type: "dashboard" },
+      widgets: [{ type: "metric", title: "命中" }],
+    });
+    expect(mocks.updateTableMeta).not.toHaveBeenCalled();
+    expect(board.stats).toMatchObject({
+      sourceRows: 501,
+      widgets: [{ sourceViewId: filtered.active.id, metric: 499, matched: 499 }],
+    });
+    expect(query.mock.calls.map(([q]) => [q.scope, q.offset])).toEqual([
+      [scope, 0],
+      [scope, 500],
+    ]);
+    mocks.upsertView.mockRejectedValueOnce(new Error("disk error"));
+    await expect(run({ ticket: await ticket(), rename: "不应生效" })).rejects.toThrow("disk error");
+    expect(source.getActiveView().name).toBe("统计");
+    query.mockResolvedValueOnce({
+      offset: 0,
+      totalCount: 2,
+      unfilteredTotalCount: 2,
+      limit: 500,
+      rows: [makeV3Row({ uuid: "dup", docId: "a" }), makeV3Row({ uuid: "dup", docId: "a" })],
+    });
+    await expect(readDashboardRows(source, () => true)).rejects.toThrow("重复");
+    source.dispose();
+  });
+
+  it("waits for permanent workspace field IDs and refuses stale view writes", async () => {
+    const mocks = setupMockWorkspaceClient();
+    const source = new WorkspaceTableSource();
+    await source.initialize();
+    const create = vi
+      .spyOn(WorkspaceClient, "createSharedColumn")
+      .mockImplementation(async (name, type, configJson) => ({
+        canonicalKey: "ws:real",
+        name,
+        type,
+        isShared: true,
+        configJson: configJson ?? "{}",
+        docCount: 0,
+      }));
+    const run = (args: unknown, review = async () => true) =>
+      manageViews(
+        source,
+        source,
+        args,
+        review,
+        () => {},
+        () => {},
+      );
+    const ticket = async () => (await run({})).ticket;
+    const addSharedColumn = { name: "进度", type: "select", options: ["完成", "待办"] };
+    await expect(run({ ticket: await ticket(), addSharedColumn }, async () => false)).rejects.toThrow("Cancelled");
+    expect(create).not.toHaveBeenCalled();
+    await expect(run({ ticket: await ticket(), addSharedColumn })).resolves.toMatchObject({
+      column: { id: "ws:real", options: [{ name: "完成" }, { name: "待办" }] },
+    });
+    await expect(
+      run({ ticket: await ticket(), create: { type: "table", name: "过期" } }, async () => {
+        source.setSort({ columnId: "name", direction: "asc" });
+        return true;
+      }),
+    ).rejects.toThrow("变化");
+    expect(source.getViews()).toHaveLength(1);
+    const view = await run({
+      ticket: await ticket(),
+      create: { type: "kanban", name: "看板" },
+      config: { kanban: { groupByColumnId: "ws:real" } },
+    });
+    expect(mocks.updateTableMeta).toHaveBeenCalledWith(expect.stringContaining(view.active.id));
+    expect(view.active.kanban?.groupByColumnId).toBe("ws:real");
+    source.dispose();
+  });
   it("loads workspace metadata, forwards scope on queries, and populates row cache by docId+uuid", async () => {
     const mocks = setupMockWorkspaceClient();
     const pageResult: TablePageResult = {

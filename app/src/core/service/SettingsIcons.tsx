@@ -8,7 +8,6 @@ import {
   ArrowRightFromLine,
   ArrowUpDown,
   Blend,
-  Braces,
   Bug,
   Calculator,
   CalendarClock,
@@ -299,8 +298,6 @@ export const settingsIcons = {
   colorPanelMouseEnterPreview: Mouse,
   maxFps: Timer,
   maxFpsUnfocused: Timer,
-  aiContextWindow: Gauge,
-  aiAutoApproveMcpTools: ShieldCheck,
+  aiHarnessFullAccess: ShieldCheck,
   stageTableAutoFocusCanvasOnSelect: Crosshair,
-  aiCustomHeaders: Braces,
 };

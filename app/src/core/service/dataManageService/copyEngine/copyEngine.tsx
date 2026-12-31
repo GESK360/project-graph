@@ -71,13 +71,15 @@ export class CopyEngine {
       return;
     }
 
+    await this.copySelection(selectedEntities);
+  }
+
+  captureSubgraph(selectedEntities: Entity[]) {
     const selectionRect = Rectangle.getBoundingRectangle(selectedEntities.map((it) => it.collisionBox.getRectangle()));
     const anchorCenter: [number, number] = [selectionRect.center.x, selectionRect.center.y];
-
     const copiedStageObjects = CopyEngineUtils.getAllStageObjectFromEntities(this.project, selectedEntities, {
       includeCollapsedBranches: true,
     });
-    const attachmentMap = await CopyEngineUtils.collectAttachmentFromStageObjects(this.project, copiedStageObjects);
 
     const entities: StageClipboardEntityItem[] = [];
     const edges: V3EdgeRecord[] = [];
@@ -121,6 +123,12 @@ export class CopyEngine {
       sourceColumns,
     };
 
+    return { document, selectionRect, copiedStageObjects };
+  }
+
+  private async copySelection(selectedEntities: Entity[]) {
+    const { document, selectionRect, copiedStageObjects } = this.captureSubgraph(selectedEntities);
+    const attachmentMap = await CopyEngineUtils.collectAttachmentFromStageObjects(this.project, copiedStageObjects);
     this.project.effects.addEffect(
       new RectangleNoteReversedEffect(new ProgressNumber(0, 100), selectionRect, Color.Green),
     );

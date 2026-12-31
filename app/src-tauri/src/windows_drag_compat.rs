@@ -384,11 +384,11 @@ pub fn install_main(app: AppHandle) {
 /// 修复 tao `drag_window()` 传入栈指针 `&points` 作为 `WM_NCLBUTTONDOWN` `lParam` 的缺陷，
 /// 改为传递标准 Win32 `MAKELPARAM(pt.x, pt.y)` 屏幕坐标，确保 TidyTabs 等窗口钩子精确追踪拖动起点。
 #[tauri::command]
-pub fn start_window_drag(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+pub fn start_window_drag(app: AppHandle, window: tauri::Window) -> Result<(), String> {
     let label = window.label().to_owned();
     let app_clone = app.clone();
     app.run_on_main_thread(move || {
-        let Some(win) = app_clone.get_webview_window(&label) else {
+        let Some(win) = app_clone.get_window(&label) else {
             return;
         };
         let Ok(hwnd) = win.hwnd() else {

@@ -243,8 +243,7 @@ export async function closeEmptyDrafts(except?: Project) {
 }
 
 function focusExistingTab(tab: Project | Extension) {
-  store.set(activeTabAtom, tab);
-  if (isResourceTab(tab)) store.set(activeResourceTabAtom, tab);
+  TabWorkspace.focus(tab.id);
   if (tab instanceof Project) tab.loop();
   if (Settings.pauseRenderWhenTabUnfocused) {
     store

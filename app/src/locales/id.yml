@@ -113,7 +113,82 @@ ribbon:
   select: Pilih
   draw: Menggambar
   drawingToolsHint: Pengaturan pena dan penghapus ada di toolbar kanan.
-  aiPlaceholder: Fitur AI akan ditambahkan nanti.
+  aiTools:
+    harness: Asisten AI
+    unbound: Belum ada kanvas tertaut
+    boundCanvas: Sematkan
+    followCanvas: Ikuti kanvas aktif
+    globalScope: Global · Pilih kanvas atau gunakan @
+    chooseCanvas: Pesan pertama menyematkan kanvas aktif. Pilih kanvas lain untuk mengubahnya.
+    edgeReview:
+      all: Hapus semua {{amount}} garis biasa di kanvas
+      selected: Hapus {{amount}} garis biasa yang dipilih
+      between_selected: Hapus {{amount}} garis biasa di antara simpul yang dipilih
+      refs: Hapus {{amount}} garis biasa yang ditentukan
+      undo: Simpul dan garis terlindungi tetap ada. Batalkan dalam satu langkah.
+    focusCanvas: Kembali ke kanvas tertaut
+    stopNative: Hentikan tindakan bawaan untuk giliran ini
+    canvasClosed: Kanvas ditutup
+    summarize: Ringkas
+    rewrite: Perbaiki teks
+    expandTree: Tambah cabang
+    layout: Tata simpul
+    cells: Tata tabel
+    organize: Tata berkas
+    close: Tutup
+    preparing: Menyiapkan AI bawaan. Unduhan pertama memerlukan internet dan dapat memakan waktu beberapa menit…
+    starting: Memulai DeepSeek Harness bawaan…
+    draftHint: Tulis pertanyaan sambil menunggu AI siap…
+    transferDraft: Masukkan ke obrolan
+    failed: AI bawaan gagal dimulai. Periksa koneksi dan ruang disk lalu coba lagi. Jika pembaruan gagal, percobaan berikutnya memakai versi sebelumnya.
+    versions: Kelola versi
+    check: Periksa pembaruan
+    checkFailed: Gagal memeriksa rilis resmi. Periksa koneksi dan coba lagi.
+    available: Perbarui ke {{version}}
+    latest: Versi bawaan resmi
+    next: Pratinjau resmi
+    current: Sedang dipakai
+    install: Instal
+    installing: Menginstal…
+    installFailed: Instalasi gagal. Periksa koneksi dan ruang disk lalu periksa pembaruan lagi. Versi saat ini tidak berubah.
+    restartHint: Versi {{version}} terinstal. Memulai ulang AI akan menghentikan tugas aktif. Simpan teks yang belum dikirim. Kanvas tetap terbuka.
+    restartAI: Mulai ulang AI dan beralih
+    retry: Hubungkan ulang
+    copy: Salin perintah
+    copied: Perintah disalin
+    review: Tinjau perubahan
+    cancel: Batal
+    approve: Izinkan sekali
+    operations:
+      header_table: Edit tabel berjudul
+      clear_edges: Hapus garis sekaligus
+      orient_edges: Atur arah garis dan tata letak pohon
+      arrange_nodes: Atur simpul dan koneksi
+      draw_strokes: Gambar goresan pena
+      delete_edges: Hapus garis yang ditentukan
+      import_images: Impor gambar lokal ke kanvas
+      import_text: Impor teks ke kanvas
+      export_canvas: Ekspor kanvas ke file baru
+      edit_settings: Ubah pengaturan aplikasi
+      shortcuts: Pintasan dan tabel referensi
+      edit_sidebar: Pena dan bilah sisi kanan
+      app_settings: Preferensi aplikasi
+      gui_command: Jalankan perintah antarmuka
+      workspace_control: Kelola ruang kerja
+      workspace_table: Perbarui tabel ruang kerja
+      manage_views: Ubah tampilan tabel, dasbor, atau kolom bersama
+      design_canvas: Ubah tata letak kanvas, objek, atau garis
+      organize_tree: Tata halaman dan folder ruang kerja
+      create_folder: Buat folder
+      move: Pindahkan halaman atau folder
+      rename: Ubah nama halaman atau folder
+    prompts:
+      summarize: Gunakan alat Flux Graph untuk merangkum pilihan atau kanvas aktif jika tidak ada pilihan. Cantumkan ide, hubungan, dan tugas tanpa mengubah isi.
+      rewrite: Gunakan alat Flux Graph untuk memperbaiki teks simpul terpilih tanpa mengubah arti, angka, atau nama. Tanyakan jika tidak ada pilihan.
+      expandTree: Gunakan alat Flux Graph untuk menambah dan menghubungkan 3 hingga 5 anak simpul tanpa tumpang tindih. Tanyakan jika tidak ada pilihan.
+      layout: Gunakan alat Flux Graph untuk menata simpul terpilih. Pertahankan grup dan koneksi serta periksa tumpang tindih. Tanyakan jika tidak ada pilihan.
+      cells: Periksa kolom dan sampel baris tabel aktif. Kelompokkan entri dan lengkapi data yang dapat disimpulkan secara massal.
+      organize: Gunakan organize_tree untuk meninjau pohon berkas, membuat folder, memindahkan dan mengganti nama secara massal. Pertahankan semua halaman.
   selectNode: Pilih setidaknya satu node teks atau section terlebih dahulu.
   selectedCount: "{{count}} dipilih"
   outlineTitle: Outline
@@ -795,7 +870,7 @@ settings:
   categories:
     ai:
       title: AI
-      api: API
+      api: DeepSeek Harness
     automation:
       title: Otomatisasi
       autoNamer: Penamaan Otomatis
@@ -1877,33 +1952,9 @@ settings:
       Jika Anda mengaktifkan ini, kami akan mengumpulkan data penggunaan Anda untuk membantu kami meningkatkan perangkat lunak
       Data yang dikirim hanya digunakan untuk statistik, tidak akan berisi informasi pribadi Anda
       Data Anda akan disimpan di server cloud Hong Kong Tiongkok, tidak akan dikirim ke luar negeri
-  aiApiBaseUrl:
-    title: Alamat API AI
-    description: |
-      Saat ini hanya mendukung API format OpenAI
-  aiApiKey:
-    title: Kunci API AI
-    description: |
-      Kunci akan disimpan sebagai teks biasa secara lokal
-  aiModel:
-    title: Model AI
-  aiCustomHeaders:
-    title: Header Permintaan AI
-    description: |
-      Satu header per baris, format "Nama: Nilai". Baris yang diawali # diabaikan.
-      Contoh untuk API inferensi OpenCode: x-opencode-org-id: id-organisasi-anda
-  aiContextWindow:
-    title: Ukuran jendela konteks AI
-    description: |
-      Masukkan 0 untuk mendeteksi secara otomatis dari OpenRouter. Untuk layanan kompatibel lainnya, masukkan batas token konteks model secara manual.
-  aiShowTokenCount:
-    title: Tampilkan Jumlah Token AI
-    description: |
-      Saat diaktifkan, tampilkan jumlah token untuk operasi AI
-  aiAutoApproveMcpTools:
-    title: Setujui alat MCP secara otomatis
-    description: |
-      Jika diaktifkan, alat MCP dapat dijalankan tanpa persetujuan manual. Peluncuran pertama proses stdio lokal tetap memerlukan konfirmasi terpisah.
+  aiHarnessFullAccess:
+    title: Akses penuh untuk alat AI bawaan
+    description: Aktif secara default. AI dapat menghapus simpul dan koneksi, mengedit tabel, mengelola berkas, dan mengubah pengaturan umum secara langsung. Nonaktifkan untuk meninjau tindakan sensitif.
   textIntegerLocationAndSizeRender:
     title: Render Posisi dan Ukuran Bilangan Bulat Teks
     description: |
@@ -2396,9 +2447,6 @@ controlSettingsGroup:
   openAIPanel:
     title: Open AI Panel
     description: Open the AI assistant panel
-  openAITools:
-    title: Open AI Tools
-    description: Open the AI tools window
   openAboutWindow:
     title: About Window
     description: Open the About Project Graph window

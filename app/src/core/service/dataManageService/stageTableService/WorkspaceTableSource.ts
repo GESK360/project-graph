@@ -191,6 +191,9 @@ export class WorkspaceTableSource implements TableDataSource {
   private defaultCreateDocId: string | null;
   private initialViewType: TableViewType | null;
   private disposed = false;
+  private previewingView = false;
+  private savingView = false;
+  private metadataGeneration = 0;
   private lastJumpAt = 0;
   private unlistenIndex: (() => void) | null = null;
   private readonly rowDocIdMap = new Map<string, string>();
@@ -261,14 +264,15 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   public async refreshWorkspaceMetadata(): Promise<void> {
-    if (!WorkspaceClient.isAvailable()) return;
+    if (!WorkspaceClient.isAvailable() || this.savingView) return;
+    const generation = ++this.metadataGeneration;
     const [docs, cols, views, metaJson] = await Promise.all([
       WorkspaceClient.listDocs(),
       WorkspaceClient.listColumns(),
       WorkspaceClient.listViews(),
       WorkspaceClient.getTableMeta(),
     ]);
-    if (this.disposed) return;
+    if (this.disposed || generation !== this.metadataGeneration) return;
 
     this.docs = docs;
     this.docsById = new Map(docs.map((d) => [d.docId, d]));
@@ -283,7 +287,8 @@ export class WorkspaceTableSource implements TableDataSource {
       activeViewId?: string;
       systemColumnNames?: Partial<Record<AnySystemColumnId, string>>;
     }>(metaJson, {});
-    if (meta.activeViewId && this.views.some((v) => v.id === meta.activeViewId)) {
+    const keepDockView = this.overrideScope && this.views.some((v) => v.id === this.activeViewId);
+    if (!keepDockView && meta.activeViewId && this.views.some((v) => v.id === meta.activeViewId)) {
       this.activeViewId = meta.activeViewId;
     } else if (!this.views.some((v) => v.id === this.activeViewId)) {
       this.activeViewId = this.views[0].id;
@@ -293,26 +298,105 @@ export class WorkspaceTableSource implements TableDataSource {
   }
 
   private notifyChange(): void {
+    if (this.previewingView) return;
     for (const fn of [...this.listeners]) {
       fn();
     }
   }
 
   private persistView(viewId: string): void {
-    if (this.overrideScope || !WorkspaceClient.isAvailable()) return;
+    if (this.previewingView || this.overrideScope || !WorkspaceClient.isAvailable()) return;
     const idx = this.views.findIndex((v) => v.id === viewId);
     if (idx === -1) return;
     void WorkspaceClient.upsertView(serializeWorkspaceView(this.views[idx], idx));
   }
 
   private persistMeta(): void {
-    if (this.overrideScope || !WorkspaceClient.isAvailable()) return;
+    if (this.previewingView || this.overrideScope || !WorkspaceClient.isAvailable()) return;
     void WorkspaceClient.updateTableMeta(
       JSON.stringify({
         activeViewId: this.activeViewId,
         systemColumnNames: this.systemColumnNames,
       }),
     );
+  }
+
+  public async commitViewChange(apply: () => void, validate: () => void): Promise<void> {
+    if (!WorkspaceClient.isAvailable()) throw new Error("工作空间未连接。");
+    if (this.savingView) throw new Error("正在保存其他视图，请稍后重试。");
+    const previous = this.views;
+    const activeId = this.activeViewId;
+    const scope = this.getScope();
+    // Run the normal setters synchronously against a copy. Only persist the final view, never intermediate filters.
+    this.views = structuredClone(previous);
+    this.previewingView = true;
+    let next: WorkspaceStoredView[];
+    let active: WorkspaceStoredView;
+    try {
+      apply();
+      next = this.views;
+      active = this.getActiveStoredView();
+    } finally {
+      this.views = previous;
+      this.activeViewId = activeId;
+      this.previewingView = false;
+    }
+    const removed = previous.find((v) => !next.some((n) => n.id === v.id));
+    const index = next.indexOf(active);
+    const changed = JSON.stringify(active) !== JSON.stringify(previous.find((v) => v.id === active.id));
+    if ((!this.overrideScope || changed) && !scopesEqual(scope, active.scope))
+      throw new Error("请在当前范围新建视图，不能覆盖其他范围的视图。");
+    validate();
+    // Both upsert and metadata save broadcast index events before the IPC promise resolves.
+    this.metadataGeneration++;
+    this.savingView = true;
+    try {
+      let columns: WorkspaceColumnRecord[] | undefined;
+      if (active.type === "spaced_repetition" && !this.columns.some((c) => c.protectedRole === "dueStatus")) {
+        columns = await WorkspaceClient.ensureSrColumns();
+        validate();
+      }
+      if (removed) await WorkspaceClient.deleteView(removed.id);
+      else if (changed) await WorkspaceClient.upsertView(serializeWorkspaceView(active, index));
+      if (!this.overrideScope && active.id !== activeId) {
+        validate();
+        await WorkspaceClient.updateTableMeta(
+          JSON.stringify({ activeViewId: active.id, systemColumnNames: this.systemColumnNames }),
+        );
+      }
+      validate();
+      if (columns) {
+        this.columnsMeta = columns;
+        this.columns = columns.map(hydrateWorkspaceColumn);
+      }
+      this.views = next;
+      this.activeViewId = active.id;
+    } finally {
+      this.savingView = false;
+    }
+    this.notifyChange();
+  }
+
+  public async createSharedField(
+    input: { name: string; type: CustomColumnType; options?: string[] },
+    check: () => void,
+  ) {
+    if (!WorkspaceClient.isAvailable()) throw new Error("工作空间未连接。");
+    const options: TableSelectOption[] = [];
+    for (const name of input.options ?? []) {
+      options.push({ id: createSelectOptionId(), name, color: pickNextSelectOptionColor(options) });
+    }
+    const saved = await WorkspaceClient.createSharedColumn(
+      input.name,
+      input.type,
+      JSON.stringify(options.length ? { options } : {}),
+    );
+    check();
+    const column = hydrateWorkspaceColumn(saved);
+    this.columnsMeta = [...this.columnsMeta.filter((c) => c.canonicalKey !== saved.canonicalKey), saved];
+    this.columns = [...this.columns.filter((c) => c.id !== column.id), column];
+    this.notifyChange();
+    return column;
   }
 
   public getDocId(): string | null {
@@ -531,7 +615,7 @@ export class WorkspaceTableSource implements TableDataSource {
       this.activeViewId = this.views[0].id;
       this.persistMeta();
     }
-    if (!this.overrideScope && WorkspaceClient.isAvailable()) {
+    if (!this.previewingView && !this.overrideScope && WorkspaceClient.isAvailable()) {
       void WorkspaceClient.deleteView(viewId);
     }
     this.notifyChange();
@@ -988,7 +1072,7 @@ export class WorkspaceTableSource implements TableDataSource {
 
   // ── 间隔重复 ──
   public ensureSpacedRepetitionColumns(): void {
-    if (!WorkspaceClient.isAvailable()) return;
+    if (this.previewingView || !WorkspaceClient.isAvailable()) return;
     const hasAll = this.columns.some((c) => c.protectedRole === "dueStatus");
     if (hasAll) return;
     void WorkspaceClient.ensureSrColumns().then((cols) => {

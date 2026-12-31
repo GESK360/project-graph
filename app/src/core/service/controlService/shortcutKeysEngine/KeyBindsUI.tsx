@@ -145,9 +145,10 @@ export namespace KeyBindsUI {
     return !!keyBind && keyBind.isEnabled && (await keyBind.when(project));
   }
 
-  export async function execute(id: string, project = getActiveProject()): Promise<boolean> {
+  export async function execute(id: string, project = getActiveProject(), valid?: () => boolean): Promise<boolean> {
     const keyBind = getUIKeyBind(id);
     if (!keyBind || !keyBind.isEnabled || !(await keyBind.when(project))) return false;
+    if (valid && (!valid() || getUIKeyBind(id) !== keyBind)) return false;
     const actionProject = keyBind.id.startsWith("ext:") && project ? proxy(project) : project;
     await keyBind.onPress(actionProject);
     if (keyBind.onRelease) {

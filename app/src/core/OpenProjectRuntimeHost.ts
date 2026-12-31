@@ -71,7 +71,13 @@ export class OpenProjectRuntimeHost {
     return this.project;
   }
 
-  invoke(toolName: string, input: unknown, abortSignal?: AbortSignal): Promise<RuntimeResponse> {
+  invoke(
+    toolName: string,
+    input: unknown,
+    abortSignal?: AbortSignal,
+    beforeInvoke?: () => void,
+    onSelection?: (ids: Set<string>) => void,
+  ): Promise<RuntimeResponse> {
     if (this.closing) return Promise.resolve(unavailableResponse());
     const abortController = new AbortController();
     const abort = () => abortController.abort(abortSignal?.reason);
@@ -81,7 +87,7 @@ export class OpenProjectRuntimeHost {
     const invocation = this.invocationQueue.then(() =>
       abortController.signal.aborted
         ? cancelledResponse()
-        : this.invokeLiveProject(toolName, input, abortController.signal),
+        : this.invokeLiveProject(toolName, input, abortController.signal, beforeInvoke, onSelection),
     );
     this.invocationQueue = invocation.then(() => undefined);
     this.activeInvocations.add(invocation);
@@ -103,19 +109,22 @@ export class OpenProjectRuntimeHost {
     toolName: string,
     input: unknown,
     abortSignal: AbortSignal,
+    beforeInvoke?: () => void,
+    onSelection?: (ids: Set<string>) => void,
   ): Promise<RuntimeResponse> {
     let unsubscribe: (() => void) | undefined;
     let response: RuntimeResponse;
     try {
       if (abortSignal.aborted) return cancelledResponse();
-      const references = await this.project.aiEngine.prepareProjectReferences(this.project);
+      const references = await this.project.toolReferences.prepareProjectReferences(this.project);
       if (abortSignal.aborted) return cancelledResponse();
       const host = createLiveProjectBuiltInToolRuntimeHost(this.project, references);
+      host.beforeExecutorInvoke = beforeInvoke;
       unsubscribe = references.subscribe(() => {
         this.referencesNeedSave = true;
       });
       try {
-        const value = await invokeBuiltInTool(toolName, input, host, { abortSignal });
+        const value = await invokeBuiltInTool(toolName, input, host, { abortSignal, onSelection });
         await this.project.docCommandBus?.flush();
         response = abortSignal.aborted ? cancelledResponse() : { ok: true, value: value === undefined ? null : value };
       } catch (error) {
@@ -144,6 +153,18 @@ export class OpenProjectRuntimeHost {
 }
 
 const runtimeHosts = new Map<string, OpenProjectRuntimeHost>();
+const draftHosts = new WeakMap<Project, OpenProjectRuntimeHost>();
+
+export function getProjectToolHost(project: Project) {
+  const registered = project.canonicalProjectPath && runtimeHosts.get(project.canonicalProjectPath);
+  if (registered && registered.getProject() === project) return registered;
+  let host = draftHosts.get(project);
+  if (!host) {
+    host = new OpenProjectRuntimeHost(project);
+    draftHosts.set(project, host);
+  }
+  return host;
+}
 const bridgeInvocationControllers = new Map<string, AbortController>();
 let bridgeListenerPromise: Promise<void> | undefined;
 
@@ -154,12 +175,35 @@ export function ensureOpenProjectRuntimeBridgeListener(): Promise<void> {
         bridgeInvocationControllers.get(payload.requestId)?.abort();
         return;
       }
+      let input = payload.input;
+      if (payload.toolName === "__flux_native__") {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const envelope = payload.input as { window: string; request: unknown };
+        if (envelope?.window !== getCurrentWindow().label || bridgeInvocationControllers.has(payload.requestId)) return;
+        input = envelope.request;
+      }
       const host = runtimeHosts.get(payload.projectPath);
       const abortController = new AbortController();
       bridgeInvocationControllers.set(payload.requestId, abortController);
       let response: RuntimeResponse;
       try {
-        if (!host) {
+        if (payload.toolName === "__flux_native__" && (!payload.projectPath || host)) {
+          try {
+            const { invokeDesktopTool } = await import("./service/dataManageService/aiEngine/FluxHarness");
+            const value = await invokeDesktopTool(input, host?.getProject(), abortController);
+            response = { ok: true, value: value ?? null };
+          } catch (error) {
+            response = abortController.signal.aborted
+              ? cancelledResponse()
+              : {
+                  ok: false,
+                  error: {
+                    code: "TOOL_EXECUTION_FAILED",
+                    message: error instanceof Error ? error.message : String(error),
+                  },
+                };
+          }
+        } else if (!host) {
           response = unavailableResponse();
         } else if (payload.toolName === "__app_focus_project__") {
           const { TabWorkspace } = await import("@/core/TabWorkspace");

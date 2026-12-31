@@ -235,24 +235,23 @@ export class DeleteManager {
    * @returns
    */
   deleteEdge(deleteEdge: Edge): boolean {
-    const fromNode = deleteEdge.source;
-    const toNode = deleteEdge.target;
-    // 检查边的源和目标是否在锁定的 section 内
-    if (this.project.sectionMethods.isObjectBeLockedBySection(deleteEdge)) {
-      return false; // 连接了锁定 section 内物体的连线不允许删除
+    return this.deleteEdges([deleteEdge]) === 1;
+  }
+
+  deleteEdges(edges: readonly Edge[]): number {
+    const stage = this.project.stageManager;
+    let count = 0;
+    for (const edge of new Set(edges)) {
+      if (
+        this.project.sectionMethods.isObjectBeLockedBySection(edge) ||
+        !stage.isEntityExists(edge.source.uuid) ||
+        !stage.isEntityExists(edge.target.uuid)
+      ) continue;
+      stage.delete(edge);
+      count++;
     }
-    // 先判断这两个节点是否在nodes里
-    if (
-      this.project.stageManager.isEntityExists(fromNode.uuid) &&
-      this.project.stageManager.isEntityExists(toNode.uuid)
-    ) {
-      // 删除边
-      this.project.stageManager.delete(deleteEdge);
-      this.project.stageManager.updateReferences();
-      return true;
-    } else {
-      return false;
-    }
+    if (count) stage.updateReferences();
+    return count;
   }
 
   deleteMultiTargetUndirectedEdge(edge: MultiTargetUndirectedEdge) {

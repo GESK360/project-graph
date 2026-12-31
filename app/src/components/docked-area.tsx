@@ -24,10 +24,12 @@ import {
 } from "@/state";
 import WelcomeWindow from "@/sub/WelcomeWindow";
 import { cn } from "@/utils/cn";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useAtom, useAtomValue } from "jotai";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Bot, ChevronLeft, ChevronRight } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import HarnessPanel from "./harness-panel";
 import StageTablePanel from "./stage-table-panel";
 import WorkspaceOutlineRail from "./workspace/WorkspaceOutlineRail";
 import { Button } from "./ui/button";
@@ -51,6 +53,7 @@ type TabBarExtension = {
   leftSeps: number;
   rightPx: number;
   rightSeps: number;
+  includesPane?: boolean;
 };
 
 function extendTabBar(
@@ -75,7 +78,8 @@ function getTabExtensionStyle(ext: TabBarExtension | undefined): React.CSSProper
     style.marginLeft = `calc(-${ext.leftPx}px - ${ext.leftSeps * 0.25}rem)`;
   }
   if (ext.rightPx > 0 || ext.rightSeps > 0) {
-    style.marginRight = `calc(-${ext.rightPx}px - ${ext.rightSeps * 0.25}rem)`;
+    const pane = ext.includesPane ? " - var(--pg-pane-width)" : "";
+    style.marginRight = `calc(-${ext.rightPx}px - ${ext.rightSeps * 0.25}rem${pane})`;
   }
   return style;
 }
@@ -311,6 +315,23 @@ export default function DockedArea({
   isClassroomMode: boolean;
 }) {
   const { t: tTable } = useTranslation("stageTable");
+  const { t: tRibbon } = useTranslation("ribbon");
+  const [harness, setHarness] = useState<{ open: boolean; draft?: string }>();
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    void invoke<boolean>("harness_preloaded").then((preloaded) => {
+      if (preloaded && !disposed) setHarness((current) => current ?? { open: false });
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+  useEffect(() => {
+    const open = (event: Event) => setHarness({ open: true, draft: (event as CustomEvent<string>).detail });
+    window.addEventListener("flux-open-harness", open);
+    return () => window.removeEventListener("flux-open-harness", open);
+  }, []);
   const root = useAtomValue(tabGroupRootAtom);
   const tabs = useAtomValue(tabsAtom);
   const activeResourceTab = useAtomValue(activeResourceTabAtom);
@@ -319,13 +340,21 @@ export default function DockedArea({
   const workspaceReopening = useAtomValue(workspaceReopeningAtom);
   const [stageTableOpen, setStageTableOpen] = useAtom(stageTableOpenAtom);
   const containerRef = useRef<HTMLDivElement>(null);
+  const harnessPane = useRef<HTMLElement>(null);
   const [hostWidth, setHostWidth] = useState(0);
-  const stageTableDragRef = useRef<{ id: number; startX: number; width: number; hostWidth: number } | null>(null);
+  const stageTableDragRef = useRef<{
+    id: number;
+    startX: number;
+    width: number;
+    hostWidth: number;
+    pending: number;
+    frame?: number;
+  } | null>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(() => {
     const saved = Number(localStorage.getItem(WORKSPACE_WIDTH_KEY));
     return Number.isFinite(saved) && saved > 0 ? clampWorkspaceWidth(saved) : DEFAULT_WORKSPACE_WIDTH;
   });
-  const [stageTableWidth, setStageTableWidth] = useState(() => {
+  const [paneWidth, setPaneWidth] = useState(() => {
     const saved = Number(localStorage.getItem(STAGE_TABLE_WIDTH_KEY));
     return Number.isFinite(saved) && saved > 0 ? clampStageTableWidth(saved) : DEFAULT_STAGE_TABLE_WIDTH;
   });
@@ -333,7 +362,17 @@ export default function DockedArea({
   const activeProject =
     activeResourceTab instanceof Project && !activeResourceTab.closing ? activeResourceTab : undefined;
   const isWorkspaceTableFocused = Boolean(activeDockedTab && "isWorkspaceTableTab" in activeDockedTab);
-  const showStageTable = Boolean(activeProject && stageTableOpen && !isClassroomMode && !isWorkspaceTableFocused);
+  const showAI = Boolean(harness?.open && !isClassroomMode);
+  const showStageTable = Boolean(
+    !showAI && activeProject && stageTableOpen && !isClassroomMode && !isWorkspaceTableFocused,
+  );
+  const showPane = showStageTable || showAI;
+  // The table owns its screen selection and workspace source. Keep both while the assistant covers it.
+  const lastTableProject = useRef<Project | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!showAI) lastTableProject.current = showStageTable ? activeProject : undefined;
+  }, [showAI, showStageTable, activeProject]);
+  const tableProject = showStageTable ? activeProject : showAI && stageTableOpen ? lastTableProject.current : undefined;
   const hasMainGroup = hasMainTabGroup(root);
   const hasOpenPageTab = tabs.some((tab) => !tab.closing && (isResourceTab(tab) || "isWorkspaceTableTab" in tab));
   const displayRoot = useMemo(
@@ -347,18 +386,56 @@ export default function DockedArea({
   const maxStageTableWidth = getMaxStageTableWidth(hostWidth, reservedLeftWidth);
   const effectiveStageTableWidth =
     hostWidth > 0
-      ? clampStageTableWidth(stageTableWidth, hostWidth, reservedLeftWidth)
-      : Math.max(MIN_STAGE_TABLE_WIDTH, Math.round(stageTableWidth));
+      ? clampStageTableWidth(paneWidth, hostWidth, reservedLeftWidth)
+      : Math.max(MIN_STAGE_TABLE_WIDTH, Math.round(paneWidth));
   const tableCoversFullWidth =
-    showStageTable && hostWidth > 0 && hostWidth - effectiveStageTableWidth - STAGE_TABLE_SEPARATOR_WIDTH < 24;
+    showPane && hostWidth > 0 && hostWidth - effectiveStageTableWidth - STAGE_TABLE_SEPARATOR_WIDTH < 24;
 
   useEffect(() => {
     localStorage.setItem(WORKSPACE_WIDTH_KEY, String(workspaceWidth));
   }, [workspaceWidth]);
 
   useEffect(() => {
-    localStorage.setItem(STAGE_TABLE_WIDTH_KEY, String(stageTableWidth));
-  }, [stageTableWidth]);
+    localStorage.setItem(STAGE_TABLE_WIDTH_KEY, String(paneWidth));
+  }, [paneWidth]);
+
+  // Keep the title bar and pane in sync without re-rendering the whole workspace on every drag frame.
+  const applyPaneWidth = React.useCallback((width: number) => {
+    containerRef.current?.style.setProperty("--pg-pane-width", `${width}px`);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (showPane) applyPaneWidth(effectiveStageTableWidth);
+  }, [showPane, showAI, effectiveStageTableWidth, applyPaneWidth]);
+
+  useLayoutEffect(() => {
+    const pane = harnessPane.current;
+    const container = containerRef.current;
+    const cancel = () => {
+      const drag = stageTableDragRef.current;
+      if (drag?.frame !== undefined) cancelAnimationFrame(drag.frame);
+      stageTableDragRef.current = null;
+      if (drag) applyPaneWidth(drag.width);
+      container?.style.removeProperty("--pg-drag-canvas-inset");
+      pane?.removeAttribute("data-live-resize");
+    };
+    if (showAI) window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      cancel();
+    };
+  }, [showPane, showAI, applyPaneWidth]);
+
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = stageTableDragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    if (drag.frame !== undefined) cancelAnimationFrame(drag.frame);
+    stageTableDragRef.current = null;
+    applyPaneWidth(drag.pending);
+    containerRef.current?.style.removeProperty("--pg-drag-canvas-inset");
+    harnessPane.current?.removeAttribute("data-live-resize");
+    setPaneWidth(drag.pending);
+  };
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -386,7 +463,7 @@ export default function DockedArea({
     for (const bar of topBars) observer.observe(bar);
     update();
     return () => observer.disconnect();
-  }, [rootLayoutKey, showStageTable, effectiveStageTableWidth]);
+  }, [rootLayoutKey, showPane]);
 
   const renderNode = (node: TabGroupNode, atWindowTop = true, extendTabs?: TabBarExtension): React.ReactNode => {
     if (node.type === "split") {
@@ -421,7 +498,7 @@ export default function DockedArea({
               child,
               true,
               extendTabs && (extendTabs.rightPx > 0 || extendTabs.rightSeps > 0)
-                ? { leftPx: 0, leftSeps: 0, rightPx: extendTabs.rightPx, rightSeps: extendTabs.rightSeps }
+                ? { ...extendTabs, leftPx: 0, leftSeps: 0 }
                 : undefined,
             );
           }}
@@ -473,6 +550,7 @@ export default function DockedArea({
         )}
         onPointerDownCapture={(event) => {
           if (!event.currentTarget.contains(event.target as Node)) return;
+          if ((event.target as Element).closest("[data-pg-docked-tab-id]")) return;
           if (activeTab && store.get(activeTabAtom) !== activeTab) TabWorkspace.focus(activeTab.id);
         }}
       >
@@ -546,22 +624,23 @@ export default function DockedArea({
     alignSelf: "flex-end",
     height: "calc(100% - var(--pg-stage-table-top))",
   };
+  const paneStyle = { ...stageTablePaneStyle, flex: "0 0 var(--pg-pane-width)" };
 
   return (
     <div
       ref={containerRef}
       className={cn(
         "absolute inset-0 flex min-h-0 min-w-0 flex-row overflow-hidden",
-        showStageTable &&
+        showPane &&
           "[--pg-stage-table-top:var(--pg-titlebar-band-h)] has-[[data-pg-tabs-separate-row]]:[--pg-stage-table-top:calc(var(--pg-titlebar-band-h)+var(--pg-titlebar-tab-row-h))]",
       )}
     >
-      <div className={cn("relative min-h-0 min-w-0 flex-1", !showStageTable && "overflow-hidden")}>
+      <div className={cn("relative min-h-0 min-w-0 flex-1", !showPane && "overflow-hidden")}>
         {displayRoot &&
           renderNode(
             displayRoot,
             true,
-            showStageTable ? { leftPx: 0, leftSeps: 0, rightPx: effectiveStageTableWidth, rightSeps: 1 } : undefined,
+            showPane ? { leftPx: 0, leftSeps: 0, rightPx: 0, rightSeps: 1, includesPane: true } : undefined,
           )}
         {activeProject && !isClassroomMode && !isWorkspaceTableFocused && (
           <Tooltip>
@@ -569,31 +648,51 @@ export default function DockedArea({
               <button
                 type="button"
                 data-stage-table-toggle
-                aria-label={stageTableOpen ? tTable("collapsePanel") : tTable("expandPanel")}
-                onClick={() => setStageTableOpen((prev) => !prev)}
+                aria-label={showStageTable ? tTable("collapsePanel") : tTable("expandPanel")}
+                onClick={() => {
+                  if (showAI) setHarness({ open: false });
+                  setStageTableOpen(!showStageTable);
+                }}
                 className={cn(
                   "bg-popover/95 hover:bg-accent text-foreground border-border/70 absolute top-1/2 z-30 flex h-14 w-6 -translate-y-1/2 cursor-pointer items-center justify-center border shadow-md transition-colors",
                   tableCoversFullWidth ? "left-0 rounded-r-xl border-l-0" : "right-0 rounded-l-xl border-r-0",
                 )}
               >
-                {stageTableOpen ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+                {showStageTable ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
               </button>
             </TooltipTrigger>
             <TooltipContent side={tableCoversFullWidth ? "right" : "left"}>
-              {stageTableOpen ? tTable("collapsePanel") : tTable("expandPanel")}
+              {showStageTable ? tTable("collapsePanel") : tTable("expandPanel")}
             </TooltipContent>
           </Tooltip>
         )}
+        {!isClassroomMode && (
+          <button
+            type="button"
+            data-harness-toggle
+            aria-label={tRibbon("aiTools.harness")}
+            aria-expanded={showAI}
+            title="DeepSeek Harness"
+            onClick={() => setHarness({ open: !showAI })}
+            className={cn(
+              "bg-popover/95 hover:bg-accent border-border/70 absolute top-[calc(50%+2rem)] z-30 flex h-10 w-6 cursor-pointer items-center justify-center border shadow-md",
+              tableCoversFullWidth ? "left-0 rounded-r-xl border-l-0" : "right-0 rounded-l-xl border-r-0",
+              showAI && "text-primary bg-accent",
+            )}
+          >
+            <Bot className="size-4" />
+          </button>
+        )}
       </div>
 
-      {showStageTable && activeProject && (
+      {showPane && (
         <>
           <div
-            className="bg-border hover:bg-primary/50 z-20 w-1 shrink-0 cursor-col-resize touch-none transition-colors"
+            className="bg-border hover:bg-primary/50 relative z-40 w-1 shrink-0 cursor-col-resize touch-none transition-colors"
             style={stageTablePaneStyle}
             role="separator"
             tabIndex={0}
-            aria-label={tTable("expandPanel")}
+            aria-label={showAI ? "DeepSeek Harness" : tTable("expandPanel")}
             aria-orientation="vertical"
             aria-valuemin={MIN_STAGE_TABLE_WIDTH}
             aria-valuemax={maxStageTableWidth}
@@ -603,7 +702,7 @@ export default function DockedArea({
               event.preventDefault();
               event.stopPropagation();
               const delta = event.key === "ArrowLeft" ? 16 : -16;
-              setStageTableWidth(
+              setPaneWidth(
                 clampStageTableWidth(
                   effectiveStageTableWidth + delta,
                   containerRef.current?.clientWidth,
@@ -619,6 +718,7 @@ export default function DockedArea({
                 id: event.pointerId,
                 startX: event.clientX,
                 width: effectiveStageTableWidth,
+                pending: effectiveStageTableWidth,
                 hostWidth: containerRef.current?.clientWidth ?? window.innerWidth,
               };
             }}
@@ -626,27 +726,55 @@ export default function DockedArea({
               const start = stageTableDragRef.current;
               if (!start || start.id !== event.pointerId) return;
               const delta = start.startX - event.clientX;
-              setStageTableWidth(clampStageTableWidth(start.width + delta, start.hostWidth, reservedLeftWidth));
+              const width = clampStageTableWidth(start.width + delta, start.hostWidth, reservedLeftWidth);
+              if (width === start.pending) return;
+              start.pending = width;
+              if (start.frame !== undefined) return;
+              start.frame = requestAnimationFrame(() => {
+                start.frame = undefined;
+                if (stageTableDragRef.current !== start) return;
+                if (showAI && !harnessPane.current?.hasAttribute("data-live-resize")) {
+                  harnessPane.current?.toggleAttribute("data-live-resize", true);
+                  // Clip a centered canvas during the drag so its backing bitmap stays the same size.
+                  containerRef.current?.style.setProperty(
+                    "--pg-drag-canvas-inset",
+                    `calc((${MIN_STAGE_TABLE_WIDTH}px - var(--pg-pane-width)) / 2)`,
+                  );
+                }
+                applyPaneWidth(start.pending);
+              });
             }}
-            onLostPointerCapture={(event) => {
-              if (stageTableDragRef.current?.id === event.pointerId) {
-                stageTableDragRef.current = null;
-              }
-            }}
+            onPointerUp={finishDrag}
+            onPointerCancel={finishDrag}
+            onLostPointerCapture={finishDrag}
           >
             <div className="bg-border hover:bg-primary size-full cursor-[inherit] transition-colors" />
           </div>
 
-          <aside
-            data-stage-table-docked-pane
-            style={{ flex: `0 0 ${effectiveStageTableWidth}px`, ...stageTablePaneStyle }}
-            className="bg-background relative flex min-h-0 min-w-0 flex-col overflow-hidden"
-          >
-            <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-              <StageTablePanel project={activeProject} />
-            </div>
-          </aside>
+          {tableProject && !tableProject.closing && tabs.includes(tableProject) && (
+            <aside
+              data-stage-table-docked-pane={showStageTable || undefined}
+              hidden={!showStageTable}
+              style={showStageTable ? paneStyle : { display: "none" }}
+              className="bg-background relative flex min-h-0 min-w-0 flex-col overflow-hidden"
+            >
+              <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+                <StageTablePanel project={tableProject} />
+              </div>
+            </aside>
+          )}
         </>
+      )}
+      {harness && (
+        <aside
+          ref={harnessPane}
+          data-harness-pane
+          hidden={!showAI}
+          style={paneStyle}
+          className="bg-background relative min-h-0 min-w-0 overflow-hidden"
+        >
+          <HarnessPanel visible={showAI} request={harness} close={() => setHarness({ open: false })} />
+        </aside>
       )}
     </div>
   );

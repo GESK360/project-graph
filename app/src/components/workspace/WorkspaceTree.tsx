@@ -11,11 +11,13 @@ import type {
   WorkspaceNode,
 } from "@/core/service/workspace/WorkspaceManager";
 import { cn } from "@/utils/cn";
+import { sendPaths } from "@/core/service/dataManageService/aiEngine/HarnessReferences";
 import { INDENT, IndentGuides, InsertionLine } from "./TreeGuides";
 import {
   AppWindow,
   ArrowDown,
   ArrowUp,
+  Bot,
   ChevronDown,
   ChevronsDownUp,
   ClipboardPaste,
@@ -572,6 +574,7 @@ function MoveItems({
 }
 
 function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
+  const { t: ai } = useTranslation("ribbon");
   const { t } = useTranslation("workspace");
   const node = row.node as WorkspaceDirNode;
   const collapsed = state.collapsedDirs.has(node.path);
@@ -647,6 +650,9 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        <ContextMenuItem onSelect={() => sendPaths(state.root, batch ? [...state.selectedPaths] : [node.path], ai("aiTools.readPaths"))}>
+          <Bot />{ai("aiTools.send")}
+        </ContextMenuItem>
         <ContextMenuItem disabled={batch} onSelect={() => actions.renameNode(node)}>
           <Pencil />
           {t("rename")}
@@ -688,6 +694,7 @@ function DirRow({ row, actions, drag, ...state }: TreeState & RowProps) {
 }
 
 function PageRow({ row, actions, drag, ...state }: TreeState & RowProps) {
+  const { t: ai } = useTranslation("ribbon");
   const { t } = useTranslation("workspace");
   const node = row.node as WorkspacePageNode;
   const isActive =
@@ -751,6 +758,9 @@ function PageRow({ row, actions, drag, ...state }: TreeState & RowProps) {
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        <ContextMenuItem onSelect={() => sendPaths(state.root, batch ? [...state.selectedPaths] : [node.path], ai("aiTools.readPaths"))}>
+          <Bot />{ai("aiTools.send")}
+        </ContextMenuItem>
         {actions.openInNewWindow && (
           <>
             <ContextMenuItem disabled={batch} onSelect={() => actions.openInNewWindow?.(node)}>

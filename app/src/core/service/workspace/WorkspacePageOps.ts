@@ -216,6 +216,7 @@ async function withPathChange(path: string, change: (source: string) => Promise<
     const group = findTabGroupByTabId(groupRoot, project.id);
     return {
       part: relativePart(source, project.uri.fsPath),
+      previous: project.id,
       pinned: project.pinned,
       index: group ? group.tabIds.indexOf(project.id) : -1,
     };
@@ -242,6 +243,12 @@ async function withPathChange(path: string, change: (source: string) => Promise<
       await openWorkspacePage(reopenPath);
       const reopened = findOpenProject(reopenPath);
       if (reopened) {
+        if (typeof window !== "undefined")
+          window.dispatchEvent(
+            new CustomEvent("flux-workspace-reopened", {
+              detail: { previous: meta.previous, replacement: reopened },
+            }),
+          );
         if (meta.index === 0 && meta.pinned) {
           TabWorkspace.pinFirst(reopened.id);
         } else {

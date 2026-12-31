@@ -11,6 +11,26 @@ import type { Store } from "@tauri-apps/plugin-store";
 export namespace QuickSettingsManager {
   let store: Store;
   let writeQueue = Promise.resolve();
+  const watchers = new Set<(items: QuickSettingItem[]) => void>();
+
+  export function subscribe(listener: (items: QuickSettingItem[]) => void) {
+    watchers.add(listener);
+    return () => watchers.delete(listener);
+  }
+
+  export function replaceSidebar(expected: SettingKey[], next: SettingKey[], valid: () => boolean) {
+    return updateSidebarItems((items) => {
+      if (!valid() || JSON.stringify(items.map((item) => item.settingKey)) !== JSON.stringify(expected))
+        throw new Error("侧栏配置已变化，请重新读取。");
+      if (
+        new Set(next).size !== next.length ||
+        branchControls.some((key) => !next.includes(key)) ||
+        next.some((key) => !isBranchControl(key) && !isValidQuickSetting(key))
+      )
+        throw new Error("侧栏项目无效、重复或缺少固定的分支控件。");
+      return next.map((settingKey) => ({ settingKey }));
+    });
+  }
 
   /**
    * 设置项的类型
@@ -94,6 +114,7 @@ export namespace QuickSettingsManager {
   async function saveSidebarItems(items: QuickSettingItem[]): Promise<void> {
     await store.set("quickSettings", items);
     await store.save();
+    watchers.forEach((listener) => listener(items));
   }
 
   function updateSidebarItems(update: (current: QuickSettingItem[]) => QuickSettingItem[]) {

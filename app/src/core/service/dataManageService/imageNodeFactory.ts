@@ -42,36 +42,8 @@ export async function createImageNodeFromBlob(
     height = bitmap.height;
     bitmap.close();
   }
-  const maxDisplaySize = options.maxDisplaySize ?? Number.POSITIVE_INFINITY;
-  const displaySize = calculateImageDisplaySize(width, height, maxDisplaySize);
-  const scale = displaySize.scale;
-  const attachmentId = project.addAttachment(blob);
-  const location = options.location.clone();
-  const imageNode = new ImageNode(
-    project,
-    {
-      attachmentId,
-      collisionBox: new CollisionBox([new Rectangle(location, new Vector(width * scale, height * scale))]),
-      details: options.details ?? [],
-      scale,
-    },
-    false,
-    (options.wrapInSection ?? Settings.wrapImageInGroup)
-      ? () => {
-          const section = Section.fromEntities(project, [imageNode]);
-          section.text = "";
-          project.stageManager.add(section);
-          if (project.getService?.("stageTable")) {
-            project.stageTable.notifyChange();
-          }
-        }
-      : () => {
-          if (project.getService?.("stageTable")) {
-            project.stageTable.notifyChange();
-          }
-        },
-  );
-
+  const imageNode = makeImageNode(project, { blob, width, height }, options);
+  const location = options.location;
   project.stageManager.add(imageNode);
   const containingSections = project.sectionMethods.getSectionsByInnerLocation(location);
   if (containingSections.length > 0) {
@@ -95,4 +67,43 @@ export async function createImageNodeFromBlob(
   }
 
   return { node: imageNode, width, height };
+}
+
+export function makeImageNode(
+  project: Project,
+  { blob, width, height }: { blob: Blob; width: number; height: number },
+  options: CreateImageNodeFromBlobOptions & { deferBitmapLoad?: boolean },
+): ImageNode {
+  const maxDisplaySize = options.maxDisplaySize ?? Number.POSITIVE_INFINITY;
+  const displaySize = calculateImageDisplaySize(width, height, maxDisplaySize);
+  const scale = displaySize.scale;
+  const attachmentId = project.addAttachment(blob);
+  const location = options.location.clone();
+  const imageNode = new ImageNode(
+    project,
+    {
+      attachmentId,
+      collisionBox: new CollisionBox([new Rectangle(location, new Vector(width * scale, height * scale))]),
+      details: options.details ?? [],
+      scale,
+      deferBitmapLoad: options.deferBitmapLoad,
+    },
+    false,
+    (options.wrapInSection ?? Settings.wrapImageInGroup)
+      ? () => {
+          const section = Section.fromEntities(project, [imageNode]);
+          section.text = "";
+          project.stageManager.add(section);
+          if (project.getService?.("stageTable")) {
+            project.stageTable.notifyChange();
+          }
+        }
+      : () => {
+          if (project.getService?.("stageTable")) {
+            project.stageTable.notifyChange();
+          }
+        },
+  );
+
+  return imageNode;
 }

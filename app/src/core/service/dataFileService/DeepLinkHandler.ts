@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Project } from "@/core/Project";
 import { Settings } from "@/core/service/Settings";
+import i18next from "i18next";
 
 interface DeepLinkParams {
   path: string;
@@ -428,12 +429,19 @@ function applyCameraParams(project: Project, params: DeepLinkParams) {
 /**
  * 解析链接里指向的 .prg。
  *
- * 顺序很重要：
+ * 带文档身份时先查当前工作空间索引，避免旧路径被其他页面占用。未命中时沿用以下顺序。
  * 1. 绝对路径存在 → 直接用（老的绝对链接、以及相对链接里基准目录恰好对上的情况）
  * 2. 相对路径 → 按候选基准目录逐个换算成绝对路径
  * 3. 都不行 → 用 doc 身份在附近目录里反查（扛住文件被移动/改名）
  */
 async function resolvePrgPath(params: DeepLinkParams): Promise<string | null> {
+  if (params.doc && Settings.activeWorkspaceRoot) {
+    const { WorkspaceClient } = await import("@/core/sqlite/WorkspaceClient");
+    if (WorkspaceClient.isAvailable()) {
+      const matches = (await WorkspaceClient.listDocs()).filter((d) => d.docId === params.doc);
+      if (matches.length === 1 && (await exists(matches[0].absPath))) return matches[0].absPath;
+    }
+  }
   const isRelative = !params.path.startsWith("/") && !/^[A-Za-z]:/.test(params.path);
 
   if (!isRelative) {
@@ -533,6 +541,16 @@ export async function handleDeepLink(urls: string[]) {
     }
 
     const project = await onOpenFile(URI.file(resolvedPath), "DeepLink");
+    if (
+      project &&
+      params.doc &&
+      project.v3DocId &&
+      project.v3DocId !== params.doc &&
+      project.metadata.docId !== params.doc
+    ) {
+      toast.warning(i18next.t("projectOwnership.notFound"));
+      continue;
+    }
     if (project) {
       // 标签页刚创建时画布可能还没测量尺寸。resetByRectangle 用 renderer.w/h 算缩放，
       // 尺寸是 0 时算出来的比例无意义，等一帧让画布量完再定位。

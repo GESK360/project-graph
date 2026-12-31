@@ -24,6 +24,15 @@ export function LinkElement(props: PlateElementProps<TLinkElement>) {
         ...props.attributes,
         ...linkAttributes,
         onClick: (event) => {
+          const url = props.element.url;
+          if (typeof url === "string" && /^prg:\/\/open\?/i.test(url)) {
+            event.preventDefault();
+            event.stopPropagation();
+            void import("@/core/service/dataFileService/DeepLinkHandler").then(({ handleDeepLink }) =>
+              handleDeepLink([url]),
+            );
+            return;
+          }
           const href = linkAttributes.href;
           if (!href) return;
           event.preventDefault();

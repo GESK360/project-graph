@@ -11,7 +11,12 @@ import {
   canOpenProjectProvideCapabilities,
 } from "../core/service/dataManageService/aiEngine/BuiltInToolRuntimeProfiles";
 import type { ProjectGraphCliOperationalError } from "./ClosedProjectInvocation";
-import { runAppControlInvocation, type AppControlAction, type ProjectGraphCliRuntime } from "./ProjectGraphCliRuntime";
+import {
+  runAppControlInvocation,
+  runDesktopTool,
+  type AppControlAction,
+  type ProjectGraphCliRuntime,
+} from "./ProjectGraphCliRuntime";
 
 const help = `Usage: project-graph <command>
 
@@ -21,6 +26,9 @@ Commands:
   app focus --project <path>
   app save --project <path>
   app close --project <path> [--save-first]
+  app tools
+  app describe <tool>
+  app invoke <tool> [--project <open path> | --tab <id>] --input <JSON>
   tool list
   tool describe <tool>
   tool invoke <tool> --project <path> --input <JSON> [--allow-upgrade]
@@ -72,6 +80,43 @@ export async function runProjectGraphCli(
   }
   if (args[0] === "app") {
     const sub = args[1];
+    if (sub === "tools" || sub === "describe" || sub === "invoke") {
+      const targeted = (args[3] === "--project" || args[3] === "--tab") && !!args[4];
+      const flag = targeted ? 5 : 3;
+      if (
+        sub === "tools"
+          ? args.length !== 2
+          : !args[2] || (sub === "describe" ? args.length !== 3 : args.length !== flag + 2 || args[flag] !== "--input")
+      ) {
+        writeError({
+          code: "INVALID_COMMAND",
+          message:
+            "Expected app tools, app describe <tool> or app invoke <tool> [--project <open path>] --input <JSON>.",
+        });
+        return 2;
+      }
+      let input: unknown = {};
+      if (sub === "invoke") {
+        try {
+          input = JSON.parse(args[flag + 1]);
+        } catch {
+          writeError({ code: "INVALID_JSON", message: "The --input value must be valid JSON." });
+          return 2;
+        }
+      }
+      const result = await runDesktopTool(
+        { action: sub, name: args[2], input, tabId: args[3] === "--tab" ? args[4] : undefined },
+        args[3] === "--project" ? args[4] : undefined,
+        options.abortSignal,
+      );
+      if ("forwarded" in result) return result.exitCode;
+      if (!result.ok) {
+        writeError(result.error);
+        return result.error.code === "CANCELLED" ? 130 : 1;
+      }
+      process.stdout.write(JSON.stringify(result.value ?? null) + "\n");
+      return 0;
+    }
     const invokeApp = async (action: AppControlAction, projectPath?: string, saveFirst = false) => {
       const runtime = await options.loadRuntime();
       const handler = runtime.runAppControlInvocation ?? runAppControlInvocation;
